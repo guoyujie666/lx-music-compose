@@ -23,9 +23,9 @@ android {
     signingConfigs {
         create("release") {
             storeFile = file("../lxmusic.keystore")
-            storePassword = "w4752008"
-            keyAlias = "lxmusiccompose"
-            keyPassword = "w4752008"
+            storePassword = ""
+            keyAlias = ""
+            keyPassword = ""
         }
     }
 
