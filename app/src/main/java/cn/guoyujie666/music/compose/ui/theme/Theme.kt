@@ -2,8 +2,13 @@ package cn.guoyujie666.music.compose.ui.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import android.os.Build
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -12,6 +17,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
@@ -165,6 +171,7 @@ fun ThemeBackground(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LxMusicTheme(
     colorScheme: ColorScheme,
@@ -189,6 +196,14 @@ fun LxMusicTheme(
             surfaceContainerLowest = colorScheme.surfaceContainerLowest.copy(alpha = alpha),
         )
     } else colorScheme
+    // Android 12+ follows the user's wallpaper-derived Material You colors.
+    // Older devices use the specified Purple fallback. This product is light-only.
+    val dynamicScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        dynamicLightColorScheme(LocalContext.current)
+    } else {
+        PurpleFallbackLightColorScheme
+    }
+    val animatedScheme = dynamicScheme.animated()
 
     val lxColors = LxMusicColors(
         isDark = isDark,
@@ -204,16 +219,18 @@ fun LxMusicTheme(
             window.statusBarColor = android.graphics.Color.TRANSPARENT
             window.navigationBarColor = android.graphics.Color.TRANSPARENT
             WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !isDark
-                isAppearanceLightNavigationBars = !isDark
+                isAppearanceLightStatusBars = true
+                isAppearanceLightNavigationBars = true
             }
         }
     }
 
     CompositionLocalProvider(LocalLxMusicColors provides lxColors) {
-        MaterialTheme(
-            colorScheme = effectiveScheme,
+        MaterialExpressiveTheme(
+            colorScheme = animatedScheme,
+            shapes = LxMusicShapes,
             typography = LxMusicTypography,
+            motionScheme = MotionScheme.expressive(),
             content = content
         )
     }

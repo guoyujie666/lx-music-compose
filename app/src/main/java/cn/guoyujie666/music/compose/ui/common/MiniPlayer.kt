@@ -41,8 +41,10 @@ fun MiniPlayer(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth().clickable { onClick() },
-        tonalElevation = 4.dp,
-        shadowElevation = 8.dp
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 3.dp,
+        shadowElevation = 4.dp
     ) {
         Column {
             LinearProgressIndicator(

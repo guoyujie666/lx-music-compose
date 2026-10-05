@@ -1,8 +1,6 @@
 package cn.guoyujie666.music.compose.ui.theme
 
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
 /**
@@ -49,96 +47,7 @@ object ThemeRegistry {
 
     fun getThemeById(id: String): ThemeConfig = themeMap[id] ?: themeMap["green"]!!
 
-    /**
-     * Generate a Material 3 ColorScheme from a ThemeConfig.
-     * Maps the generated palette to M3 color roles.
-     */
-    fun buildColorScheme(config: ThemeConfig): ColorScheme {
-        val palette = ColorGenerator.generatePalette(config.primary, config.font, config.isDark)
-        return if (config.isDark) buildDarkScheme(palette) else buildLightScheme(palette)
-    }
-
-    private fun buildLightScheme(p: ColorGenerator.ThemePalette): ColorScheme {
-        val primary = p.primary
-        val onPrimary = Color.White
-        val primaryContainer = p.primaryLight[5] // light-600
-        val onPrimaryContainer = p.primaryDark[3] // dark-400
-        val surface = Color(0xFFFAFAFA)
-        val onSurface = p.fontColors[20]  // c-1000 (darkest font)
-        val background = Color.White
-        val surfaceVariant = Color(0xFFF5F5F5)
-        val onSurfaceVariant = p.fontColors[12] // c-600
-
-        return lightColorScheme(
-            primary = primary,
-            onPrimary = onPrimary,
-            primaryContainer = primaryContainer,
-            onPrimaryContainer = onPrimaryContainer,
-            secondary = ColorGenerator.linearShade(0.1f, primary),
-            onSecondary = Color.White,
-            secondaryContainer = p.primaryLight[7], // light-800
-            onSecondaryContainer = p.primaryDark[2], // dark-300
-            tertiary = ColorGenerator.linearShade(-0.15f, primary),
-            onTertiary = Color.White,
-            tertiaryContainer = p.primaryLight[6],
-            onTertiaryContainer = p.primaryDark[4],
-            error = Color(0xFFD32F2F),
-            onError = Color.White,
-            errorContainer = Color(0xFFFFCDD2),
-            onErrorContainer = Color(0xFFB71C1C),
-            surface = surface,
-            onSurface = onSurface,
-            surfaceVariant = surfaceVariant,
-            onSurfaceVariant = onSurfaceVariant,
-            background = background,
-            onBackground = onSurface,
-            outline = Color(0xFFBDBDBD),
-            outlineVariant = Color(0xFFE0E0E0),
-            inverseSurface = Color(0xFF424242),
-            inverseOnSurface = Color(0xFFFAFAFA),
-            inversePrimary = p.primaryLight[3]
-        )
-    }
-
-    private fun buildDarkScheme(p: ColorGenerator.ThemePalette): ColorScheme {
-        val primary = p.theme // c-theme = primary-light-900 for dark
-        val onPrimary = Color(0xFF1A1A1A)
-        val primaryContainer = p.primaryDark[2] // dark-300
-        val onPrimaryContainer = p.primaryLight[5]
-        val surface = Color(0xFF121212)
-        val onSurface = p.fontColors[0] // c-000 (lightest font for dark)
-        val background = Color(0xFF121212)
-        val surfaceVariant = Color(0xFF2D2D2D)
-        val onSurfaceVariant = p.fontColors[8] // c-400
-
-        return darkColorScheme(
-            primary = primary,
-            onPrimary = onPrimary,
-            primaryContainer = primaryContainer,
-            onPrimaryContainer = onPrimaryContainer,
-            secondary = ColorGenerator.linearShade(-0.1f, primary),
-            onSecondary = Color(0xFF1A1A1A),
-            secondaryContainer = p.primaryDark[4],
-            onSecondaryContainer = p.primaryLight[3],
-            tertiary = ColorGenerator.linearShade(0.15f, primary),
-            onTertiary = Color(0xFF1A1A1A),
-            tertiaryContainer = p.primaryDark[5],
-            onTertiaryContainer = p.primaryLight[4],
-            error = Color(0xFFEF9A9A),
-            onError = Color(0xFF690005),
-            errorContainer = Color(0xFF93000A),
-            onErrorContainer = Color(0xFFFFDAD6),
-            surface = surface,
-            onSurface = onSurface,
-            surfaceVariant = surfaceVariant,
-            onSurfaceVariant = onSurfaceVariant,
-            background = background,
-            onBackground = onSurface,
-            outline = Color(0xFF757575),
-            outlineVariant = Color(0xFF424242),
-            inverseSurface = Color(0xFFEEEEEE),
-            inverseOnSurface = Color(0xFF121212),
-            inversePrimary = p.primaryDark[1]
-        )
-    }
+    /** Generate a 2025 Expressive color scheme while preserving legacy theme IDs. */
+    fun buildColorScheme(config: ThemeConfig): ColorScheme =
+        expressiveColorScheme(seedColor = config.primary, isDark = config.isDark)
 }
