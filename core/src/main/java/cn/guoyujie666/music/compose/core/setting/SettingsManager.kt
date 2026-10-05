@@ -129,6 +129,9 @@ class SettingsManager @Inject constructor(
 
         // Sync
         private val KEY_SYNC_ENABLE = booleanPreferencesKey("sync.enable")
+        private val KEY_SYNC_IP = stringPreferencesKey("sync.ipAddress")
+        private val KEY_SYNC_PORT = stringPreferencesKey("sync.port")
+        private val KEY_SYNC_HISTORY = stringPreferencesKey("sync.history")
     }
 
     /**
@@ -137,16 +140,16 @@ class SettingsManager @Inject constructor(
     val settingsFlow: Flow<AppSetting> = context.dataStore.data.map { prefs ->
         AppSetting(
             version = prefs[KEY_VERSION] ?: "2.0.0",
-            isAutoTheme = prefs[KEY_IS_AUTO_THEME] ?: false,
+            isAutoTheme = prefs[KEY_IS_AUTO_THEME] ?: true,
             langId = prefs[KEY_LANG_ID],
             apiSource = prefs[KEY_API_SOURCE] ?: KnownSources.KW,
-            sourceNameType = prefs[KEY_SOURCE_NAME_TYPE] ?: "real",
+            sourceNameType = prefs[KEY_SOURCE_NAME_TYPE] ?: "alias",
             shareType = prefs[KEY_SHARE_TYPE] ?: "system",
             isAgreePact = prefs[KEY_IS_AGREE_PACT] ?: false,
             autoHidePlayBar = prefs[KEY_AUTO_HIDE_PLAY_BAR] ?: true,
             drawerLayoutPosition = prefs[KEY_DRAWER_LAYOUT_POSITION] ?: "left",
             homePageScroll = prefs[KEY_HOME_PAGE_SCROLL] ?: true,
-            allowProgressBarSeek = prefs[KEY_ALLOW_PROGRESS_BAR_SEEK] ?: true,
+            allowProgressBarSeek = prefs[KEY_ALLOW_PROGRESS_BAR_SEEK] ?: false,
             showBackBtn = prefs[KEY_SHOW_BACK_BTN] ?: false,
             showExitBtn = prefs[KEY_SHOW_EXIT_BTN] ?: false,
             useSystemFileSelector = prefs[KEY_USE_SYSTEM_FILE_SELECTOR] ?: false,
@@ -163,7 +166,7 @@ class SettingsManager @Inject constructor(
             startupPushPlayDetailScreen = prefs[KEY_STARTUP_PUSH_PLAY_DETAIL] ?: false,
             togglePlayMethod = prefs[KEY_TOGGLE_PLAY_METHOD] ?: "listLoop",
             playQuality = prefs[KEY_PLAY_QUALITY] ?: KnownQualities._128K,
-            isSavePlayTime = prefs[KEY_IS_SAVE_PLAY_TIME] ?: false,
+            isSavePlayTime = prefs[KEY_IS_SAVE_PLAY_TIME] ?: true,
             volume = prefs[KEY_VOLUME] ?: 1f,
             playbackRate = prefs[KEY_PLAYBACK_RATE] ?: 1f,
             cacheSize = prefs[KEY_CACHE_SIZE] ?: "500",
@@ -172,7 +175,7 @@ class SettingsManager @Inject constructor(
             isAutoCleanPlayedList = prefs[KEY_IS_AUTO_CLEAN_PLAYED_LIST] ?: false,
             isHandleAudioFocus = prefs[KEY_IS_HANDLE_AUDIO_FOCUS] ?: true,
             isEnableAudioOffload = prefs[KEY_IS_ENABLE_AUDIO_OFFLOAD] ?: false,
-            isShowLyricTranslation = prefs[KEY_IS_SHOW_LYRIC_TRANSLATION] ?: false,
+            isShowLyricTranslation = prefs[KEY_IS_SHOW_LYRIC_TRANSLATION] ?: true,
             isShowLyricRoma = prefs[KEY_IS_SHOW_LYRIC_ROMA] ?: false,
             isShowNotificationImage = prefs[KEY_IS_SHOW_NOTIFICATION_IMAGE] ?: true,
             isS2t = prefs[KEY_IS_S2T] ?: false,
@@ -195,7 +198,7 @@ class SettingsManager @Inject constructor(
             desktopLyricWidth = prefs[KEY_DESKTOP_LYRIC_WIDTH] ?: 300,
             desktopLyricMaxLineNum = prefs[KEY_DESKTOP_LYRIC_MAX_LINE_NUM] ?: 5,
             desktopLyricIsSingleLine = prefs[KEY_DESKTOP_LYRIC_IS_SINGLE_LINE] ?: false,
-            desktopLyricShowToggleAnima = prefs[KEY_DESKTOP_LYRIC_SHOW_TOGGLE_ANIMA] ?: true,
+            desktopLyricShowToggleAnima = prefs[KEY_DESKTOP_LYRIC_SHOW_TOGGLE_ANIMA] ?: false,
             desktopLyricFontSize = prefs[KEY_DESKTOP_LYRIC_FONT_SIZE] ?: 24,
             desktopLyricOpacity = prefs[KEY_DESKTOP_LYRIC_OPACITY] ?: 1f,
             desktopLyricUnplayColor = prefs[KEY_DESKTOP_LYRIC_UNPLAY_COLOR] ?: "#FFFFFF",
@@ -208,14 +211,17 @@ class SettingsManager @Inject constructor(
             searchSource = prefs[KEY_SEARCH_SOURCE] ?: "all",
 
             listIsClickPlayList = prefs[KEY_LIST_IS_CLICK_PLAY] ?: false,
-            listIsShowSource = prefs[KEY_LIST_IS_SHOW_SOURCE] ?: true,
+            listIsShowSource = prefs[KEY_LIST_IS_SHOW_SOURCE] ?: false,
             listIsShowAlbumName = prefs[KEY_LIST_IS_SHOW_ALBUM_NAME] ?: false,
-            listIsShowInterval = prefs[KEY_LIST_IS_SHOW_INTERVAL] ?: true,
-            listIsSaveScrollLocation = prefs[KEY_LIST_IS_SAVE_SCROLL] ?: true,
-            listAddMusicLocationType = prefs[KEY_LIST_ADD_MUSIC_LOCATION] ?: "top",
+            listIsShowInterval = prefs[KEY_LIST_IS_SHOW_INTERVAL] ?: false,
+            listIsSaveScrollLocation = prefs[KEY_LIST_IS_SAVE_SCROLL] ?: false,
+            listAddMusicLocationType = prefs[KEY_LIST_ADD_MUSIC_LOCATION] ?: "bottom",
 
             downloadFileName = prefs[KEY_DOWNLOAD_FILE_NAME] ?: "歌名 - 歌手",
-            syncEnable = prefs[KEY_SYNC_ENABLE] ?: false
+            syncEnable = prefs[KEY_SYNC_ENABLE] ?: false,
+            syncIpAddress = prefs[KEY_SYNC_IP] ?: "",
+            syncPort = prefs[KEY_SYNC_PORT] ?: "8088",
+            syncHistory = prefs[KEY_SYNC_HISTORY] ?: "http://192.168.31.12:8088;http://192.168.31.14:8088"
         )
     }
 
@@ -304,5 +310,8 @@ class SettingsManager @Inject constructor(
 
         prefs[KEY_DOWNLOAD_FILE_NAME] = update.downloadFileName
         prefs[KEY_SYNC_ENABLE] = update.syncEnable
+        prefs[KEY_SYNC_IP] = update.syncIpAddress
+        prefs[KEY_SYNC_PORT] = update.syncPort
+        prefs[KEY_SYNC_HISTORY] = update.syncHistory
     }
 }

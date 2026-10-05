@@ -15,7 +15,7 @@ data class AppSetting(
 
     // === Common ===
     @SerialName("common.isAutoTheme")
-    val isAutoTheme: Boolean = false,
+    val isAutoTheme: Boolean = true,
 
     @SerialName("common.langId")
     val langId: String? = null,
@@ -24,7 +24,7 @@ data class AppSetting(
     val apiSource: String = KnownSources.KW,
 
     @SerialName("common.sourceNameType")
-    val sourceNameType: String = "real",  // "alias" | "real"
+    val sourceNameType: String = "alias",  // "alias" | "real"
 
     @SerialName("common.shareType")
     val shareType: String = "system",  // "system" | "clipboard"
@@ -42,7 +42,7 @@ data class AppSetting(
     val homePageScroll: Boolean = true,
 
     @SerialName("common.allowProgressBarSeek")
-    val allowProgressBarSeek: Boolean = true,
+    val allowProgressBarSeek: Boolean = false,
 
     @SerialName("common.showBackBtn")
     val showBackBtn: Boolean = false,
@@ -89,7 +89,7 @@ data class AppSetting(
     val playQuality: Quality = KnownQualities._128K,
 
     @SerialName("player.isSavePlayTime")
-    val isSavePlayTime: Boolean = false,
+    val isSavePlayTime: Boolean = true,
 
     @SerialName("player.volume")
     val volume: Float = 1f,
@@ -116,7 +116,7 @@ data class AppSetting(
     val isEnableAudioOffload: Boolean = false,
 
     @SerialName("player.isShowLyricTranslation")
-    val isShowLyricTranslation: Boolean = false,
+    val isShowLyricTranslation: Boolean = true,
 
     @SerialName("player.isShowLyricRoma")
     val isShowLyricRoma: Boolean = false,
@@ -181,7 +181,7 @@ data class AppSetting(
     val desktopLyricIsSingleLine: Boolean = false,
 
     @SerialName("desktopLyric.showToggleAnima")
-    val desktopLyricShowToggleAnima: Boolean = true,
+    val desktopLyricShowToggleAnima: Boolean = false,
 
     @SerialName("desktopLyric.position.x")
     val desktopLyricPositionX: Float = 0f,
@@ -228,19 +228,19 @@ data class AppSetting(
     val listIsClickPlayList: Boolean = false,
 
     @SerialName("list.isShowSource")
-    val listIsShowSource: Boolean = true,
+    val listIsShowSource: Boolean = false,
 
     @SerialName("list.isShowAlbumName")
     val listIsShowAlbumName: Boolean = false,
 
     @SerialName("list.isShowInterval")
-    val listIsShowInterval: Boolean = true,
+    val listIsShowInterval: Boolean = false,
 
     @SerialName("list.isSaveScrollLocation")
-    val listIsSaveScrollLocation: Boolean = true,
+    val listIsSaveScrollLocation: Boolean = false,
 
     @SerialName("list.addMusicLocationType")
-    val listAddMusicLocationType: String = "top",  // "top" | "bottom"
+    val listAddMusicLocationType: String = "bottom",  // "top" | "bottom"
 
     // === Download ===
     @SerialName("download.fileName")
@@ -248,7 +248,16 @@ data class AppSetting(
 
     // === Sync ===
     @SerialName("sync.enable")
-    val syncEnable: Boolean = false
+    val syncEnable: Boolean = false,
+
+    @SerialName("sync.ipAddress")
+    val syncIpAddress: String = "",
+
+    @SerialName("sync.port")
+    val syncPort: String = "8088",
+
+    @SerialName("sync.history")
+    val syncHistory: String = "http://192.168.31.12:8088;http://192.168.31.14:8088"
 ) {
     companion object {
         /** Create default settings (matching the original app's defaults) */

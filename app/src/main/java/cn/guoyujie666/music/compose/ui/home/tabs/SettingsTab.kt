@@ -1,659 +1,850 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package cn.guoyujie666.music.compose.ui.home.tabs
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Backup
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Lyrics
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import android.net.Uri
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
 import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
 import cn.guoyujie666.music.compose.ui.home.viewmodel.SettingsViewModel
-import cn.guoyujie666.music.compose.ui.i18n.t
 import cn.guoyujie666.music.compose.ui.modals.UserApiSourceManager
 import cn.guoyujie666.music.compose.ui.navigation.Navigator
 import cn.guoyujie666.music.compose.ui.navigation.SettingsDetailRoute
 
-private data class SettingsCategory(
-    val id: String, val name: String, val desc: String, val icon: ImageVector
+private data class SettingsEntry(val route: String, val title: String, val icon: ImageVector)
+
+private val settingsEntries = listOf(
+    SettingsEntry("basic", "基本设置", Icons.Rounded.Tune),
+    SettingsEntry("player", "播放设置", Icons.Rounded.MusicNote),
+    SettingsEntry("desktopLyric", "桌面歌词", Icons.Rounded.Lyrics),
+    SettingsEntry("search", "搜索设置", Icons.Rounded.Search),
+    SettingsEntry("list", "列表设置", Icons.Rounded.Menu),
+    SettingsEntry("sync", "同步设置", Icons.Rounded.CloudSync),
+    SettingsEntry("backup", "备份与恢复", Icons.Rounded.Backup),
+    SettingsEntry("other", "其他", Icons.Rounded.Settings),
+    SettingsEntry("about", "关于", Icons.Rounded.Info),
+    SettingsEntry("basic", "基本设置", Icons.Rounded.Tune)
 )
 
-private val settingsCategoryKeys = listOf(
-    "setting_basic" to Icons.Filled.Tune,
-    "setting_player" to Icons.Filled.MusicNote,
-    "setting_lyric_desktop" to Icons.Filled.Lyrics,
-    "setting_search" to Icons.Filled.Search,
-    "setting_list" to Icons.Filled.Build,
-    "setting_sync" to Icons.Filled.CloudSync,
-    "setting_backup" to Icons.Filled.Backup,
-    "setting_other" to Icons.Filled.Settings,
-    "setting_version" to Icons.Filled.SystemUpdate,
-    "setting_about" to Icons.Filled.Info,
-)
-private val settingCategoryIds = listOf("basic","player","desktopLyric","search","list","sync","backup","other","version","about")
-
-// ═════════════════════════════════════════════════════════════════════
-
 @Composable
-fun SettingsTab(
-    navigator: Navigator,
-    modifier: Modifier = Modifier
-) {
-    CategoryList(onSelect = { category ->
-        navigator.push(SettingsDetailRoute(category))
-    })
+fun SettingsTab(navigator: Navigator, modifier: Modifier = Modifier) {
+    SettingsRoot(modifier) { navigator.push(SettingsDetailRoute(it)) }
 }
 
-// ═════════════════════════════════════════════════════════════════════
-//  LIST
-// ═════════════════════════════════════════════════════════════════════
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CategoryList(onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier = modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 16.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(t("settings"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        }
-
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(settingsCategoryKeys.size) { idx ->
-                val (key, icon) = settingsCategoryKeys[idx]
-                Surface(
-                    onClick = { onSelect(settingCategoryIds[idx]) },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Color.Transparent
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                Icon(icon, null, Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                            }
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Text(t(key), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f))
-                        Icon(Icons.Filled.ChevronRight, null, Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ═════════════════════════════════════════════════════════════════════
-//  DETAIL
-// ═════════════════════════════════════════════════════════════════════
-
-@Composable
-fun SettingsCategoryDetail(category: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
-    val vm: SettingsViewModel = hiltViewModel()
-    cn.guoyujie666.music.compose.ui.theme.ThemeBackground(modifier.fillMaxSize()) {
+private fun SettingsRoot(modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
     Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
-                title = { Text(t("setting_${category}"), style = MaterialTheme.typography.titleLarge) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                    }
-                }
+                title = { Text("设置", style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.SansSerif) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                )
             )
         }
     ) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            when (category) {
-                "basic" -> BasicSettings(vm)
-                "player" -> PlayerSettings(vm)
-                "desktopLyric" -> DesktopLyricSettings(vm)
-                "search" -> SearchSettings(vm)
-                "list" -> ListSettings(vm)
-                "sync" -> SyncSettings(vm)
-                "backup" -> BackupSettings(vm)
-                "other" -> OtherSettings(vm)
-                "version" -> VersionSettings(vm)
-                "about" -> AboutSettings(vm)
-            }
-            Spacer(Modifier.height(32.dp))
-        }
-    }
-    } // ThemeBackground
-}
-// ── the setting sections ──────────────────────────────────────────
-
-@Composable private fun BasicSettings(vm: SettingsViewModel) {
-    val s by vm.settings.collectAsState()
-    SettingSection(t("appearance")) {
-        ThemeColorGrid(
-            selectedId = s.themeId, isLast = false,
-            onSelect = {
-                vm.themeManager.setTheme(it)
-                vm.update { copy(themeId = it, themeLightId = if (it != "black") it else themeLightId) }
-            }
-        )
-        SettingsSwitchItem(t("auto_theme"), t("auto_theme_desc"), checked = s.isAutoTheme,
-            onCheckedChange = { vm.update { copy(isAutoTheme = it) } })
-        SettingsDropdownItem(t("language"), s.langId ?: "Auto", listOf("Auto", "zh-cn", "zh-tw", "en-us"),
-            onSelect = { vm.update { copy(langId = it.takeIf { it != "Auto" }) } })
-    }
-    SettingSection(t("source")) {
-        SettingsSwitchItem(t("use_real_source_name"), t("use_real_source_name_desc"), 
-            checked = s.sourceNameType == "real",
-            onCheckedChange = { vm.update { copy(sourceNameType = if (it) "real" else "alias") } })
-        var showApiMgr by remember { mutableStateOf(false) }
-        SettingsActionItem(t("setting_manage_user_api"), t("setting_manage_user_api_desc")) { showApiMgr = true }
-        if (showApiMgr) UserApiSourceManager(onDismiss = { showApiMgr = false })
-    }
-    SettingSection(t("layout")) {
-        SettingsSwitchItem(t("enable_tab_scroll"), t("enable_tab_scroll_desc"), checked = s.homePageScroll,
-            onCheckedChange = { vm.update { copy(homePageScroll = it) } })
-        SettingsSwitchItem(t("auto_hide_play_bar"), t("auto_hide_play_bar_desc"), checked = s.autoHidePlayBar,
-            onCheckedChange = { vm.update { copy(autoHidePlayBar = it) } })
-        SettingsSwitchItem(t("allow_progress_seek"), checked = s.allowProgressBarSeek,
-            onCheckedChange = { vm.update { copy(allowProgressBarSeek = it) } })
-    }
-}
-
-@Composable private fun PlayerSettings(vm: SettingsViewModel) {
-    val s by vm.settings.collectAsState()
-    SettingSection(t("setting_playback")) {
-        SettingsDropdownItem(t("setting_play_quality"), s.playQuality, listOf("128k","192k","320k","flac","flac24bit"),
-            onSelect = { vm.update { copy(playQuality = it) } })
-        SettingsSwitchItem(t("setting_auto_play"), checked = s.startupAutoPlay,
-            onCheckedChange = { vm.update { copy(startupAutoPlay = it) } })
-        SettingsSwitchItem(t("setting_save_play_time"), t("setting_save_play_time_desc"), checked = s.isSavePlayTime,
-            onCheckedChange = { vm.update { copy(isSavePlayTime = it) } })
-        SettingsDropdownItem(t("setting_cache_size"), s.cacheSize, listOf("100","250","500","1024"),
-            onSelect = { vm.update { copy(cacheSize = it) } })
-    }
-    SettingSection(t("setting_features")) {
-        SettingsSwitchItem(t("setting_audio_focus"), checked = s.isHandleAudioFocus,
-            onCheckedChange = { vm.update { copy(isHandleAudioFocus = it) } })
-        SettingsSwitchItem(t("setting_lyric_translation"), checked = s.isShowLyricTranslation,
-            onCheckedChange = { vm.update { copy(isShowLyricTranslation = it) } })
-        SettingsSwitchItem(t("setting_notification_image"), checked = s.isShowNotificationImage,
-            onCheckedChange = { vm.update { copy(isShowNotificationImage = it) } })
-        SettingsSwitchItem(t("setting_auto_clean_played"), checked = s.isAutoCleanPlayedList,
-            onCheckedChange = { vm.update { copy(isAutoCleanPlayedList = it) } })
-        SettingsSwitchItem(t("setting_bluetooth_lyric"), t("setting_bluetooth_lyric_desc"), 
-            checked = s.isShowBluetoothLyric,
-            onCheckedChange = { vm.update { copy(isShowBluetoothLyric = it) } })
-    }
-}
-
-@Composable private fun DesktopLyricSettings(vm: SettingsViewModel) {
-    val s by vm.settings.collectAsState()
-    val playerVM: cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel = hiltViewModel()
-    val ctx = LocalContext.current
-    fun updateStyle() { playerVM.sendDesktopLyricStyle() }
-
-    SettingSection(t("setting_desktop_lyric")) {
-        SettingsSwitchItem(t("setting_desktop_enable"), checked = s.desktopLyricEnable,
-            onCheckedChange = { enable ->
-                if (enable && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M &&
-                    !android.provider.Settings.canDrawOverlays(ctx)) {
-                    // Direct user to overlay permission settings
-                    val intent = android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        android.net.Uri.parse("package:${ctx.packageName}"))
-                    intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                    ctx.startActivity(intent)
-                    return@SettingsSwitchItem
-                }
-                vm.update { copy(desktopLyricEnable = enable) }
-                playerVM.setDesktopLyricEnabled(enable)
-            })
-        SettingsSwitchItem(t("setting_desktop_lock"), checked = s.desktopLyricIsLock,
-            onCheckedChange = { vm.update { copy(desktopLyricIsLock = it) }; updateStyle() })
-        SettingsSwitchItem(t("setting_desktop_single_line"), checked = s.desktopLyricIsSingleLine,
-            onCheckedChange = { vm.update { copy(desktopLyricIsSingleLine = it) }; updateStyle() })
-        SettingsSwitchItem(t("setting_desktop_toggle_anim"), checked = s.desktopLyricShowToggleAnima,
-            onCheckedChange = { vm.update { copy(desktopLyricShowToggleAnima = it) }; updateStyle() })
-        SettingsSliderItem(t("setting_desktop_max_lines"), value = s.desktopLyricMaxLineNum.toFloat(), range = 1f..15f,
-            onValueChange = { vm.update { copy(desktopLyricMaxLineNum = it.toInt()) }; updateStyle() })
-        SettingsSliderItem(t("setting_desktop_width"), value = s.desktopLyricWidth.toFloat(), range = 100f..800f,
-            onValueChange = { vm.update { copy(desktopLyricWidth = it.toInt()) }; updateStyle() })
-    }
-    SettingSection(t("setting_style")) {
-        SettingsSliderItem(t("setting_desktop_font_size"), value = s.desktopLyricFontSize.toFloat(), range = 12f..48f,
-            onValueChange = { vm.update { copy(desktopLyricFontSize = it.toInt()) }; updateStyle() })
-        SettingsSliderItem(t("setting_desktop_opacity"), value = s.desktopLyricOpacity, range = 0.1f..1f,
-            onValueChange = { vm.update { copy(desktopLyricOpacity = it) }; updateStyle() })
-    }
-}
-
-@Composable private fun SearchSettings(vm: SettingsViewModel) {
-    val s by vm.settings.collectAsState()
-    SettingSection(t("setting_search")) {
-        SettingsSwitchItem(t("setting_hot_search"), checked = s.searchIsShowHotSearch,
-            onCheckedChange = { vm.update { copy(searchIsShowHotSearch = it) } })
-        SettingsSwitchItem(t("setting_search_history"), checked = s.searchIsShowHistorySearch,
-            onCheckedChange = { vm.update { copy(searchIsShowHistorySearch = it) } })
-    }
-}
-
-@Composable private fun ListSettings(vm: SettingsViewModel) {
-    val s by vm.settings.collectAsState()
-    SettingSection(t("setting_list_display")) {
-        SettingsSwitchItem(t("setting_click_play_list"), t("setting_click_play_list_desc"), checked = s.listIsClickPlayList,
-            onCheckedChange = { vm.update { copy(listIsClickPlayList = it) } })
-        SettingsSwitchItem(t("setting_show_source"), checked = s.listIsShowSource,
-            onCheckedChange = { vm.update { copy(listIsShowSource = it) } })
-        SettingsSwitchItem(t("setting_show_album_name"), checked = s.listIsShowAlbumName,
-            onCheckedChange = { vm.update { copy(listIsShowAlbumName = it) } })
-        SettingsSwitchItem(t("setting_show_duration"), checked = s.listIsShowInterval,
-            onCheckedChange = { vm.update { copy(listIsShowInterval = it) } })
-        SettingsSwitchItem(t("setting_save_scroll"), checked = s.listIsSaveScrollLocation,
-            onCheckedChange = { vm.update { copy(listIsSaveScrollLocation = it) } })
-    }
-    SettingSection(t("setting_add_music")) {
-        SettingsDropdownItem(t("setting_add_location"), s.listAddMusicLocationType, listOf(t("top"), t("bottom")),
-            onSelect = { vm.update { copy(listAddMusicLocationType = it) } })
-    }
-}
-
-@Composable private fun SyncSettings(vm: SettingsViewModel) {
-    val s by vm.settings.collectAsState()
-    SettingSection(t("setting_sync")) {
-        SettingsSwitchItem(t("setting_sync_enable"), t("setting_sync_enable_desc"), checked = s.syncEnable,
-            onCheckedChange = { vm.update { copy(syncEnable = it) } })
-        Text(t("setting_sync_server_note"), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
-    }
-}
-
-@Composable private fun BackupSettings(vm: SettingsViewModel) {
-    val context = LocalContext.current
-    val playerVM: PlayerViewModel = hiltViewModel()
-    val settings by vm.settings.collectAsState()
-
-    val exportOkMsg = t("setting_export_success")
-    val exportFailMsg = t("setting_export_failed")
-    val importOkMsg = t("setting_import_success")
-    val importFailMsg = t("setting_import_failed")
-
-    // Export launchers
-    val exportListLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("*/*")
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val ok = vm.backupManager.exportAllLists(uri, playerVM.getDefaultList())
-        Toast.makeText(context, if (ok) exportOkMsg else exportFailMsg, Toast.LENGTH_SHORT).show()
-    }
-    val exportSettingsLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("*/*")
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val ok = vm.backupManager.exportSettings(uri, settings)
-        Toast.makeText(context, if (ok) exportOkMsg else exportFailMsg, Toast.LENGTH_SHORT).show()
-    }
-    val exportAllLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("*/*")
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val ok = vm.backupManager.exportAllData(uri, settings, playerVM.getDefaultList())
-        Toast.makeText(context, if (ok) exportOkMsg else exportFailMsg, Toast.LENGTH_SHORT).show()
-    }
-
-    // Import launcher: reads file once, dispatches to settings and/or lists
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val (settingsResult, listResult) = vm.backupManager.importAll(uri)
-        var ok = false
-        if (settingsResult != null) {
-            vm.applyImportedSettings(settingsResult)
-            ok = true
-        }
-        if (listResult != null) {
-            if (listResult.defaultListSongs.isNotEmpty()) {
-                playerVM.addToDefaultList(listResult.defaultListSongs)
-            }
-            ok = true
-        }
-        Toast.makeText(context, if (ok) importOkMsg else importFailMsg, Toast.LENGTH_SHORT).show()
-    }
-
-    SettingSection(t("setting_backup")) {
-        SettingsActionItem(t("setting_export_settings"), t("setting_export_settings_desc")) {
-            exportSettingsLauncher.launch("lx_setting.lxmc")
-        }
-        SettingsActionItem(t("setting_import_settings"), t("setting_import_settings_desc")) {
-            importLauncher.launch(arrayOf("application/octet-stream", "application/json", "*/*"))
-        }
-        Spacer(Modifier.height(8.dp))
-        SettingsActionItem(t("setting_export_lists"), t("setting_export_lists_desc")) {
-            exportListLauncher.launch("lx_list.lxmc")
-        }
-        SettingsActionItem(t("setting_import_lists"), t("setting_import_lists_desc")) {
-            importLauncher.launch(arrayOf("application/octet-stream", "application/json", "*/*"))
-        }
-        Spacer(Modifier.height(8.dp))
-        SettingsActionItem(t("setting_export_all"), t("setting_export_all_desc")) {
-            exportAllLauncher.launch("lx_all.lxmc")
-        }
-    }
-}
-
-@Composable private fun OtherSettings(vm: SettingsViewModel) {
-    val cacheSize by vm.cacheSizeStr.collectAsState()
-    var showConfirm by remember { mutableStateOf(false) }
-    if (showConfirm) {
-        AlertDialog(
-            onDismissRequest = { showConfirm = false },
-            title = { Text(t("setting_clear_res")) },
-            text = { Text("当前缓存: $cacheSize\n确定清除所有缓存？") },
-            confirmButton = {
-                TextButton(onClick = { vm.clearCaches(); showConfirm = false }) { Text("清除") }
-            },
-            dismissButton = { TextButton(onClick = { showConfirm = false }) { Text(t("cancel")) } }
-        )
-    }
-    SettingSection(t("setting_tools")) {
-        SettingsActionItem(t("setting_dislike_list"), t("setting_dislike_list_desc"))
-        SettingsInfoItem(t("setting_cache_size"), cacheSize)
-        SettingsActionItem(t("setting_clear_res"), t("setting_clear_res_desc")) {
-            showConfirm = true
-        }
-    }
-}
-
-@Composable private fun VersionSettings(vm: SettingsViewModel) {
-    SettingSection(t("setting_version")) {
-        SettingsInfoItem(t("setting_current_version"), "2.0.0-alpha.1")
-        SettingsInfoItem(t("setting_build"), "76")
-        SettingsActionItem(t("setting_check_update"), t("setting_check_update_desc"))
-    }
-}
-
-@Composable private fun AboutSettings(vm: SettingsViewModel) {
-    SettingSection(t("setting_about")) {
-        SettingsInfoItem(t("setting_name"), "LX Music (落雪音乐)")
-        SettingsInfoItem(t("setting_developer"), "lyswhut")
-        SettingsInfoItem(t("setting_license"), "Apache 2.0")
-        SettingsActionItem(t("setting_github"), t("setting_github_desc"))
-        SettingsActionItem(t("setting_faq"), t("setting_faq_desc"))
-    }
-}
-
-// ═════════════════════════════════════════════════════════════════════
-//  reusable setting controls (same API, slightly polished)
-// ═════════════════════════════════════════════════════════════════════
-
-@Composable
-private fun ThemeColorGrid(selectedId: String, onSelect: (String) -> Unit, isFirst: Boolean = false, isLast: Boolean = false) {
-    val themes = cn.guoyujie666.music.compose.ui.theme.ThemeRegistry.themes
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(t("theme_color"), style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(bottom = 8.dp))
-        // 4 columns grid
-        val rows = themes.chunked(4)
-        rows.forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { theme ->
-                    val isSelected = theme.id == selectedId
-                    Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                            .clickable { onSelect(theme.id) }
-                            .padding(6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(
-                            modifier = Modifier.size(36.dp)
-                                .clip(CircleShape)
-                                .background(theme.primary)
-                                .then(if (isSelected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier)
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(theme.name, style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+            SettingGroup {
+                settingsEntries.forEachIndexed { index, entry ->
+                    SettingsNavigationRow(entry, groupPosition(index, settingsEntries.size)) {
+                        onSelect(entry.route)
                     }
                 }
-                // Fill remaining space if row has fewer than 4
-                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 12.dp))
-        Column(
-            Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
-        ) {
-            content()
-        }
-    }
-}
-
-@Composable
-fun SettingsSwitchItem(title: String, description: String = "", checked: Boolean = false,
-                       onCheckedChange: (Boolean) -> Unit = {}) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(2.dp),
-        color = MaterialTheme.colorScheme.surfaceBright,
-        onClick = { onCheckedChange(!checked) }
-    ) {
-        Row(Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                if (description.isNotEmpty())
-                    Text(description, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Spacer(Modifier.width(12.dp))
-            Switch(
-                checked = checked,
-                onCheckedChange = null,
-                thumbContent = {
-                    Icon(
-                        imageVector = if (checked) Icons.Filled.Check else Icons.Filled.Close,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
+fun SettingsCategoryDetail(category: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    val viewModel: SettingsViewModel = hiltViewModel()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    Scaffold(
+        modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(settingsTitle(category), style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.SansSerif)
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                ),
+                scrollBehavior = scrollBehavior
             )
         }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).imePadding().padding(bottom = 32.dp)
+        ) {
+            when (category) {
+                "basic" -> BasicSettings(viewModel)
+                "player" -> PlayerSettings(viewModel)
+                "desktopLyric" -> DesktopLyricSettings(viewModel)
+                "search" -> SearchSettings(viewModel)
+                "list" -> ListSettings(viewModel)
+                "sync" -> SyncSettings(viewModel)
+                "backup" -> BackupSettings(viewModel)
+                "other" -> OtherSettings(viewModel)
+                "about" -> AboutSettings(viewModel)
+                else -> BasicSettings(viewModel)
+            }
+        }
     }
 }
 
+private fun settingsTitle(category: String) = when (category) {
+    "basic" -> "基本设置"; "player" -> "播放设置"; "desktopLyric" -> "桌面歌词"
+    "search" -> "搜索设置"; "list" -> "列表设置"; "sync" -> "同步设置"
+    "backup" -> "备份与恢复"; "other" -> "其他"; "about" -> "关于"; else -> "设置"
+}
+
 @Composable
-fun SettingsDropdownItem(title: String, selected: String, options: List<String>,
-                          labels: List<String>? = null, onSelect: (String) -> Unit = {},
-                          isFirst: Boolean = false, isLast: Boolean = false) {
-    var expanded by remember { mutableStateOf(false) }
-    val displayLabel = remember(selected, labels) {
-        if (labels != null) {
-            val idx = options.indexOf(selected)
-            if (idx >= 0) labels[idx] else selected.ifEmpty { "Auto" }
-        } else selected.ifEmpty { "Auto" }
+private fun BasicSettings(viewModel: SettingsViewModel) {
+    val settings by viewModel.settings.collectAsState()
+    var languageDialog by rememberSaveable { mutableStateOf(false) }
+    var sourceManager by rememberSaveable { mutableStateOf(false) }
+
+    SectionLabel("外观")
+    SettingGroup {
+        SwitchRow("自动切换主题", "跟随系统深色模式", settings.isAutoTheme, GroupPosition.First) {
+            viewModel.update { copy(isAutoTheme = it) }
+        }
+        DropdownActionRow(
+            "语言",
+            when (settings.langId) {
+                null, "zh-cn" -> "中文（简体）"; "zh-tw" -> "中文（繁體）"
+                "en-us" -> "English (US)"; else -> "跟随系统"
+            },
+            Icons.Rounded.ArrowDropDown,
+            GroupPosition.Last
+        ) { languageDialog = true }
     }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(2.dp),
-        color = MaterialTheme.colorScheme.surfaceBright,
-        onClick = { expanded = true }
-    ) {
-        Box {
-            Row(Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium)
-                    Text(displayLabel, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    SectionLabel("音源")
+    SettingGroup {
+        SwitchRow("显示真实来源名", "使用原始平台名称代替别名", settings.sourceNameType == "real", GroupPosition.First) {
+            viewModel.update { copy(sourceNameType = if (it) "real" else "alias") }
+        }
+        DropdownActionRow("管理自定义音源", "导入、删除自定义音源脚本", Icons.Rounded.ChevronRight, GroupPosition.Last) {
+            sourceManager = true
+        }
+    }
+    SectionLabel("布局")
+    SettingGroup {
+        SwitchRow("允许滚动切换标签", "滑动切换标签页", settings.homePageScroll, GroupPosition.First) {
+            viewModel.update { copy(homePageScroll = it) }
+        }
+        SwitchRow("自动隐藏播放条", "键盘弹出时隐藏", settings.autoHidePlayBar, GroupPosition.Middle) {
+            viewModel.update { copy(autoHidePlayBar = it) }
+        }
+        SwitchRow("允许进度条拖动", checked = settings.allowProgressBarSeek, position = GroupPosition.Last) {
+            viewModel.update { copy(allowProgressBarSeek = it) }
+        }
+    }
+    if (languageDialog) LanguageDialog(
+        settings.langId,
+        { viewModel.update { copy(langId = it) }; languageDialog = false },
+        { languageDialog = false }
+    )
+    if (sourceManager) UserApiSourceManager(onDismiss = { sourceManager = false })
+}
+
+@Composable
+private fun LanguageDialog(selected: String?, onSelect: (String?) -> Unit, onDismiss: () -> Unit) {
+    val choices = listOf(null to "跟随系统", "zh-cn" to "中文（简体）", "zh-tw" to "中文（繁體）", "en-us" to "English (US)")
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(12.dp),
+        title = { Text("选择语言") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                choices.forEach { (id, label) ->
+                    Surface(
+                        onClick = { onSelect(id) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected == id) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                            if (selected == id) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
                 }
-                Icon(Icons.Filled.ChevronRight, null, Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
             }
-            androidx.compose.material3.DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false }
-            ) {
-                options.forEachIndexed { idx, opt ->
-                    val label = labels?.getOrNull(idx) ?: opt
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } }
+    )
+}
+
+@Composable
+private fun PlayerSettings(viewModel: SettingsViewModel) {
+    val settings by viewModel.settings.collectAsState()
+    var qualityMenu by remember { mutableStateOf(false) }
+    var cacheMenu by remember { mutableStateOf(false) }
+    SectionLabel("播放")
+    SettingGroup {
+        Box {
+            DropdownActionRow("播放音质", settings.playQuality, Icons.Rounded.ArrowDropDown, GroupPosition.First) { qualityMenu = true }
+            DropdownMenu(qualityMenu, { qualityMenu = false }) {
+                listOf("128k", "192k", "320k", "flac", "flac24bit").forEach { quality ->
                     DropdownMenuItem(
-                        text = { Text(label) },
-                        onClick = { onSelect(opt); expanded = false },
-                        leadingIcon = if (opt == selected) { { Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) } } else null
+                        text = { Text(quality) },
+                        leadingIcon = if (settings.playQuality == quality) ({ Icon(Icons.Rounded.Check, null) }) else null,
+                        onClick = { viewModel.update { copy(playQuality = quality) }; qualityMenu = false }
+                    )
+                }
+            }
+        }
+        SwitchRow("启动后自动播放", checked = settings.startupAutoPlay, position = GroupPosition.Middle) {
+            viewModel.update { copy(startupAutoPlay = it) }
+        }
+        SwitchRow("保存播放时长", "从上次位置继续播放", settings.isSavePlayTime, GroupPosition.Middle) {
+            viewModel.update { copy(isSavePlayTime = it) }
+        }
+        Box {
+            DropdownActionRow("缓存大小", "${settings.cacheSize}MB", Icons.Rounded.ArrowDropDown, GroupPosition.Last) { cacheMenu = true }
+            DropdownMenu(cacheMenu, { cacheMenu = false }) {
+                listOf("100", "200", "500", "1000", "2000").forEach { size ->
+                    DropdownMenuItem(
+                        text = { Text("${size}MB") },
+                        leadingIcon = if (settings.cacheSize == size) ({ Icon(Icons.Rounded.Check, null) }) else null,
+                        onClick = { viewModel.update { copy(cacheSize = size) }; cacheMenu = false }
                     )
                 }
             }
         }
     }
-}
-
-@Composable
-fun SettingsSliderItem(title: String, value: Float, range: ClosedFloatingPointRange<Float>,
-                       onValueChange: (Float) -> Unit = {},
-                       isFirst: Boolean = false, isLast: Boolean = false) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            Text(formatSliderVal(title, value), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Slider(value = value, onValueChange = onValueChange, valueRange = range)
+    SectionLabel("功能")
+    SettingGroup {
+        SwitchRow("音频焦点", checked = settings.isHandleAudioFocus, position = GroupPosition.First) { viewModel.update { copy(isHandleAudioFocus = it) } }
+        SwitchRow("歌词翻译", checked = settings.isShowLyricTranslation, position = GroupPosition.Middle) { viewModel.update { copy(isShowLyricTranslation = it) } }
+        SwitchRow("通知栏显示封面", checked = settings.isShowNotificationImage, position = GroupPosition.Middle) { viewModel.update { copy(isShowNotificationImage = it) } }
+        SwitchRow("自动清空已播放列表", checked = settings.isAutoCleanPlayedList, position = GroupPosition.Middle) { viewModel.update { copy(isAutoCleanPlayedList = it) } }
+        SwitchRow("蓝牙歌词", "蓝牙设备上显示当前歌词", settings.isShowBluetoothLyric, GroupPosition.Last) { viewModel.update { copy(isShowBluetoothLyric = it) } }
     }
 }
 
 @Composable
-fun SettingsActionItem(title: String, description: String,
-                       isFirst: Boolean = false, isLast: Boolean = false,
-                       onClick: () -> Unit = {}) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(2.dp),
-        color = MaterialTheme.colorScheme.surfaceBright,
-        onClick = onClick
+private fun DesktopLyricSettings(viewModel: SettingsViewModel) {
+    val settings by viewModel.settings.collectAsState()
+    SectionLabel("桌面歌词")
+    SettingGroup {
+        SwitchRow("启用", checked = settings.desktopLyricEnable, position = GroupPosition.First) { viewModel.update { copy(desktopLyricEnable = it) } }
+        SwitchRow("锁定", checked = settings.desktopLyricIsLock, position = GroupPosition.Middle) { viewModel.update { copy(desktopLyricIsLock = it) } }
+        SwitchRow("单行模式", checked = settings.desktopLyricIsSingleLine, position = GroupPosition.Middle) { viewModel.update { copy(desktopLyricIsSingleLine = it) } }
+        SwitchRow("切换动画", checked = settings.desktopLyricShowToggleAnima, position = GroupPosition.Last) { viewModel.update { copy(desktopLyricShowToggleAnima = it) } }
+    }
+    SectionLabel("样式")
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(320.dp),
+        RoundedCornerShape(8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
-        Row(Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(description, style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                SliderSettingRow("最大行数", settings.desktopLyricMaxLineNum.toFloat(), settings.desktopLyricMaxLineNum.toString(), 2f..9.5f) {
+                    viewModel.update { copy(desktopLyricMaxLineNum = it.toInt()) }
+                }
+                SliderSettingRow("窗口宽度", settings.desktopLyricWidth.toFloat(), settings.desktopLyricWidth.toString(), 100f..600f) {
+                    viewModel.update { copy(desktopLyricWidth = it.toInt()) }
+                }
+                SliderSettingRow("字体大小", settings.desktopLyricFontSize.toFloat(), settings.desktopLyricFontSize.toString(), 6f..51f) {
+                    viewModel.update { copy(desktopLyricFontSize = it.toInt()) }
+                }
+                SliderSettingRow("不透明度", settings.desktopLyricOpacity, "${(settings.desktopLyricOpacity * 100).toInt().coerceAtMost(100)}%", 0.2f..2.2f) {
+                    viewModel.update { copy(desktopLyricOpacity = it) }
+                }
             }
-            Icon(Icons.Filled.ChevronRight, null, Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
         }
     }
 }
 
 @Composable
-fun SettingsInfoItem(label: String, value: String,
-                     isFirst: Boolean = false, isLast: Boolean = false) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        Text(value, style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun SliderSettingRow(
+    label: String,
+    value: Float,
+    display: String,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Row(Modifier.fillMaxWidth().height(24.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp))
+        Spacer(Modifier.width(12.dp))
+        Text(
+            display,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
+        )
+    }
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        valueRange = range,
+        modifier = Modifier.fillMaxWidth().height(52.dp),
+        thumb = {
+            Box(Modifier.size(width = 4.dp, height = 44.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.primary))
+        },
+        track = { state ->
+            SliderDefaults.Track(
+                sliderState = state,
+                modifier = Modifier.height(16.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                    inactiveTrackColor = MaterialTheme.colorScheme.secondaryContainer
+                )
+            )
+        }
+    )
+}
+
+@Composable
+private fun SearchSettings(viewModel: SettingsViewModel) {
+    val settings by viewModel.settings.collectAsState()
+    SectionLabel("搜索设置")
+    SettingGroup {
+        SwitchRow("显示热门搜索", checked = settings.searchIsShowHotSearch, position = GroupPosition.First) { viewModel.update { copy(searchIsShowHotSearch = it) } }
+        SwitchRow("显示搜索历史", checked = settings.searchIsShowHistorySearch, position = GroupPosition.Last) { viewModel.update { copy(searchIsShowHistorySearch = it) } }
     }
 }
 
-private fun formatSliderVal(title: String, v: Float) = when {
-    title.contains("Font") || title.contains("Size") || title.contains("Lines") || title.contains("Width") -> v.toInt().toString()
-    title.contains("Volume") || title.contains("音量") -> "${(v * 100).toInt()}%"
-    title.contains("Rate") || title.contains("Speed") || title.contains("速率") || title.contains("倍速") -> "${"%.2f".format(v)}x"
-    title.contains("Opacity") -> "${(v * 100).toInt()}%"
-    else -> v.toString()
+@Composable
+private fun ListSettings(viewModel: SettingsViewModel) {
+    val settings by viewModel.settings.collectAsState()
+    SectionLabel("显示")
+    SettingGroup {
+        SwitchRow("点击列表中的歌曲时自动切换到当前列表", "仅对 “歌单” 和 “排行榜” 有效", settings.listIsClickPlayList, GroupPosition.First) { viewModel.update { copy(listIsClickPlayList = it) } }
+        SwitchRow("显示音源标识", checked = settings.listIsShowSource, position = GroupPosition.Middle) { viewModel.update { copy(listIsShowSource = it) } }
+        SwitchRow("显示歌曲专辑名", checked = settings.listIsShowAlbumName, position = GroupPosition.Middle) { viewModel.update { copy(listIsShowAlbumName = it) } }
+        SwitchRow("显示歌曲时长", checked = settings.listIsShowInterval, position = GroupPosition.Middle) { viewModel.update { copy(listIsShowInterval = it) } }
+        SwitchRow("保存滚动位置", checked = settings.listIsSaveScrollLocation, position = GroupPosition.Last) { viewModel.update { copy(listIsSaveScrollLocation = it) } }
+    }
+    SectionLabel("添加歌曲")
+    val options = listOf("top", "bottom", "none")
+    val labels = listOf("顶部", "底部", "无标签")
+    ExposedDropdownSetting("位置", labels[options.indexOf(settings.listAddMusicLocationType).coerceAtLeast(0)], labels) {
+        viewModel.update { copy(listAddMusicLocationType = options[labels.indexOf(it)]) }
+    }
+}
+
+@Composable
+private fun ExposedDropdownSetting(label: String, selected: String, options: List<String>, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded, { expanded = it }, Modifier.padding(horizontal = 16.dp)) {
+        OutlinedTextField(
+            selected, {}, readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, "展开选项") },
+            colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable)
+        )
+        DropdownMenu(expanded, { expanded = false }, Modifier.width(280.dp).background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(4.dp))) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option) },
+                    leadingIcon = if (option == selected) ({ Icon(Icons.Rounded.Check, null) }) else null,
+                    onClick = { onSelect(option); expanded = false },
+                    modifier = Modifier.height(48.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncSettings(viewModel: SettingsViewModel) {
+    val settings by viewModel.settings.collectAsState()
+    val context = LocalContext.current
+    var ip by rememberSaveable(settings.syncIpAddress) { mutableStateOf(settings.syncIpAddress) }
+    var port by rememberSaveable(settings.syncPort) { mutableStateOf(settings.syncPort) }
+    var selectedHistory by rememberSaveable(settings.syncIpAddress, settings.syncPort) {
+        mutableStateOf(if (settings.syncIpAddress.isBlank()) "http://192.168.31.14:8088" else "http://${settings.syncIpAddress}:${settings.syncPort}")
+    }
+    SectionLabel("开关", 12.sp)
+    SettingGroup {
+        SwitchRow("启用同步", "跨设备同步歌单", settings.syncEnable, GroupPosition.Single) {
+            viewModel.update { copy(syncEnable = it) }
+        }
+    }
+    SectionLabel("配置", 12.sp)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val ipValid = ip.isBlank() || android.util.Patterns.IP_ADDRESS.matcher(ip).matches()
+        OutlinedTextField(
+            value = ip,
+            onValueChange = {
+                ip = it
+                if (ipValid) viewModel.update { copy(syncIpAddress = it.trim()) }
+            },
+            label = { Text("IP 地址") },
+            singleLine = true,
+            isError = !ipValid,
+            supportingText = { Text(if (ipValid) "同步服务所在设备的 IPv4 地址" else "请输入有效 IP 地址", style = MaterialTheme.typography.bodySmall) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+        val portValid = port.toIntOrNull() in 1..65535
+        OutlinedTextField(
+            value = port,
+            onValueChange = {
+                val filtered = it.filter(Char::isDigit).take(5)
+                port = filtered
+                if (filtered.isEmpty() || filtered.toIntOrNull() in 1..65535) viewModel.update { copy(syncPort = filtered) }
+            },
+            label = { Text("端口号") },
+            singleLine = true,
+            isError = !portValid,
+            supportingText = { Text(if (portValid) "本地同步服务端口" else "端口范围为 1–65535", style = MaterialTheme.typography.bodySmall) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+        val history = remember(settings.syncHistory) {
+            (settings.syncHistory.split(';').filter(String::isNotBlank) + "无标签").distinct()
+        }
+        ExposedDropdownSetting("历史连接", selectedHistory, history) {
+            selectedHistory = it
+            if (it != "无标签") {
+                val uri = it.toUri()
+                val newIp = uri.host ?: ""
+                val newPort = uri.port.takeIf { value -> value > 0 }?.toString() ?: "8088"
+                ip = newIp
+                port = newPort
+                val merged = (history.filter { entry -> entry != "无标签" } + it).distinct()
+                viewModel.update { copy(syncIpAddress = newIp, syncPort = newPort, syncHistory = merged.joinToString(";")) }
+            }
+        }
+        Card(
+            Modifier.fillMaxWidth().height(120.dp),
+            RoundedCornerShape(8.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                Column(Modifier.padding(20.dp)) {
+                    Text("信息", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(4.dp))
+                    Text("当前设备地址：192.168.31.188；状态：未连接", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(
+                    onClick = {
+                        context.getSystemService(android.content.ClipboardManager::class.java)
+                            .setPrimaryClip(android.content.ClipData.newPlainText("同步地址", "http://192.168.31.188:$port"))
+                        Toast.makeText(context, "已复制当前设备地址", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 4.dp)
+                ) { Text("复制地址") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupSettings(viewModel: SettingsViewModel) {
+    val context = LocalContext.current
+    val playerViewModel: PlayerViewModel = hiltViewModel()
+    var pendingImport by rememberSaveable { mutableStateOf("") }
+    var confirmDialog by rememberSaveable { mutableStateOf(false) }
+
+    val exportSettingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        uri?.let {
+            val ok = viewModel.backupManager.exportSettings(it, viewModel.settings.value)
+            Toast.makeText(context, if (ok) "设置已导出" else "导出失败，请重试", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val exportListLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        uri?.let {
+            val ok = viewModel.backupManager.exportAllLists(it, playerViewModel.getDefaultList())
+            Toast.makeText(context, if (ok) "歌单已导出" else "导出失败，请重试", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val exportAllLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        uri?.let {
+            val ok = viewModel.backupManager.exportAllData(it, viewModel.settings.value, playerViewModel.getDefaultList())
+            Toast.makeText(context, if (ok) "所有数据已导出" else "导出失败，请重试", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val importSettingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let {
+            val imported = viewModel.backupManager.importSettings(it)
+            if (imported != null) {
+                viewModel.applyImportedSettings(imported)
+                Toast.makeText(context, "设置已导入", Toast.LENGTH_SHORT).show()
+            } else Toast.makeText(context, "导入失败：文件格式不正确", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val importListLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let {
+            val imported = viewModel.backupManager.importLists(it)
+            Toast.makeText(context, if (imported != null) "歌单已导入" else "导入失败：文件格式不正确", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val importAllLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let {
+            val imported = viewModel.backupManager.importAll(it)
+            if (imported.first != null) viewModel.applyImportedSettings(imported.first!!)
+            Toast.makeText(context, if (imported.first != null || imported.second != null) "所有数据已导入" else "导入失败：文件格式不正确", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    SectionLabel("备份")
+    SettingGroup {
+        DropdownActionRow("导出设置", "保存设置到文件", Icons.Rounded.ChevronRight, GroupPosition.First) {
+            exportSettingsLauncher.launch("lx-settings-${System.currentTimeMillis()}.lxmc")
+        }
+        DropdownActionRow("导出歌单", "保存歌单到文件", Icons.Rounded.ChevronRight, GroupPosition.Middle) {
+            exportListLauncher.launch("lx-playlists-${System.currentTimeMillis()}.lxmc")
+        }
+        DropdownActionRow("导出所有数据", "保存所有数据到文件", Icons.Rounded.ChevronRight, GroupPosition.Last) {
+            exportAllLauncher.launch("lx-all-data-${System.currentTimeMillis()}.lxmc")
+        }
+    }
+    SectionLabel("恢复")
+    SettingGroup {
+        DropdownActionRow("导入设置", "从文件读取设置", Icons.Rounded.ChevronRight, GroupPosition.First) { pendingImport = "settings"; confirmDialog = true }
+        DropdownActionRow("导入歌单", "从文件读取歌单", Icons.Rounded.ChevronRight, GroupPosition.Middle) { pendingImport = "lists"; confirmDialog = true }
+        DropdownActionRow("导入所有数据", "从文件读取所有数据", Icons.Rounded.ChevronRight, GroupPosition.Last) { pendingImport = "all"; confirmDialog = true }
+    }
+    if (confirmDialog) AlertDialog(
+        onDismissRequest = { confirmDialog = false },
+        shape = RoundedCornerShape(12.dp),
+        title = { Text("确认导入？") },
+        text = { Text("同名数据可能被备份文件中的内容覆盖。此操作无法撤销。") },
+        confirmButton = {
+            Button(onClick = {
+                val types = arrayOf("application/octet-stream", "application/json", "*/*")
+                when (pendingImport) {
+                    "settings" -> importSettingsLauncher.launch(types)
+                    "lists" -> importListLauncher.launch(types)
+                    "all" -> importAllLauncher.launch(types)
+                }
+                confirmDialog = false
+            }, shape = RoundedCornerShape(8.dp)) { Text("选择文件") }
+        },
+        dismissButton = { TextButton(onClick = { confirmDialog = false }) { Text("取消") } }
+    )
+}
+
+@Composable
+private fun OtherSettings(viewModel: SettingsViewModel) {
+    val context = LocalContext.current
+    val cacheSize by viewModel.cacheSizeStr.collectAsState()
+    var clearDialog by remember { mutableStateOf(false) }
+    var dislikeDialog by remember { mutableStateOf(false) }
+    SectionLabel("工具")
+    SettingGroup {
+        DropdownActionRow("管理不喜欢列表", "查看和编辑不喜欢的歌曲", Icons.Rounded.ChevronRight, GroupPosition.First) { dislikeDialog = true }
+        DropdownActionRow("清理资源缓存", "缓存大小：$cacheSize", Icons.Rounded.ChevronRight, GroupPosition.Last) { clearDialog = true }
+    }
+    if (dislikeDialog) AlertDialog(
+        onDismissRequest = { dislikeDialog = false },
+        shape = RoundedCornerShape(12.dp),
+        icon = { Icon(Icons.Rounded.Favorite, null) },
+        title = { Text("不喜欢列表") },
+        text = { Text("暂无不喜欢的歌曲。\n在歌曲菜单中选择“不喜欢”后，歌曲会显示在这里。") },
+        confirmButton = { TextButton(onClick = { dislikeDialog = false }) { Text("完成") } }
+    )
+    if (clearDialog) AlertDialog(
+        onDismissRequest = { clearDialog = false },
+        shape = RoundedCornerShape(12.dp),
+        icon = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
+        title = { Text("清理资源缓存") },
+        text = { Text("当前缓存：$cacheSize\n缓存清理不会删除歌单和播放记录。") },
+        confirmButton = {
+            Button(
+                onClick = {
+                    viewModel.clearCaches()
+                    clearDialog = false
+                    Toast.makeText(context, "资源缓存已清理", Toast.LENGTH_SHORT).show()
+                },
+                shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError)
+            ) { Text("清理") }
+        },
+        dismissButton = { TextButton(onClick = { clearDialog = false }) { Text("取消") } }
+    )
+}
+
+@Composable
+private fun AboutSettings(viewModel: SettingsViewModel) {
+    val context = LocalContext.current
+    SectionLabel("版本信息")
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(96.dp),
+        RoundedCornerShape(8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(Modifier.padding(20.dp)) {
+            Text("LX Music Compose", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Text("2.0.0-alpha.1 [79]", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    SettingGroup {
+        DropdownActionRow("检查更新", "查看是否有新版本", Icons.Rounded.ChevronRight, GroupPosition.Single) {
+            openUrl(context, "https://github.com/lyswhut/lx-music-mobile/releases")
+        }
+    }
+    SectionLabel("贡献者")
+    SettingGroup {
+        DropdownActionRow("查看贡献者信息", "", Icons.Rounded.ChevronRight, GroupPosition.Single) {
+            openUrl(context, "https://github.com/lyswhut/lx-music-mobile/graphs/contributors")
+        }
+    }
+    SectionLabel("开源库")
+    SettingGroup {
+        DropdownActionRow("查看使用的开源库", "", Icons.Rounded.ChevronRight, GroupPosition.Single) {
+            openUrl(context, "https://github.com/lyswhut/lx-music-mobile/network/dependencies")
+        }
+    }
+}
+
+private fun openUrl(context: android.content.Context, url: String) {
+    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) }
+        .onFailure { Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show() }
+}
+
+@Composable
+private fun SectionLabel(text: String, size: TextUnit = 14.sp) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall.copy(fontSize = size, lineHeight = size * 1.4f, fontFamily = FontFamily.SansSerif),
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp)
+    )
+}
+
+private enum class GroupPosition { First, Middle, Last, Single }
+
+private fun groupPosition(index: Int, count: Int) = when {
+    count == 1 -> GroupPosition.Single
+    index == 0 -> GroupPosition.First
+    index == count - 1 -> GroupPosition.Last
+    else -> GroupPosition.Middle
+}
+
+@Composable
+private fun SettingGroup(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+        content = content
+    )
+}
+
+private fun groupShape(position: GroupPosition) = when (position) {
+    GroupPosition.Single -> RoundedCornerShape(28.dp)
+    GroupPosition.First -> RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 8.dp, bottomEnd = 8.dp)
+    GroupPosition.Middle -> RoundedCornerShape(8.dp)
+    GroupPosition.Last -> RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 28.dp, bottomEnd = 28.dp)
+}
+
+@Composable
+private fun PressScaleSurface(onClick: () -> Unit, position: GroupPosition, content: @Composable () -> Unit) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        if (pressed) 0.985f else 1f,
+        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "expressivePressScale"
+    )
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = groupShape(position),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale }
+    ) { content() }
+}
+
+@Composable
+private fun SettingsNavigationRow(entry: SettingsEntry, position: GroupPosition, onClick: () -> Unit) {
+    PressScaleSurface(onClick, position) {
+        Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 72.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                Icon(entry.icon, entry.title, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Spacer(Modifier.width(16.dp))
+            Text(entry.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, description: String = "", checked: Boolean, position: GroupPosition, onCheckedChange: (Boolean) -> Unit) {
+    PressScaleSurface({ onCheckedChange(!checked) }, position) {
+        Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 72.dp).padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                if (description.isNotBlank()) Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(checked, onCheckedChange)
+        }
+    }
+}
+
+@Composable
+private fun DropdownActionRow(title: String, description: String, icon: ImageVector, position: GroupPosition, onClick: () -> Unit) {
+    PressScaleSurface(onClick, position) {
+        Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 72.dp).padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                if (description.isNotBlank()) Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(12.dp))
+            Icon(icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+
+@Composable
+fun SettingsSwitchItem(
+    title: String,
+    description: String = "",
+    checked: Boolean = false,
+    onCheckedChange: (Boolean) -> Unit = {}
+) {
+    SwitchRow(title, description, checked, GroupPosition.Single, onCheckedChange)
+}
+
+@Composable
+fun SettingsSliderItem(
+    title: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit = {},
+    isFirst: Boolean = false,
+    isLast: Boolean = false
+) {
+    val display = when {
+        title.contains("音量") || title.lowercase().contains("volume") -> "${(value * 100).toInt()}%"
+        title.lowercase().contains("rate") -> "%.2fx".format(value)
+        else -> value.toInt().toString()
+    }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp)
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                Text(display, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Slider(value, onValueChange, valueRange = range)
+        }
+    }
 }

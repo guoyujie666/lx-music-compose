@@ -39,7 +39,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -74,6 +74,8 @@ import androidx.compose.runtime.collectAsState
 import cn.guoyujie666.music.compose.ui.navigation.Navigator
 import cn.guoyujie666.music.compose.ui.navigation.PlayDetailRoute
 import cn.guoyujie666.music.compose.ui.navigation.SonglistDetailRoute
+import cn.guoyujie666.music.compose.ui.theme.ThemeBackground
+import cn.guoyujie666.music.compose.ui.theme.rememberWindowLayoutInfo
 import cn.guoyujie666.music.compose.ui.home.tabs.LeaderboardTab
 import cn.guoyujie666.music.compose.ui.home.tabs.MyListTab
 import cn.guoyujie666.music.compose.ui.home.tabs.SearchTab
@@ -99,7 +101,7 @@ private data class HomeTab(
 private val tabIcons = listOf(
     Icons.Outlined.Search to Icons.Outlined.Search,
     Icons.Outlined.Album to Icons.Outlined.Album,
-    Icons.Outlined.Star to Icons.Outlined.Star,
+    Icons.Outlined.BarChart to Icons.Outlined.BarChart,
     Icons.Outlined.FavoriteBorder to Icons.Filled.Favorite,
     Icons.Filled.Settings to Icons.Filled.Settings,
 )
@@ -138,7 +140,8 @@ fun HomeScreen(navigator: Navigator) {
 
     cn.guoyujie666.music.compose.ui.theme.ThemeBackground(Modifier.fillMaxSize()) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val isWide = maxWidth > 600.dp
+        val layoutInfo = rememberWindowLayoutInfo()
+        val isWide = layoutInfo.showNavigationRail
 
         if (isWide) {
             // Wide screen: NavigationRail on left, content + player on right
