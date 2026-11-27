@@ -557,8 +557,10 @@ class KwSource @Inject constructor() : MusicSource {
 
     // ── Comments ──────────────────────────────────────────────────
 
-    override suspend fun getHotComments(musicInfo: MusicInfo, page: Int, limit: Int) = Result.success(CommentResult())
-    override suspend fun getNewComments(musicInfo: MusicInfo, page: Int, limit: Int) = Result.success(CommentResult())
+    override suspend fun getHotComments(musicInfo: MusicInfo, page: Int, limit: Int): Result<CommentResult> =
+        KwComments.get(musicInfo, page, limit, hot = true)
+    override suspend fun getNewComments(musicInfo: MusicInfo, page: Int, limit: Int): Result<CommentResult> =
+        KwComments.get(musicInfo, page, limit, hot = false)
 
     /** Parse quality from kbangserver "formats" pipe-delimited codes (e.g. "MP3128|MP3H|ALFLAC"). */
     private fun parseKwFormats(formats: String): List<MusicQualityType> {

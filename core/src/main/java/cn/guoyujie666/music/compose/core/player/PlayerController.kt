@@ -1,7 +1,6 @@
 package cn.guoyujie666.music.compose.core.player
 
 import android.content.Context
-import android.content.Intent
 import cn.guoyujie666.music.compose.core.event.EventBus
 import dagger.hilt.android.qualifiers.ApplicationContext
 import cn.guoyujie666.music.compose.core.model.MusicInfo
@@ -12,12 +11,16 @@ import cn.guoyujie666.music.compose.core.model.PlaybackProgress
 import cn.guoyujie666.music.compose.core.model.PlayerStatus
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.widget.Toast
 import cn.guoyujie666.music.compose.core.music.AggregateSearch
 import cn.guoyujie666.music.compose.core.music.SourceRegistry
 import cn.guoyujie666.music.compose.core.music.UserApiSource
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
@@ -26,12 +29,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import android.util.Log
+import androidx.annotation.MainThread
+import cn.guoyujie666.music.compose.core.model.AppSetting
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.max
-import kotlin.random.Random
 
 /**
  * Core player controller — orchestrates music playback.
@@ -41,7 +51,7 @@ import kotlin.random.Random
  *
  * Key design decisions:
  * - State managed via MutableStateFlow (replaces mutable singleton + events)
- * - 2-track queue pattern adapted for Media3's playlist model
+ * - The controller owns queue navigation; Media3 holds only the current song
  * - Cross-source matching and dislike filtering preserved
  */
 @Singleton
@@ -127,31 +137,24 @@ class PlayerController @Inject constructor(
     private val _albumArt = MutableStateFlow<String?>(null)
     val albumArt: StateFlow<String?> = _albumArt.asStateFlow()
 
-    private val _comments = MutableStateFlow<Pair<List<cn.guoyujie666.music.compose.core.music.CommentItem>, List<cn.guoyujie666.music.compose.core.music.CommentItem>>?>(null)
-    val comments: StateFlow<Pair<List<cn.guoyujie666.music.compose.core.music.CommentItem>, List<cn.guoyujie666.music.compose.core.music.CommentItem>>?> = _comments.asStateFlow()
+    private val commentPager = cn.guoyujie666.music.compose.core.music.CommentPager(scope, sourceFor = { music ->
+        // Comments belong to the song's native platform, independently of its playback URL provider.
+        sourceRegistry.getSource(music.source)?.takeIf { it !is UserApiSource && it.supportsComments }
+            ?: aggregateSearch.getSource(music.source)?.takeIf { it.supportsComments }
+    })
+    val comments = commentPager.state
 
     fun fetchComments() {
-        val info = _currentMusicInfo.value ?: return
-        scope.launch(Dispatchers.IO) {
-            try {
-                val s = settingsManager.getSettings()
-                val apiSourceId = s.apiSource
-                val source = if (apiSourceId.startsWith("user_api_")) sourceRegistry.getSource(apiSourceId)
-                    else sourceRegistry.getSource(info.musicInfo.source) ?: aggregateSearch.getSource(info.musicInfo.source)
-                val emptyComments: List<cn.guoyujie666.music.compose.core.music.CommentItem> = emptyList()
-                if (source?.supportsComments == true) {
-                    val hot: List<cn.guoyujie666.music.compose.core.music.CommentItem> = source.getHotComments(info.musicInfo, 1, 20).getOrElse { cn.guoyujie666.music.compose.core.music.CommentResult() }.list
-                    val nw: List<cn.guoyujie666.music.compose.core.music.CommentItem> = source.getNewComments(info.musicInfo, 1, 20).getOrElse { cn.guoyujie666.music.compose.core.music.CommentResult() }.list
-                    _comments.value = Pair<List<cn.guoyujie666.music.compose.core.music.CommentItem>, List<cn.guoyujie666.music.compose.core.music.CommentItem>>(hot, nw)
-                } else {
-                    _comments.value = Pair<List<cn.guoyujie666.music.compose.core.music.CommentItem>, List<cn.guoyujie666.music.compose.core.music.CommentItem>>(emptyComments, emptyComments)
-                }
-            } catch (_: Exception) { _comments.value = Pair(emptyList(), emptyList()) }
-        }
+        commentPager.select(_currentMusicInfo.value?.musicInfo)
+        commentPager.refresh()
     }
+
+    fun loadMoreComments(sort: cn.guoyujie666.music.compose.core.music.CommentSort) = commentPager.loadMore(sort)
+    fun retryComments(sort: cn.guoyujie666.music.compose.core.music.CommentSort) = commentPager.retry(sort)
 
     // === Lists ===
     private val playedList = mutableListOf<PlayMusicInfo>()          // History
+    private var playedListIndex = -1
     private val tempPlayList = mutableListOf<PlayMusicInfo>()        // "Play later" queue
     private val defaultList = mutableListOf<MusicInfo>()             // 试听列表 — accumulates tapped songs
     private var listId: String? = null                               // Current playlist
@@ -172,75 +175,26 @@ class PlayerController @Inject constructor(
     private var isAutoCleanPlayedList: Boolean = false
     var bluetoothLyricEnabled: Boolean = false
     private var lastBluetoothTitle: String = ""
-    var desktopLyricEnabled: Boolean = false
-    private var lastDesktopLyric: String = ""
-    private var lastDesktopTranslation: String = ""
-    private var desktopLyricServiceStarted: Boolean = false
-
-    fun sendDesktopLyricStyle() {
-        if (!desktopLyricEnabled || !desktopLyricServiceStarted) return
-        val settings = runCatching { kotlinx.coroutines.runBlocking { settingsManager.getSettings() } }.getOrNull() ?: return
-        val intent = Intent("cn.guoyujie666.music.compose.DESKTOP_LYRIC_STYLE")
-        intent.setPackage(context.packageName)
-        intent.putExtra("font_size", settings.desktopLyricFontSize.toFloat())
-        intent.putExtra("opacity", settings.desktopLyricOpacity)
-        intent.putExtra("unplayed_color", settings.desktopLyricUnplayColor)
-        intent.putExtra("played_color", settings.desktopLyricPlayedColor)
-        intent.putExtra("shadow_color", settings.desktopLyricShadowColor)
-        intent.putExtra("is_locked", settings.desktopLyricIsLock)
-        intent.putExtra("is_single_line", settings.desktopLyricIsSingleLine)
-        intent.putExtra("max_lines", settings.desktopLyricMaxLineNum)
-        intent.putExtra("width", settings.desktopLyricWidth)
-        intent.putExtra("text_align_x", settings.desktopLyricTextPositionX)
-        intent.putExtra("text_align_y", settings.desktopLyricTextPositionY)
-        context.startService(intent)
-    }
-
-    fun ensureDesktopLyricService() {
-        android.util.Log.d("DesktopLyric", "ensureDesktopLyricService enabled=$desktopLyricEnabled started=$desktopLyricServiceStarted")
-        if (!desktopLyricEnabled || desktopLyricServiceStarted) return
-        // Check overlay permission first
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-            if (!android.provider.Settings.canDrawOverlays(context)) {
-                showError("请先授予悬浮窗权限")
-                desktopLyricEnabled = false
-                return
-            }
-        }
-        val intent = Intent("cn.guoyujie666.music.compose.DESKTOP_LYRIC_SHOW")
-        intent.setPackage(context.packageName)
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            context.startForegroundService(intent)
-        } else {
-            context.startService(intent)
-        }
-        desktopLyricServiceStarted = true
-        sendDesktopLyricStyle()
-    }
-
-    private fun stopDesktopLyricService() {
-        if (!desktopLyricServiceStarted) return
-        val intent = Intent("cn.guoyujie666.music.compose.DESKTOP_LYRIC_HIDE")
-        intent.setPackage(context.packageName)
-        context.startService(intent)
-        desktopLyricServiceStarted = false
-    }
-
-    private fun updateDesktopLyric(lyric: String, translation: String?, isPlaying: Boolean) {
-        if (!desktopLyricEnabled || !desktopLyricServiceStarted) return
-        if (lyric == lastDesktopLyric && translation == lastDesktopTranslation) return
-        lastDesktopLyric = lyric
-        lastDesktopTranslation = translation ?: ""
-        val intent = Intent("cn.guoyujie666.music.compose.DESKTOP_LYRIC_UPDATE")
-        intent.setPackage(context.packageName)
-        intent.putExtra("lyric", lyric)
-        intent.putExtra("translation", translation)
-        intent.putExtra("is_playing", isPlaying)
-        context.startService(intent)
-    }
-
     // === Progress tracking ===
     private var progressJob: Job? = null
+    private var playbackJob: Job? = null
+    private var restoredMetadataJob: Job? = null
+    private var playbackRequestId = 0L
+    // A completion can already be queued when a pause/replay invalidates the same loaded request.
+    private var playbackControlGeneration = 0L
+    private var playWhenReady = false
+    private val sleepTimerEngine = SleepTimer(
+        scope = scope,
+        elapsedRealtime = SystemClock::elapsedRealtime,
+        playingRequest = {
+            playbackRequestId.takeIf {
+                playWhenReady && _isPlaying.value && exoPlayerManager.currentRequestId == it
+            }
+        },
+        stopPlayback = ::pause,
+    )
+    val sleepTimer: StateFlow<SleepTimerState> = sleepTimerEngine.state
+    val sleepTimerPreferences: StateFlow<SleepTimerPreferences>
     // Auto-skip timer for unplayable songs (matches RN's delayNextTimeout = 5000ms)
     private var autoSkipJob: Job? = null
 
@@ -249,14 +203,42 @@ class PlayerController @Inject constructor(
 
     init {
         // Load settings synchronously so play mode is ready before any playback
-        val settings = runCatching { kotlinx.coroutines.runBlocking { settingsManager.getSettings() } }.getOrDefault(cn.guoyujie666.music.compose.core.model.AppSetting())
+        val settings = runCatching { kotlinx.coroutines.runBlocking { settingsManager.getSettings() } }.getOrDefault(AppSetting())
+        sleepTimerPreferences = settingsManager.settingsFlow
+            .map(::sleepTimerPreferencesFrom)
+            .stateIn(scope, SharingStarted.Eagerly, sleepTimerPreferencesFrom(settings))
         _togglePlayMethod.value = settings.togglePlayMethod
         isSavePlayTime = settings.isSavePlayTime
         isAutoCleanPlayedList = settings.isAutoCleanPlayedList
         bluetoothLyricEnabled = settings.isShowBluetoothLyric
-        desktopLyricEnabled = settings.desktopLyricEnable
         _volume.value = settings.volume
         _playbackRate.value = settings.playbackRate
+        exoPlayerManager.setAudioOffloadEnabled(settings.isEnableAudioOffload)
+
+        scope.launch {
+            sleepTimer
+                .map { it is SleepTimerState.CountingDown }
+                .distinctUntilChanged()
+                .collect(exoPlayerManager::setSleepTimerCountingDown)
+        }
+        scope.launch {
+            settingsManager.settingsFlow
+                .map { it.isEnableAudioOffload }
+                .distinctUntilChanged()
+                .collect { exoPlayerManager.setAudioOffloadEnabled(it) }
+        }
+        scope.launch {
+            settingsManager.settingsFlow
+                .map { it.isSavePlayTime }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    if (isSavePlayTime != enabled) {
+                        isSavePlayTime = enabled
+                        // Apply changes to this session, including clearing the saved time on disable.
+                        savePlayState(force = true, capturePosition = true)
+                    }
+                }
+        }
 
         scope.launch {
             // Always restore saved play state on startup (sets the song in UI)
@@ -269,39 +251,60 @@ class PlayerController @Inject constructor(
                     play()
                 } else {
                     // Fetch lyrics and album art to restore full UI state
-                    launch(Dispatchers.IO) {
-                        val info = _currentMusicInfo.value?.musicInfo ?: return@launch
+                    val restored = _currentMusicInfo.value?.musicInfo
+                    restoredMetadataJob = launch(Dispatchers.IO) {
+                        val info = restored ?: return@launch
                         val src = sourceRegistry.getSource(info.source) ?: aggregateSearch.getSource(info.source)
                         try {
                             val lyric = src?.getLyric(info)?.getOrNull()
-                            if (lyric != null && lyric.lyric.isNotBlank()) {
-                                _lyricLines.value = lrcParser.fromLyricInfo(lyric).lines
-                            }
-                        } catch (_: Exception) {}
-                        try {
                             val pic = src?.getPic(info)?.getOrNull()
-                            if (!pic.isNullOrEmpty()) _albumArt.value = pic
+                            withContext(Dispatchers.Main) {
+                                if (playbackRequestId == 0L && _currentMusicInfo.value?.musicInfo == info) {
+                                    if (lyric != null && lyric.lyric.isNotBlank()) {
+                                        _lyricLines.value = lrcParser.fromLyricInfo(lyric).lines
+                                    }
+                                    if (!pic.isNullOrEmpty()) _albumArt.value = pic
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (_: Exception) {}
                     }
                 }
             }
         }
-        exoPlayerManager.onCompletion = {
-            scope.launch { playNext(isAuto = true) }
+        exoPlayerManager.onCompletion = { requestId ->
+            val controlGeneration = playbackControlGeneration
+            scope.launch {
+                if (requestId != playbackRequestId || requestId != exoPlayerManager.currentRequestId ||
+                    controlGeneration != playbackControlGeneration || !playWhenReady
+                ) return@launch
+                if (sleepTimerEngine.shouldStopAtTrackEnd(requestId)) pause() else playNext(isAuto = true)
+            }
         }
-        exoPlayerManager.onSkipToNext = {
-            scope.launch { playNext(isAuto = false) }
+        exoPlayerManager.onPlaybackPaused = { requestId ->
+            if (requestId == playbackRequestId && playWhenReady) {
+                // A permanent audio-focus loss can pause ExoPlayer without a controller command.
+                pausePlayback(pausePlayer = false)
+            }
         }
-        exoPlayerManager.onSkipToPrevious = {
-            scope.launch { playPrev(isAuto = false) }
+        exoPlayerManager.onPlayerError = { requestId, error ->
+            if (requestId == playbackRequestId) {
+                _isPlaying.value = false
+                stopProgressTracking()
+                showError("播放出错: $error")
+                // There is no track left to finish; do not let error recovery start another one.
+                if (playWhenReady && sleepTimerEngine.shouldStopAtTrackEnd(requestId)) {
+                    pause()
+                } else {
+                    scheduleAutoSkip(requestId)
+                }
+            }
         }
-        exoPlayerManager.onPlayerError = { error ->
-            _isPlaying.value = false
-            showError("播放出错: $error")
-            scheduleAutoSkip()
-        }
-        exoPlayerManager.onDurationReady = { dur ->
-            _progress.update { it.copy(maxPlayTime = dur, maxPlayTimeStr = formatTime(dur)) }
+        exoPlayerManager.onDurationReady = { requestId, dur ->
+            if (requestId == playbackRequestId) {
+                _progress.update { it.copy(maxPlayTime = dur, maxPlayTimeStr = formatTime(dur)) }
+            }
         }
     }
 
@@ -310,41 +313,51 @@ class PlayerController @Inject constructor(
      * Playback position (time) is only saved when isSavePlayTime is enabled.
      */
     private var lastSaveTime = 0L
-    private var lastProgressSave = 0L
 
     private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
 
-    private fun savePlayState() {
+    private fun savePlayState(force: Boolean = false, capturePosition: Boolean = false) {
         try {
             val info = _currentMusicInfo.value ?: return
-            val now = System.currentTimeMillis()
-            if (now - lastSaveTime < 1500) return  // throttle
+            val now = SystemClock.elapsedRealtime()
+            if (!force && now - lastSaveTime < 1500) return  // throttle periodic saves only
             lastSaveTime = now
             val playInfo = _playInfo.value
-            val prog = _progress.value
+            val prog = if (capturePosition && exoPlayerManager.currentRequestId == playbackRequestId) {
+                val position = exoPlayerManager.currentPosition.coerceAtLeast(0L)
+                val duration = exoPlayerManager.duration.takeIf { it > 0 } ?: _progress.value.maxPlayTime
+                _progress.value.copy(
+                    nowPlayTime = position,
+                    maxPlayTime = duration,
+                    progress = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+                    nowPlayTimeStr = formatTime(position),
+                    maxPlayTimeStr = formatTime(duration)
+                ).also { _progress.value = it }
+            } else _progress.value
             val savedListId = playInfo.playerListId ?: info.listId
             val editor = playStatePrefs.edit()
                 .putString("listId", savedListId)
                 .putInt("index", playInfo.playerPlayIndex)
                 .putLong("time", if (isSavePlayTime) prog.nowPlayTime else 0L)
                 .putLong("maxTime", prog.maxPlayTime)
-            // Save current music info
-            try {
-                val musicJson = json.encodeToString(cn.guoyujie666.music.compose.core.model.MusicInfo.serializer(), info.musicInfo)
-                editor.putString("lastMusic", musicJson)
-            } catch (_: Exception) {}
-            // Save album art URL
-            val pic = _albumArt.value
-            if (pic != null) editor.putString("lastPic", pic)
-            // Save current music list so playNext/playPrev works after app restart
-            if (savedListId != "default" && musicList.isNotEmpty()) {
+            // Periodic checkpoints only write progress; queue JSON changes at explicit saves.
+            if (force) {
                 try {
-                    val listJson = json.encodeToString(
-                        kotlinx.serialization.builtins.ListSerializer(cn.guoyujie666.music.compose.core.model.MusicInfo.serializer()),
-                        musicList
-                    )
-                    editor.putString("musicList", listJson)
+                    val musicJson = json.encodeToString(cn.guoyujie666.music.compose.core.model.MusicInfo.serializer(), info.musicInfo)
+                    editor.putString("lastMusic", musicJson)
                 } catch (_: Exception) {}
+                val pic = _albumArt.value
+                if (pic != null) editor.putString("lastPic", pic) else editor.remove("lastPic")
+                // Save current music list so playNext/playPrev works after app restart.
+                if (savedListId != "default" && musicList.isNotEmpty()) {
+                    try {
+                        val listJson = json.encodeToString(
+                            kotlinx.serialization.builtins.ListSerializer(cn.guoyujie666.music.compose.core.model.MusicInfo.serializer()),
+                            musicList
+                        )
+                        editor.putString("musicList", listJson)
+                    } catch (_: Exception) {}
+                }
             }
             editor.apply()
         } catch (_: Exception) {}
@@ -385,10 +398,8 @@ class PlayerController @Inject constructor(
             this.listId = savedListId
             _playInfo.value = _playInfo.value.copy(playerListId = savedListId, playerPlayIndex = savedIndex)
             if (isSavePlayTime && savedTime > 0) {
-                pendingSeekMs = savedTime
-                pendingSeekSongId = musicJson?.let {
-                    try { json.decodeFromString(cn.guoyujie666.music.compose.core.model.MusicInfo.serializer(), it).id }
-                    catch (_: Exception) { null }
+                _currentMusicInfo.value?.musicInfo?.let { music ->
+                    pendingSeek = PendingSeek(music.source, music.id, savedTime)
                 }
             }
 
@@ -410,9 +421,11 @@ class PlayerController @Inject constructor(
         } catch (_: Exception) {}
     }
 
-    /** Saved playback position for seek after URL loads (only applied to matching song) */
-    var pendingSeekMs: Long = 0L
-    private var pendingSeekSongId: String? = null
+    /** An unloaded song's seek is never reusable by a different song. */
+    private data class PendingSeek(val source: String, val songId: String, val positionMs: Long) {
+        fun matches(music: MusicInfo) = source == music.source && songId == music.id
+    }
+    private var pendingSeek: PendingSeek? = null
 
     // === Initialization ===
 
@@ -479,12 +492,11 @@ class PlayerController @Inject constructor(
 
     /** Play a song within a specific list context (next/prev navigates that list) */
     fun playInList(listId: String, list: List<MusicInfo>, index: Int) {
-        this.listId = listId
-        this.musicList = list.toList()
-        playList(listId, this.musicList, index)
+        playList(listId, list, index)
     }
 
     private fun saveDefaultList() {
+        syncDefaultQueue()
         try {
             val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
             val jsonStr = json.encodeToString(
@@ -493,6 +505,19 @@ class PlayerController @Inject constructor(
             )
             playStatePrefs.edit().putString("default_list", jsonStr).apply()
         } catch (_: Exception) {}
+    }
+
+    private fun syncDefaultQueue() {
+        if (listId != "default") return
+        val oldIndex = _playInfo.value.playerPlayIndex
+        val current = _currentMusicInfo.value
+        val anchor = if (current?.isTempPlay == true) musicList.getOrNull(oldIndex) else current?.musicInfo
+        musicList = defaultList.toList()
+        val index = anchor?.let { song -> musicList.indexOfFirst { sameMusic(it, song) } } ?: -1
+        _playInfo.value = _playInfo.value.copy(
+            playerPlayIndex = if (index >= 0) index else (oldIndex - 1).coerceIn(-1, musicList.lastIndex)
+        )
+        clearPlayedList()
     }
 
     private fun loadDefaultList() {
@@ -512,24 +537,15 @@ class PlayerController @Inject constructor(
      * Play a list starting from a specific index.
      */
     fun playList(listId: String, list: List<MusicInfo>, index: Int = 0) {
-        val prevListId = this.listId
+        if (index !in list.indices) return
+        savePlayState(force = true)
         this.listId = listId
-        this.musicList = list
-
-        if (index < 0 || index >= list.size) return
-
-        // Always save play state on song switch (RN saves listId/index unconditionally)
-        savePlayState()
-
-        val musicInfo = list[index]
-        setPlayMusicInfo(listId, musicInfo)
-
-        if (isAutoCleanPlayedList || prevListId != listId) {
-            clearPlayedList()
-        }
+        this.musicList = list.toList()
+        setPlayMusicInfo(listId, list[index])
+        // An explicit selection starts navigation at this queue position.
+        clearPlayedList()
         clearTempPlayList()
         resetRandomNextMusicInfo()
-
         handlePlay()
     }
 
@@ -551,31 +567,71 @@ class PlayerController @Inject constructor(
         if (_isPlaying.value) pause() else play()
     }
 
+    private fun sleepTimerPreferencesFrom(settings: AppSetting) = SleepTimerPreferences(
+        minutes = parseSleepTimerMinutes(settings.timeoutExit),
+        finishCurrentTrack = settings.timeoutExitPlayed,
+    )
+
+    @MainThread
+    fun startSleepTimer(minutes: Int, finishCurrentTrack: Boolean): Boolean {
+        if (!sleepTimerEngine.start(minutes, finishCurrentTrack)) return false
+        scope.launch {
+            try {
+                settingsManager.updateSleepTimerPreferences(minutes, finishCurrentTrack)
+            } catch (e: IOException) {
+                Log.w("PlayerController", "Could not save sleep timer preferences", e)
+            }
+        }
+        return true
+    }
+
+    @MainThread
+    fun cancelSleepTimer() = sleepTimerEngine.cancel()
+
     fun play() {
-        val info = _currentMusicInfo.value ?: return
-        // If player is "empty" (no URL loaded yet), fetch the URL first
-        // This handles the startup restore flow: state is set, play() triggers URL fetch
-        if (!exoPlayerManager.exoPlayer.isPlaying && exoPlayerManager.exoPlayer.duration <= 0) {
-            scope.launch { handlePlay() }
+        _currentMusicInfo.value ?: return
+        playbackControlGeneration++
+        playWhenReady = true
+        _isPlaying.value = true
+        if (exoPlayerManager.currentRequestId != playbackRequestId) {
+            // Resume a pending load, never the previous song's media item.
+            if (playbackJob?.isActive != true) {
+                handlePlay(recordHistory = false)
+            } else {
+                // Pause releases the preparation lock; resume must reacquire it for a pending URL.
+                exoPlayerManager.beginPreparingPlayback(playbackRequestId)
+            }
             return
         }
+        cancelAutoSkip()
         exoPlayerManager.play()
-        _isPlaying.value = true
         startProgressTracking()
     }
 
-    fun pause() {
-        exoPlayerManager.pause()
+    fun pause() = pausePlayback(pausePlayer = true)
+
+    private fun pausePlayback(pausePlayer: Boolean) {
+        playbackControlGeneration++
+        playWhenReady = false
+        sleepTimerEngine.onPlaybackInterrupted()
+        cancelAutoSkip()
+        exoPlayerManager.cancelPreparingPlayback()
+        if (pausePlayer) exoPlayerManager.pause()
         _isPlaying.value = false
         stopProgressTracking()
+        savePlayState(force = true, capturePosition = true)
     }
 
     fun stop() {
-        cancelAutoSkip()
-        stopDesktopLyricService()
         pause()
+        playbackRequestId++
+        playbackJob?.cancel()
+        playbackJob = null
+        restoredMetadataJob?.cancel()
+        pendingSeek = null
+        exoPlayerManager.resetPlayback()
         clearPlayInfo()
-        // Persist cleared state so it doesn't restore on restart
+        clearPlayedList()
         clearSavedPlayState()
     }
 
@@ -593,20 +649,33 @@ class PlayerController @Inject constructor(
         } catch (_: Exception) {}
     }
 
+    /** Main-thread, on-demand lyric clock; does not increase progress-bar emissions. */
+    fun lyricPlaybackPosition(): Long =
+        if (exoPlayerManager.currentRequestId == playbackRequestId) {
+            exoPlayerManager.currentPosition.coerceAtLeast(0L)
+        } else {
+            _progress.value.nowPlayTime
+        }
+
     /**
      * Seek to a specific position in milliseconds.
      */
     fun seekTo(positionMs: Long) {
-        exoPlayerManager.seekTo(positionMs)
-        // Update pending seek to the user-chosen position instead of saved position
-        pendingSeekMs = positionMs
-        pendingSeekSongId = null
+        val music = _currentMusicInfo.value?.musicInfo ?: return
+        val position = positionMs.coerceAtLeast(0L)
+        if (exoPlayerManager.currentRequestId == playbackRequestId) {
+            exoPlayerManager.seekTo(position)
+            pendingSeek = null
+        } else {
+            pendingSeek = PendingSeek(music.source, music.id, position)
+        }
         val maxTime = _progress.value.maxPlayTime
         _progress.update { it.copy(
-            nowPlayTime = positionMs,
-            progress = if (maxTime > 0) positionMs.toFloat() / maxTime else 0f,
-            nowPlayTimeStr = formatTime(positionMs)
+            nowPlayTime = position,
+            progress = if (maxTime > 0) (position.toFloat() / maxTime).coerceIn(0f, 1f) else 0f,
+            nowPlayTimeStr = formatTime(position)
         )}
+        savePlayState(force = true)
     }
 
     fun setVolume(vol: Float) {
@@ -634,64 +703,32 @@ class PlayerController @Inject constructor(
      * Implementation mirrors playNext() from src/core/player/player.ts.
      */
     fun playNext(isAuto: Boolean = true) {
-        // 1. Check temp play list first
         if (tempPlayList.isNotEmpty()) {
             val next = tempPlayList.removeFirst()
-            setPlayMusicInfo(next.listId, next.musicInfo)
+            setPlayMusicInfo(next.listId, next.musicInfo, isTempPlay = true)
             handlePlay()
             return
         }
-
         val current = _currentMusicInfo.value ?: run { stop(); return }
-        val list = musicList
-
-        if (list.isEmpty()) { stop(); return }
-
-        // 2. Check played list going forward
-        val nextFromPlayed = getNextFromPlayedList(current, isNext = true)
-        if (nextFromPlayed != null) {
-            setPlayMusicInfo(nextFromPlayed.listId, nextFromPlayed.musicInfo)
-            handlePlay()
+        if (isAuto && _togglePlayMethod.value == MusicToggleModes.SINGLE_LOOP) {
+            setPlayMusicInfo(current.listId, current.musicInfo, current.isTempPlay)
+            handlePlay(recordHistory = false)
             return
         }
-
-        // 4. Filter and determine next
-        val (filteredList, _, playerIndex) = filterList(list, isNext = true)
-        // RN: filterList consumed played entries; emulate by clearing played for this list
-        playedList.removeAll { it.listId == (listId ?: "default") && !it.isTempPlay }
-        if (filteredList.isEmpty()) { stop(); return }
-
-        // 5. Determine next index based on toggle mode
-        val effectiveMode = if (isAuto) {
-            _togglePlayMethod.value
-        } else {
-            when (_togglePlayMethod.value) {
-                MusicToggleModes.LIST,
-                MusicToggleModes.SINGLE_LOOP,
-                MusicToggleModes.NONE -> MusicToggleModes.LIST_LOOP
-                else -> _togglePlayMethod.value
-            }
+        val list = musicList
+        if (list.isEmpty()) { stop(); return }
+        val mode = navigationMode(isAuto)
+        if (mode == MusicToggleModes.RANDOM && playFromHistory(isNext = true)) return
+        val index = if (current.isTempPlay) _playInfo.value.playerPlayIndex else
+            list.indexOfFirst { sameMusic(it, current.musicInfo) }.takeIf { it >= 0 }
+                ?: _playInfo.value.playerPlayIndex
+        val nextIndex = when (mode) {
+            MusicToggleModes.RANDOM -> randomIndex(list, current.musicInfo)
+            MusicToggleModes.LIST, MusicToggleModes.NONE -> (index + 1).takeIf { it < list.size } ?: -1
+            else -> (index + 1).mod(list.size)
         }
-        val nextIndex = when (effectiveMode) {
-            MusicToggleModes.LIST_LOOP -> {
-                val next = playerIndex + 1
-                if (next >= filteredList.size) 0 else next
-            }
-            MusicToggleModes.RANDOM -> {
-                Random.nextInt(filteredList.size)
-            }
-            MusicToggleModes.LIST, MusicToggleModes.NONE -> {
-                val next = playerIndex + 1
-                if (next >= filteredList.size) -1 else next
-            }
-            MusicToggleModes.SINGLE_LOOP -> playerIndex
-            else -> playerIndex + 1
-        }
-
         if (nextIndex < 0) { stop(); return }
-
-        val musicInfo = filteredList[nextIndex]
-        setPlayMusicInfo(listId ?: "", musicInfo)
+        setPlayMusicInfo(listId ?: "default", list[nextIndex])
         handlePlay()
     }
 
@@ -703,52 +740,39 @@ class PlayerController @Inject constructor(
         val current = _currentMusicInfo.value ?: run { stop(); return }
         val list = musicList
         if (list.isEmpty()) { stop(); return }
-
-        // 1. Check played list going backward
-        val prevFromPlayed = getNextFromPlayedList(current, isNext = false)
-        if (prevFromPlayed != null) {
-            setPlayMusicInfo(prevFromPlayed.listId, prevFromPlayed.musicInfo)
-            handlePlay()
-            return
+        val mode = navigationMode(isAuto)
+        if (mode == MusicToggleModes.RANDOM && playFromHistory(isNext = false)) return
+        val index = list.indexOfFirst { sameMusic(it, current.musicInfo) }
+        val prevIndex = when {
+            current.isTempPlay -> _playInfo.value.playerPlayIndex.coerceIn(list.indices)
+            mode == MusicToggleModes.SINGLE_LOOP -> index
+            mode == MusicToggleModes.RANDOM -> randomIndex(list, current.musicInfo)
+            else -> (if (index < 0) list.size - 1 else index - 1).mod(list.size)
         }
-
-        // 2. Filter and determine previous
-        val (filteredList, _, playerIndex) = filterList(list, isNext = false)
-        playedList.removeAll { it.listId == (listId ?: "default") && !it.isTempPlay }
-        if (filteredList.isEmpty()) { stop(); return }
-
-        // 3. Apply mode logic
-        val isTempPlay = current.isTempPlay
-        val prevIndex = if (!isTempPlay) {
-            var effectiveMode = _togglePlayMethod.value
-            if (!isAuto) {
-                when (effectiveMode) {
-                    MusicToggleModes.LIST,
-                    MusicToggleModes.SINGLE_LOOP,
-                    MusicToggleModes.NONE -> effectiveMode = MusicToggleModes.LIST_LOOP
-                }
-            }
-            when (effectiveMode) {
-                MusicToggleModes.RANDOM -> {
-                    Random.nextInt(filteredList.size)
-                }
-                MusicToggleModes.LIST_LOOP,
-                MusicToggleModes.LIST -> {
-                    if (playerIndex == 0) filteredList.size - 1 else playerIndex - 1
-                }
-                MusicToggleModes.SINGLE_LOOP -> playerIndex
-                else -> -1
-            }
-        } else {
-            // For temp play items, wrap around to end
-            if (playerIndex == 0) filteredList.size - 1 else playerIndex - 1
-        }
-
         if (prevIndex < 0) { stop(); return }
-
-        val musicInfo = filteredList[prevIndex]
-        setPlayMusicInfo(listId ?: "", musicInfo)
+        setPlayMusicInfo(listId ?: "default", list[prevIndex])
         handlePlay()
+    }
+
+    private fun navigationMode(isAuto: Boolean): String = when {
+        isAuto -> _togglePlayMethod.value
+        _togglePlayMethod.value == MusicToggleModes.RANDOM -> MusicToggleModes.RANDOM
+        else -> MusicToggleModes.LIST_LOOP
+    }
+
+    private fun sameMusic(first: MusicInfo, second: MusicInfo): Boolean =
+        first.id == second.id && first.source == second.source
+
+    private fun randomIndex(list: List<MusicInfo>, current: MusicInfo): Int {
+        val candidates = list.indices.filter { !sameMusic(list[it], current) }
+        return if (candidates.isEmpty()) 0 else candidates.random()
+    }
+
+    private fun playFromHistory(isNext: Boolean): Boolean {
+        val entry = getNextFromPlayedList(_currentMusicInfo.value ?: return false, isNext) ?: return false
+        setPlayMusicInfo(entry.listId, entry.musicInfo, entry.isTempPlay)
+        handlePlay(recordHistory = false)
+        return true
     }
 
     // === Temp Play List (Play Later) ===
@@ -765,6 +789,7 @@ class PlayerController @Inject constructor(
 
     fun clearPlayedList() {
         playedList.clear()
+        playedListIndex = -1
     }
 
     // === Dislike Current Song ===
@@ -777,28 +802,44 @@ class PlayerController @Inject constructor(
 
     // === Private Helpers ===
 
-    private fun handlePlay() {
+    private fun handlePlay(recordHistory: Boolean = true) {
         val playMusicInfo = _currentMusicInfo.value ?: return
-        addToPlayedList(playMusicInfo)
+        sleepTimerEngine.onPlaybackInterrupted()
+        val musicInfo = playMusicInfo.musicInfo
+        val requestId = ++playbackRequestId
+        playbackJob?.cancel()
+        restoredMetadataJob?.cancel()
+        if (recordHistory) addToPlayedList(playMusicInfo)
         cancelAutoSkip()
-        // Stop playback immediately so the old song doesn't keep playing during URL fetch
-        exoPlayerManager.pause()
-        // Stop old progress polling
-        progressJob?.cancel()
-        progressJob = null
-        lastProgressSave = 0L
+        stopProgressTracking()
+        // Keep CPU awake while resolving the next URL after the previous audio ends.
+        exoPlayerManager.beginPreparingPlayback(requestId)
+        // Preserve the session timeline while the next URL is loading.
+        exoPlayerManager.resetPlayback(clearMediaItems = false)
         lastSaveTime = 0L
-        // Only reset position for new songs; keep saved position for resume
-        val isRestore = pendingSeekMs > 0 && (pendingSeekSongId == null || pendingSeekSongId == playMusicInfo.musicInfo.id)
-        if (!isRestore) {
-            _progress.update { it.copy(nowPlayTime = 0L, progress = 0f, nowPlayTimeStr = "00:00") }
-        }
-        // Save state on every song change (RN saves listId/index unconditionally)
-        savePlayState()
-        scope.launch {
+        playWhenReady = true
+        _isPlaying.value = true
+        val seek = pendingSeek?.takeIf { it.matches(musicInfo) }
+        pendingSeek = seek
+        val start = seek?.positionMs ?: 0L
+        val duration = parseIntervalMs(musicInfo.interval)
+        _progress.value = PlaybackProgress(
+            nowPlayTime = start,
+            maxPlayTime = duration,
+            progress = if (duration > 0) (start.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+            nowPlayTimeStr = formatTime(start),
+            maxPlayTimeStr = formatTime(duration)
+        )
+        _lyricLines.value = emptyList()
+        _albumArt.value = null
+        commentPager.select(musicInfo)
+        lastBluetoothTitle = ""
+        savePlayState(force = true)
+        playbackJob = scope.launch {
             try {
                 val s = settingsManager.getSettings()
-                val musicInfo = playMusicInfo.musicInfo
+                currentCoroutineContext().ensureActive()
+                if (requestId != playbackRequestId) return@launch
                 val apiSourceId = s.apiSource
 
                 // Find the right music source:
@@ -836,61 +877,80 @@ class PlayerController @Inject constructor(
                     }
                 }
 
+                currentCoroutineContext().ensureActive()
+                if (requestId != playbackRequestId) return@launch
                 if (url.isNotEmpty()) {
                     // Cache the music URL
                     saveCachedUrl(musicInfo.id, s.playQuality, url)
                     // Clear previous artwork before loading new one
                     exoPlayerManager.setArtworkData(null)
-                    // Fetch cover BEFORE playing — must run on IO thread for HTTP calls
-                    var pic: String? = withContext(Dispatchers.IO) {
-                        var p: String? = loadCachedPic(musicInfo.id)
-                        android.util.Log.d("PlayerController", "Pic fetch: cached=${p != null}, source=${musicInfo.source}, songId=${musicInfo.meta.songId}")
-                        if (p.isNullOrEmpty()) {
-                            try { p = selectedSource?.getPic(musicInfo)?.getOrNull() } catch (e: Exception) {
-                                android.util.Log.e("PlayerController", "Pic primary error: ${e.message}", e)
-                            }
-                            if (p.isNullOrEmpty()) {
-                                for (bs in aggregateSearch.allSources) {
-                                    if (bs.sourceId != musicInfo.source) continue
-                                    try { val p2 = bs.getPic(musicInfo).getOrNull(); if (!p2.isNullOrEmpty()) { p = p2; break } } catch (_: Exception) {}
+                    // Audio only waits for its URL; artwork network work is optional.
+                    val pic = loadCachedPic(musicInfo.id)?.takeIf { it.isNotBlank() }
+                    _albumArt.value = pic
+                    val startPosition = pendingSeek?.takeIf { it.matches(musicInfo) }?.positionMs ?: 0L
+                    pendingSeek = null
+                    exoPlayerManager.playUrl(
+                        url, musicInfo.name, musicInfo.singer, pic, duration,
+                        requestId = requestId, startPositionMs = startPosition, autoPlay = playWhenReady
+                    )
+                    cancelAutoSkip()
+                    _isPlaying.value = playWhenReady
+                    if (playWhenReady) startProgressTracking()
+                    savePlayState(force = true)
+
+                    launch(Dispatchers.IO) {
+                        try {
+                            var resolvedPic = pic
+                            if (resolvedPic.isNullOrEmpty()) {
+                                try {
+                                    resolvedPic = selectedSource?.getPic(musicInfo)?.getOrNull()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    android.util.Log.w("PlayerController", "Pic primary error: ${e.message}")
+                                }
+                                if (resolvedPic.isNullOrEmpty()) {
+                                    for (source in aggregateSearch.allSources) {
+                                        if (source.sourceId != musicInfo.source) continue
+                                        try {
+                                            val candidate = source.getPic(musicInfo).getOrNull()
+                                            if (!candidate.isNullOrEmpty()) {
+                                                resolvedPic = candidate
+                                                break
+                                            }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {}
+                                    }
                                 }
                             }
-                            if (!p.isNullOrEmpty()) saveCachedPic(musicInfo.id, p)
+                            currentCoroutineContext().ensureActive()
+                            if (requestId != playbackRequestId) return@launch
+                            val artworkUrl = resolvedPic?.takeIf { it.isNotBlank() } ?: return@launch
+                            if (pic != artworkUrl) saveCachedPic(musicInfo.id, artworkUrl)
+                            withContext(Dispatchers.Main) {
+                                if (requestId != playbackRequestId) return@withContext
+                                _albumArt.value = artworkUrl
+                                if (exoPlayerManager.currentRequestId == requestId) {
+                                    val title = if (bluetoothLyricEnabled && lastBluetoothTitle.isNotEmpty()) lastBluetoothTitle else musicInfo.name
+                                    val artist = if (title == lastBluetoothTitle) "${musicInfo.name} - ${musicInfo.singer}" else musicInfo.singer
+                                    exoPlayerManager.setMediaMetadata(title, artist, artworkUrl)
+                                }
+                                savePlayState(force = true, capturePosition = true)
+                            }
+                            val artworkBytes = downloadArtworkBytes(artworkUrl, musicInfo.id)
+                            currentCoroutineContext().ensureActive()
+                            withContext(Dispatchers.Main) {
+                                if (requestId == playbackRequestId && exoPlayerManager.currentRequestId == requestId) {
+                                    exoPlayerManager.setArtworkData(artworkBytes)
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            android.util.Log.w("PlayerController", "Artwork loading failed: ${e.message}")
                         }
-                        p
                     }
-                    if (!pic.isNullOrEmpty()) _albumArt.value = pic
-
-                    // Download cover bitmap and push to MediaSession as artworkData
-                    // (Xiaomi Miao Play reads METADATA_KEY_ALBUM_ART which requires byte[])
-                    val artworkBytes: ByteArray? = if (!pic.isNullOrEmpty()) {
-                        withContext(Dispatchers.IO) { downloadArtworkBytes(pic, musicInfo.id) }
-                    } else null
-                    if (artworkBytes != null) {
-                        exoPlayerManager.setArtworkData(artworkBytes)
-                    }
-
-                    val durMs = parseIntervalMs(musicInfo.interval)
-                    exoPlayerManager.playUrl(url, musicInfo.name, musicInfo.singer, pic, durMs)
-                    cancelAutoSkip()
-                    ensureDesktopLyricService()
-                    _isPlaying.value = true
-                    // Pre-seed duration from API interval (fallback if ExoPlayer can't detect it)
-                    val seedDur = parseIntervalMs(musicInfo.interval)
-                    if (seedDur > 0 && _progress.value.maxPlayTime <= 0) {
-                        _progress.update { it.copy(maxPlayTime = seedDur, maxPlayTimeStr = formatTime(seedDur)) }
-                    }
-                    // Seek to saved position (only for the restored song, not subsequent ones)
-                    if (pendingSeekMs > 0) {
-                        if (pendingSeekSongId == null || pendingSeekSongId == musicInfo.id) {
-                            exoPlayerManager.seekTo(pendingSeekMs)
-                            _progress.update { it.copy(nowPlayTime = pendingSeekMs, nowPlayTimeStr = formatTime(pendingSeekMs)) }
-                        }
-                        pendingSeekMs = 0L
-                        pendingSeekSongId = null
-                    }
-                    startProgressTracking()
-                    savePlayState()
 
                     // Fetch lyrics — use toggled source if auto-switched, else original
                     val src = if (toggledCandidate != null) {
@@ -899,45 +959,58 @@ class PlayerController @Inject constructor(
                     val info = musicInfo
                     val lyricMusicInfo = toggledCandidate ?: musicInfo
                     launch(Dispatchers.IO) {
-                        android.util.Log.d("LyricFallback", "START lyric fetch for ${lyricMusicInfo.source}/${lyricMusicInfo.id} (toggled=${toggledCandidate != null})")
-                        // Lyric: check cache first, then API (use toggled candidate's ID for proper caching)
-                        var lyric: cn.guoyujie666.music.compose.core.model.LyricInfo? = loadCachedLyric(lyricMusicInfo.id)
-                        android.util.Log.d("LyricFallback", "cached lyric: ${if (lyric == null) "null" else "len=${lyric.lyric.length} lxlyric=${lyric.lxlyric?.length ?: 0}"}")
-                        // Re-fetch if cached lyric is missing lxlyric (may have been cached before lx support was added)
-                        if (lyric != null && lyric.lxlyric.isNullOrBlank() && lyric.lyric.isNotBlank()) {
-                            android.util.Log.d("PlayerController", "Cached lyric missing lxlyric, re-fetching ${info.source}")
-                            lyric = null
-                        }
-                        val triedSources = mutableSetOf<String>()
-                        if (lyric == null || lyric.lyric.isBlank()) {
-                            try { lyric = src?.getLyric(lyricMusicInfo)?.getOrNull() } catch (_: Exception) {}
-                            android.util.Log.d("LyricFallback", "after src getLyric: lyric=${lyric != null} src=${src != null}")
-                            if (src != null) triedSources.add(src.sourceId)
-                            android.util.Log.d("LyricFallback", "after triedSources add: lyric=${lyric?.lyric?.take(50)} isBlank=${lyric?.lyric?.isBlank()}")
+                        try {
+                            android.util.Log.d("LyricFallback", "START lyric fetch for ${lyricMusicInfo.source}/${lyricMusicInfo.id} (toggled=${toggledCandidate != null})")
+                            // Lyric: check cache first, then API (use toggled candidate's ID for proper caching)
+                            var lyric: cn.guoyujie666.music.compose.core.model.LyricInfo? = loadCachedLyric(lyricMusicInfo.id)
+                            android.util.Log.d("LyricFallback", "cached lyric: ${if (lyric == null) "null" else "len=${lyric.lyric.length} lxlyric=${lyric.lxlyric?.length ?: 0}"}")
+                            // Re-fetch if cached lyric is missing lxlyric (may have been cached before lx support was added)
+                            if (lyric != null && lyric.lxlyric.isNullOrBlank() && lyric.lyric.isNotBlank()) {
+                                android.util.Log.d("PlayerController", "Cached lyric missing lxlyric, re-fetching ${info.source}")
+                                lyric = null
+                            }
+                            val triedSources = mutableSetOf<String>()
                             if (lyric == null || lyric.lyric.isBlank()) {
-                                android.util.Log.d("LyricFallback", "entering fallback loop, allSources.size=${aggregateSearch.allSources.size}")
-                                for (bs in aggregateSearch.allSources) {
-                                    if (bs.sourceId in triedSources) continue
-                                    try {
-                                        val l = bs.getLyric(lyricMusicInfo).getOrNull()
-                                        android.util.Log.d("LyricFallback", "tried ${bs.sourceId} for ${lyricMusicInfo.source}: ${if (l != null) "got len=${l.lyric.length} lxlyric=${l.lxlyric?.length ?: 0}" else "null"}")
-                                        if (l != null && l.lyric.isNotBlank()) { lyric = l; break }
-                                    } catch (e: Exception) {
-                                        android.util.Log.e("LyricFallback", "error ${bs.sourceId}: ${e.message}")
+                                try {
+                                    lyric = src?.getLyric(lyricMusicInfo)?.getOrNull()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {}
+                                android.util.Log.d("LyricFallback", "after src getLyric: lyric=${lyric != null} src=${src != null}")
+                                if (src != null) triedSources.add(src.sourceId)
+                                android.util.Log.d("LyricFallback", "after triedSources add: lyric=${lyric?.lyric?.take(50)} isBlank=${lyric?.lyric?.isBlank()}")
+                                if (lyric == null || lyric.lyric.isBlank()) {
+                                    android.util.Log.d("LyricFallback", "entering fallback loop, allSources.size=${aggregateSearch.allSources.size}")
+                                    for (bs in aggregateSearch.allSources) {
+                                        if (bs.sourceId in triedSources) continue
+                                        try {
+                                            val l = bs.getLyric(lyricMusicInfo).getOrNull()
+                                            android.util.Log.d("LyricFallback", "tried ${bs.sourceId} for ${lyricMusicInfo.source}: ${if (l != null) "got len=${l.lyric.length} lxlyric=${l.lxlyric?.length ?: 0}" else "null"}")
+                                            if (l != null && l.lyric.isNotBlank()) { lyric = l; break }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            android.util.Log.e("LyricFallback", "error ${bs.sourceId}: ${e.message}")
+                                        }
                                     }
                                 }
+                                // Save to cache
+                                if (lyric != null && lyric.lyric.isNotBlank()) saveCachedLyric(lyricMusicInfo.id, lyric)
                             }
-                            // Save to cache
-                            if (lyric != null && lyric.lyric.isNotBlank()) saveCachedLyric(lyricMusicInfo.id, lyric)
+                            if (lyric != null && lyric.lyric.isNotBlank()) {
+                                android.util.Log.d("LyricFallback", "lxlyric present: ${lyric.lxlyric != null} len=${lyric.lxlyric?.length ?: 0} sample=${lyric.lxlyric?.take(100)}")
+                                val parsed = lrcParser.fromLyricInfo(lyric)
+                                android.util.Log.d("LyricFallback", "parsed lines=${parsed.lines.size} first=${parsed.lines.firstOrNull()?.text?.take(50)} hasWords=${parsed.lines.firstOrNull()?.words != null}")
+                                withContext(Dispatchers.Main) {
+                                    if (requestId == playbackRequestId) _lyricLines.value = parsed.lines
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // Lyrics are optional: a malformed response must not fail audio playback.
+                            android.util.Log.w("PlayerController", "Lyric loading failed: ${e.message}")
                         }
-                        if (lyric != null && lyric.lyric.isNotBlank()) {
-                            android.util.Log.d("LyricFallback", "lxlyric present: ${lyric.lxlyric != null} len=${lyric.lxlyric?.length ?: 0} sample=${lyric.lxlyric?.take(100)}")
-                            val parsed = lrcParser.fromLyricInfo(lyric)
-                            android.util.Log.d("LyricFallback", "parsed lines=${parsed.lines.size} first=${parsed.lines.firstOrNull()?.text?.take(50)} hasWords=${parsed.lines.firstOrNull()?.words != null}")
-                            _lyricLines.value = parsed.lines
-                        }
-
-                        // Pic already fetched before playUrl; lyrics update only
                     }
                 } else {
                     _isPlaying.value = false
@@ -948,31 +1021,35 @@ class PlayerController @Inject constructor(
                     } else {
                         showError("请先在设置→基本→管理自定义音源中导入并启用音源脚本")
                     }
-                    scheduleAutoSkip()
+                    scheduleAutoSkip(requestId)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (requestId != playbackRequestId) return@launch
                 _isPlaying.value = false
                 showError("播放失败: ${e.message}")
-                scheduleAutoSkip()
+                scheduleAutoSkip(requestId)
+            } finally {
+                // Runs when URL preparation returns, without awaiting optional child work.
+                exoPlayerManager.endPreparingPlayback(requestId)
             }
         }
     }
 
-    private fun setPlayMusicInfo(listId: String, musicInfo: MusicInfo) {
-        _currentMusicInfo.value = PlayMusicInfo(
-            musicInfo = musicInfo,
-            listId = listId,
-            isTempPlay = false
-        )
-        // Set play index within current list
-        val idx = musicList.indexOfFirst { it.id == musicInfo.id }.takeIf { it >= 0 } ?: 0
-        _playInfo.value = _playInfo.value.copy(
-            playerPlayIndex = idx,
-            playerListId = listId
-        )
+    private fun setPlayMusicInfo(listId: String, musicInfo: MusicInfo, isTempPlay: Boolean = false) {
+        pendingSeek = null
+        _currentMusicInfo.value = PlayMusicInfo(musicInfo, listId, isTempPlay)
+        // Temporary items keep the main queue's position as their return point.
+        if (!isTempPlay) {
+            val idx = musicList.indexOfFirst { sameMusic(it, musicInfo) }
+            _playInfo.value = _playInfo.value.copy(playerPlayIndex = idx, playerListId = listId)
+        }
     }
 
     private fun clearPlayInfo() {
+        commentPager.select(null)
         _currentMusicInfo.value = null
         _playInfo.value = PlayInfo()
         _lyricLines.value = emptyList()
@@ -981,7 +1058,12 @@ class PlayerController @Inject constructor(
     }
 
     private fun addToPlayedList(item: PlayMusicInfo) {
-        playedList.add(item)
+        while (playedList.lastIndex > playedListIndex) playedList.removeAt(playedList.lastIndex)
+        val last = playedList.lastOrNull()
+        if (last == null || last.listId != item.listId || !sameMusic(last.musicInfo, item.musicInfo)) {
+            playedList.add(item)
+        }
+        playedListIndex = playedList.lastIndex
     }
 
     /**
@@ -992,90 +1074,19 @@ class PlayerController @Inject constructor(
         current: PlayMusicInfo,
         isNext: Boolean
     ): PlayMusicInfo? {
-        if (playedList.isEmpty()) return null
-
-        val currentId = current.musicInfo.id
-        val currentIndex = playedList.indexOfFirst { it.musicInfo.id == currentId }
-        if (currentIndex < 0) return null
-
+        if (playedListIndex !in playedList.indices) return null
         val direction = if (isNext) 1 else -1
-        var i = currentIndex + direction
-        while (i >= 0 && i < playedList.size) {
+        var i = playedListIndex + direction
+        while (i in playedList.indices) {
             val entry = playedList[i]
-            if (musicList.any { it.id == entry.musicInfo.id }) {
+            if (!sameMusic(entry.musicInfo, current.musicInfo) && entry.listId == listId &&
+                musicList.any { sameMusic(it, entry.musicInfo) }) {
+                playedListIndex = i
                 return entry
             }
             i += direction
         }
         return null
-    }
-
-    /**
-     * Filter the current list: remove disliked, played, and incomplete download items.
-     * Returns (filteredList, canPlayList, playerIndex).
-     * Ported from filterList() in src/core/player/utils.ts.
-     */
-    private fun filterList(
-        list: List<MusicInfo>,
-        isNext: Boolean
-    ): Triple<List<MusicInfo>, List<MusicInfo>, Int> {
-        val current = _currentMusicInfo.value
-        val currentMusicId = current?.musicInfo?.id
-
-        // Get played song IDs from playedList
-        val playedIds = playedList
-            .filter { it.listId == listId && !it.isTempPlay }
-            .map { it.musicInfo.id }
-            .toSet()
-
-        val filteredList = mutableListOf<MusicInfo>()
-        val canPlayList = mutableListOf<MusicInfo>()
-        var isDislike = false
-        var playerIndex = -1
-
-        for (item in list) {
-            val isCurrentSong = item.id == currentMusicId
-
-            // Check dislike (placeholder — full impl checks DislikeInfo)
-            val isDisliked = false // Future: dislikeManager.isDisliked(item)
-
-            if (isCurrentSong && isDisliked) {
-                isDislike = true
-                continue
-            }
-
-            canPlayList.add(item)
-
-            if (isDisliked && !isCurrentSong) continue
-            if (playedIds.contains(item.id) && !isCurrentSong) continue
-
-            if (isCurrentSong) {
-                playerIndex = filteredList.size
-            }
-            filteredList.add(item)
-        }
-
-        // Handle disliked current song edge case
-        if (isDislike) {
-            if (filteredList.size <= 1) {
-                filteredList.clear()
-                if (currentMusicId != null) {
-                    playerIndex = canPlayList.indexOfFirst { it.id == currentMusicId }
-                }
-                canPlayList.removeAll { it.id == currentMusicId }
-            } else {
-                filteredList.removeAll { it.id == currentMusicId }
-                if (isNext) playerIndex = max(0, playerIndex - 1)
-            }
-        }
-
-        // Fallback: if filtered is empty but canPlayList has entries, use it
-        if (filteredList.isEmpty() && canPlayList.isNotEmpty() && playedIds.isNotEmpty()) {
-            clearPlayedList()
-            return filterList(canPlayList, isNext)
-        }
-
-        return Triple(filteredList, canPlayList, playerIndex)
     }
 
     private fun resetRandomNextMusicInfo() {
@@ -1086,14 +1097,16 @@ class PlayerController @Inject constructor(
 
     /**
      * Start polling ExoPlayer for real playback position.
-     * Updates ~2 times per second.
+     * Updates once per second; explicit seeks and song changes still update immediately.
      */
     private fun startProgressTracking() {
         progressJob?.cancel()
         progressJob = scope.launch {
             // Don't reset position here — the first poll picks up the real position.
             // (handlePlay already cleared position, or seekTo set it for resume.)
-            while (_isPlaying.value) {
+            val requestId = playbackRequestId
+            while (_isPlaying.value && requestId == playbackRequestId &&
+                exoPlayerManager.currentRequestId == requestId) {
                 val pos = exoPlayerManager.currentPosition
                 val dur = exoPlayerManager.duration
                 // Prefer ExoPlayer's detected duration; fall back to API interval if player can't detect it
@@ -1103,7 +1116,7 @@ class PlayerController @Inject constructor(
                         it.copy(
                             nowPlayTime = pos,
                             maxPlayTime = effectiveDur,
-                            progress = pos.toFloat() / effectiveDur,
+                            progress = (pos.toFloat() / effectiveDur).coerceIn(0f, 1f),
                             nowPlayTimeStr = formatTime(pos),
                             maxPlayTimeStr = formatTime(effectiveDur)
                         )
@@ -1114,11 +1127,8 @@ class PlayerController @Inject constructor(
                         it.copy(nowPlayTime = pos, nowPlayTimeStr = formatTime(pos))
                     }
                 }
-                // Save progress periodically (every 0.5s), always save position
-                if (pos > 0 && pos - lastProgressSave > 500) {
-                    lastProgressSave = pos
-                    savePlayState()
-                }
+                // Throttle by elapsed time, so seeking backward never stalls checkpoints.
+                if (pos > 0) savePlayState()
                 // Bluetooth lyric: push current lyric line to notification
                 if (bluetoothLyricEnabled) {
                     val lines = _lyricLines.value
@@ -1140,17 +1150,7 @@ class PlayerController @Inject constructor(
                         exoPlayerManager.setMediaMetadata(info.name, info.singer, _albumArt.value)
                     }
                 }
-                // Desktop lyric: send current line to floating overlay
-                if (desktopLyricEnabled) {
-                    try {
-                        val dLines = _lyricLines.value
-                        val dLine = dLines.lastOrNull { it.timeMs <= pos }
-                        val dText = dLine?.text ?: ""
-                        val dTrans = dLine?.translation
-                        updateDesktopLyric(dText, dTrans, _isPlaying.value)
-                    } catch (_: Exception) { /* Prevent lyric update crash from stopping playback */ }
-                }
-                delay(20)
+                delay(1000)
             }
         }
     }
@@ -1160,11 +1160,15 @@ class PlayerController @Inject constructor(
         progressJob = null
     }
 
-    private fun scheduleAutoSkip() {
+    private fun scheduleAutoSkip(requestId: Long) {
+        if (requestId != playbackRequestId || !playWhenReady) return
         autoSkipJob?.cancel()
         autoSkipJob = scope.launch {
             delay(5000)
-            playNext(isAuto = true)
+            if (requestId == playbackRequestId && playWhenReady) {
+                // A failed song must not bypass an elapsed sleep timer or single-repeat mode.
+                if (sleepTimerEngine.shouldStopAtTrackEnd(requestId)) pause() else playNext(isAuto = false)
+            }
         }
     }
 
@@ -1363,9 +1367,17 @@ class PlayerController @Inject constructor(
 
     // === Cleanup ===
     fun destroy() {
-        savePlayState()
+        cancelSleepTimer()
+        savePlayState(force = true, capturePosition = true)
+        playWhenReady = false
+        playbackRequestId++
+        playbackJob?.cancel()
+        restoredMetadataJob?.cancel()
+        cancelAutoSkip()
         stopProgressTracking()
-        pause()
+        exoPlayerManager.resetPlayback()
+        _isPlaying.value = false
+        pendingSeek = null
         clearPlayInfo()
     }
 }

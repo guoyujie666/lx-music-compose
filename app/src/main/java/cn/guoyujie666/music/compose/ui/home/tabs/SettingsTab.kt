@@ -1,7 +1,10 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package cn.guoyujie666.music.compose.ui.home.tabs
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -94,8 +97,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import cn.guoyujie666.music.compose.ui.desktoplyric.DesktopLyricRuntime
+import cn.guoyujie666.music.compose.ui.desktoplyric.DesktopLyricStage
+import cn.guoyujie666.music.compose.ui.desktoplyric.DesktopLyricStatus
 import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
 import cn.guoyujie666.music.compose.ui.home.viewmodel.SettingsViewModel
+import cn.guoyujie666.music.compose.ui.i18n.t
 import cn.guoyujie666.music.compose.ui.modals.UserApiSourceManager
 import cn.guoyujie666.music.compose.ui.navigation.Navigator
 import cn.guoyujie666.music.compose.ui.navigation.SettingsDetailRoute
@@ -322,6 +330,12 @@ private fun PlayerSettings(viewModel: SettingsViewModel) {
     SectionLabel("功能")
     SettingGroup {
         SwitchRow("音频焦点", checked = settings.isHandleAudioFocus, position = GroupPosition.First) { viewModel.update { copy(isHandleAudioFocus = it) } }
+        SwitchRow(
+            t("setting_audio_offload"),
+            t("setting_audio_offload_desc"),
+            settings.isEnableAudioOffload,
+            GroupPosition.Middle
+        ) { viewModel.update { copy(isEnableAudioOffload = it) } }
         SwitchRow("歌词翻译", checked = settings.isShowLyricTranslation, position = GroupPosition.Middle) { viewModel.update { copy(isShowLyricTranslation = it) } }
         SwitchRow("通知栏显示封面", checked = settings.isShowNotificationImage, position = GroupPosition.Middle) { viewModel.update { copy(isShowNotificationImage = it) } }
         SwitchRow("自动清空已播放列表", checked = settings.isAutoCleanPlayedList, position = GroupPosition.Middle) { viewModel.update { copy(isAutoCleanPlayedList = it) } }
@@ -332,34 +346,127 @@ private fun PlayerSettings(viewModel: SettingsViewModel) {
 @Composable
 private fun DesktopLyricSettings(viewModel: SettingsViewModel) {
     val settings by viewModel.settings.collectAsState()
+    val status by DesktopLyricRuntime.states.collectAsState()
+    val context = LocalContext.current
+    val permissionHint = t("setting_desktop_permission_missing")
+    var permissionPending by rememberSaveable { mutableStateOf(false) }
+    var hasPermission by remember(context) { mutableStateOf(Settings.canDrawOverlays(context)) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        hasPermission = Settings.canDrawOverlays(context)
+        if (permissionPending) {
+            permissionPending = false
+            viewModel.updateDesktopLyric { copy(desktopLyricEnable = hasPermission) }
+            if (!hasPermission) Toast.makeText(context, permissionHint, Toast.LENGTH_SHORT).show()
+        }
+    }
+    LifecycleResumeEffect(context) {
+        hasPermission = Settings.canDrawOverlays(context)
+        onPauseOrDispose { }
+    }
+
     SectionLabel("桌面歌词")
     SettingGroup {
-        SwitchRow("启用", checked = settings.desktopLyricEnable, position = GroupPosition.First) { viewModel.update { copy(desktopLyricEnable = it) } }
-        SwitchRow("锁定", checked = settings.desktopLyricIsLock, position = GroupPosition.Middle) { viewModel.update { copy(desktopLyricIsLock = it) } }
-        SwitchRow("单行模式", checked = settings.desktopLyricIsSingleLine, position = GroupPosition.Middle) { viewModel.update { copy(desktopLyricIsSingleLine = it) } }
-        SwitchRow("切换动画", checked = settings.desktopLyricShowToggleAnima, position = GroupPosition.Last) { viewModel.update { copy(desktopLyricShowToggleAnima = it) } }
+        SwitchRow("启用", checked = settings.desktopLyricEnable && hasPermission, position = GroupPosition.First) { enabled ->
+            hasPermission = Settings.canDrawOverlays(context)
+            if (!enabled || hasPermission) {
+                viewModel.updateDesktopLyric { copy(desktopLyricEnable = enabled) }
+            } else {
+                permissionPending = true
+                val action = Settings.ACTION_MANAGE_OVERLAY_PERMISSION
+                try {
+                    permissionLauncher.launch(Intent(action, Uri.fromParts("package", context.packageName, null)))
+                } catch (_: ActivityNotFoundException) {
+                    try {
+                        permissionLauncher.launch(Intent(action))
+                    } catch (_: ActivityNotFoundException) {
+                        permissionPending = false
+                        Toast.makeText(context, permissionHint, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        SwitchRow("锁定", checked = settings.desktopLyricIsLock, position = GroupPosition.Middle) {
+            viewModel.updateDesktopLyric { copy(desktopLyricIsLock = it) }
+        }
+        SwitchRow("单行模式", checked = settings.desktopLyricIsSingleLine, position = GroupPosition.Middle) {
+            viewModel.updateDesktopLyric { copy(desktopLyricIsSingleLine = it) }
+        }
+        SwitchRow("切换动画", checked = settings.desktopLyricShowToggleAnima, position = GroupPosition.Middle) {
+            viewModel.updateDesktopLyric { copy(desktopLyricShowToggleAnima = it) }
+        }
+        SwitchRow(
+            t("setting_desktop_word_highlight"),
+            t("setting_desktop_word_highlight_desc"),
+            settings.desktopLyricWordHighlight,
+            GroupPosition.Last
+        ) { viewModel.updateDesktopLyric { copy(desktopLyricWordHighlight = it) } }
+    }
+    if (settings.desktopLyricEnable) {
+        DesktopLyricStatusPanel(status, hasPermission, permissionHint, viewModel::reopenDesktopLyric)
     }
     SectionLabel("样式")
     Card(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(320.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         RoundedCornerShape(8.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
-        Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                SliderSettingRow("最大行数", settings.desktopLyricMaxLineNum.toFloat(), settings.desktopLyricMaxLineNum.toString(), 2f..9.5f) {
-                    viewModel.update { copy(desktopLyricMaxLineNum = it.toInt()) }
+        Box(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                SliderSettingRow("最大行数", settings.desktopLyricMaxLineNum.toFloat(), settings.desktopLyricMaxLineNum.toString(), 1f..15f) {
+                    viewModel.updateDesktopLyric { copy(desktopLyricMaxLineNum = it.toInt()) }
                 }
-                SliderSettingRow("窗口宽度", settings.desktopLyricWidth.toFloat(), settings.desktopLyricWidth.toString(), 100f..600f) {
-                    viewModel.update { copy(desktopLyricWidth = it.toInt()) }
+                SliderSettingRow("窗口宽度", settings.desktopLyricWidth.toFloat(), settings.desktopLyricWidth.toString(), 100f..800f) {
+                    viewModel.updateDesktopLyric { copy(desktopLyricWidth = it.toInt()) }
                 }
-                SliderSettingRow("字体大小", settings.desktopLyricFontSize.toFloat(), settings.desktopLyricFontSize.toString(), 6f..51f) {
-                    viewModel.update { copy(desktopLyricFontSize = it.toInt()) }
+                SliderSettingRow("字体大小", settings.desktopLyricFontSize.toFloat(), settings.desktopLyricFontSize.toString(), 12f..48f) {
+                    viewModel.updateDesktopLyric { copy(desktopLyricFontSize = it.toInt()) }
                 }
-                SliderSettingRow("不透明度", settings.desktopLyricOpacity, "${(settings.desktopLyricOpacity * 100).toInt().coerceAtMost(100)}%", 0.2f..2.2f) {
-                    viewModel.update { copy(desktopLyricOpacity = it) }
+                SliderSettingRow("不透明度", settings.desktopLyricOpacity, "${(settings.desktopLyricOpacity * 100).toInt().coerceIn(10, 100)}%", 0.1f..1f) {
+                    viewModel.updateDesktopLyric { copy(desktopLyricOpacity = it) }
+                }
+                SliderSettingRow(
+                    t("setting_desktop_background_opacity"),
+                    settings.desktopLyricBackgroundOpacity,
+                    "${(settings.desktopLyricBackgroundOpacity * 100).toInt().coerceIn(0, 100)}%",
+                    0f..1f
+                ) {
+                    viewModel.updateDesktopLyric { copy(desktopLyricBackgroundOpacity = it) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DesktopLyricStatusPanel(
+    status: DesktopLyricStatus,
+    hasPermission: Boolean,
+    permissionHint: String,
+    onReopen: () -> Unit
+) {
+    val label = when {
+        !hasPermission -> permissionHint
+        status is DesktopLyricStatus.Failed -> {
+            if (status.stage == DesktopLyricStage.PERMISSION) permissionHint
+            else {
+                val code = listOfNotNull(status.stage.code, status.exception).joinToString(" / ")
+                t("setting_desktop_status_failed", "code" to code)
+            }
+        }
+        status == DesktopLyricStatus.Drawn -> t("setting_desktop_status_drawn")
+        status == DesktopLyricStatus.NotDrawn -> t("setting_desktop_status_not_drawn")
+        status == DesktopLyricStatus.Starting -> t("setting_desktop_status_starting")
+        else -> t("setting_desktop_status_inactive")
+    }
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (hasPermission && status !is DesktopLyricStatus.Failed) colors.onSurfaceVariant else colors.error
+        )
+        if (hasPermission) {
+            TextButton(onClick = onReopen) { Text(t("setting_desktop_reopen")) }
         }
     }
 }

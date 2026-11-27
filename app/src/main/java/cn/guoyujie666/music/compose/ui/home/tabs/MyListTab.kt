@@ -204,7 +204,8 @@ fun MyListTab(modifier: Modifier = Modifier) {
 
     // Load songs for current list reactively (songsVersion triggers reload on changes)
     var refreshTick by remember { mutableStateOf(0) }
-    val allSongs = remember(activeListId, _songsVersion, userLists, refreshTick) {
+    val defaultListVersion by playerVM.defaultListVersion.collectAsState()
+    val allSongs = remember(activeListId, _songsVersion, defaultListVersion, userLists, refreshTick) {
         when (activeListId) {
             "default" -> playerVM.getDefaultList()
             "love" -> userListVM.getSongs("love")
@@ -223,7 +224,8 @@ fun MyListTab(modifier: Modifier = Modifier) {
 
     fun handleSongTap(idx: Int, song: MusicInfo) {
         if (!isMultiSelect) {
-            playerVM.playInList(activeListId, allSongs, idx)
+            val queueIndex = allSongs.indexOfFirst { it.id == song.id && it.source == song.source }
+            if (queueIndex >= 0) playerVM.playInList(activeListId, allSongs, queueIndex)
             return
         }
         when (selectMode) {

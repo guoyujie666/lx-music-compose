@@ -21,7 +21,9 @@ class WySource @Inject constructor() : MusicSource {
     override val supportedQualities: List<Quality> = listOf(KnownQualities._128K, KnownQualities._320K, KnownQualities.FLAC, KnownQualities.FLAC_24BIT)
     override val supportsSongList: Boolean = true
     override val supportsLeaderboard: Boolean = true
-    override val supportsComments: Boolean = false
+    override val supportsComments: Boolean = true
+
+    private val commentClient by lazy { WyComments(weapi = { weapi(it) }) }
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
 
@@ -124,9 +126,11 @@ class WySource @Inject constructor() : MusicSource {
      *  for the outer AES is innerB64 bytes (NOT double-base64'd), and the key is
      *  secretKey bytes (NOT base64'd). Python reference confirmed correct.
      */
-    private fun weapi(data: Map<String, JsonElement>): String {
+    private fun weapi(
+        data: Map<String, JsonElement>,
+        secretKey: String = (1..16).map { "0123456789abcdef"[kotlin.random.Random.nextInt(16)] }.joinToString("")
+    ): String {
         val text = json.encodeToString(JsonObject.serializer(), JsonObject(data))
-        val secretKey = (1..16).map { "0123456789abcdef"[kotlin.random.Random.nextInt(16)] }.joinToString("")
         val textBytes = text.toByteArray(Charsets.UTF_8)
 
         // Inner: AES-CBC(text UTF-8 bytes, presetKey, iv)
@@ -625,8 +629,8 @@ class WySource @Inject constructor() : MusicSource {
                 source = "wy")
         }
     }
-    override suspend fun getHotComments(musicInfo: MusicInfo, page: Int, limit: Int) = Result.success(CommentResult())
-    override suspend fun getNewComments(musicInfo: MusicInfo, page: Int, limit: Int) = Result.success(CommentResult())
+    override suspend fun getHotComments(musicInfo: MusicInfo, page: Int, limit: Int) = commentClient.hot(musicInfo, page, limit)
+    override suspend fun getNewComments(musicInfo: MusicInfo, page: Int, limit: Int) = commentClient.newest(musicInfo, page, limit)
 
     /** Parse quality from privilege (search/leaderboard HTML) or *Music.bitrate (EAPI song detail). */
     private fun parseWyQuality(item: JsonObject): List<MusicQualityType> {

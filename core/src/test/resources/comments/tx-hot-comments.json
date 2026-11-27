@@ -1,0 +1,42 @@
+{
+  "code": 0,
+  "req": {
+    "code": 0,
+    "data": {
+      "CommentList": {
+        "Total": "45",
+        "Comments": [
+          {
+            "SeqNo": "seq",
+            "CmId": "hot",
+            "Content": "热门[em]e400408[/em]\\n&amp;&#x1F3B5;",
+            "PubTime": 1700000000,
+            "Nick": "热&amp;评作者",
+            "Pic": "https://img.test/hot.jpg",
+            "Avatar": "https://img.test/hot-avatar.jpg",
+            "Location": "上海",
+            "EncryptUin": "hot-user",
+            "PraiseNum": "123",
+            "SubCommentCount": 7,
+            "SubComments": [
+              {
+                "SeqNo": "subseq",
+                "CmId": "reply",
+                "Content": "回复[em]e400432[/em]",
+                "PubTime": "1700000002",
+                "Nick": "回复作者",
+                "Pic": "https://img.test/hot-reply.jpg",
+                "Avatar": "https://img.test/hot-reply-avatar.jpg",
+                "EncryptUin": "hot-reply-user",
+                "PraiseNum": 8
+              },
+              null
+            ]
+          },
+          { "SeqNo": "missing", "CmId": "missing", "Nick": null, "Pic": {}, "PubTime": "invalid" },
+          []
+        ]
+      }
+    }
+  }
+}

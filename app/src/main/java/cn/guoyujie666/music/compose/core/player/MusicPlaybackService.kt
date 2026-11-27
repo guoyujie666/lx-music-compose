@@ -8,7 +8,8 @@ import android.os.Build
 import android.os.Bundle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.ForwardingSimpleBasePlayer
+import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.Player
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaLibraryService
@@ -53,32 +54,46 @@ class MusicPlaybackService : MediaLibraryService() {
             /* handleAudioFocus= */ true
         )
 
-        // ForwardingPlayer intercepts skip commands and routes to PlayerController.
-        // Media3 1.10 dispatches via seekToNext/seekToPrevious AND
-        // seekToNextMediaItem/seekToPreviousMediaItem — override all four.
-        val wrappedPlayer = object : ForwardingPlayer(exoPlayerManager.exoPlayer) {
-            override fun seekToNext() {
-                playerController.playNext(isAuto = false)
-            }
-            override fun seekToPrevious() {
-                playerController.playPrev(isAuto = false)
-            }
-            override fun seekToNextMediaItem() {
-                playerController.playNext(isAuto = false)
-            }
-            override fun seekToPreviousMediaItem() {
-                playerController.playPrev(isAuto = false)
-            }
-            override fun getMaxSeekToPreviousPosition(): Long = Long.MAX_VALUE
-
-            // Report all commands as available so system UI shows all buttons
-            override fun getAvailableCommands(): Player.Commands {
-                return Player.Commands.Builder()
-                    .addAllCommands()
+        // Keep queue commands and their listener updates consistent even though
+        // ExoPlayer holds only one real item. All user actions share controller state.
+        val wrappedPlayer = object : ForwardingSimpleBasePlayer(exoPlayerManager.exoPlayer) {
+            override fun getState(): SimpleBasePlayer.State {
+                val state = super.getState()
+                return state.buildUpon()
+                    .setAvailableCommands(state.availableCommands.buildUpon().addAll(
+                        Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                        Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+                    ).build())
                     .build()
             }
 
-            override fun isCommandAvailable(command: Int): Boolean = true
+            override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+                when (seekCommand) {
+                    Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM ->
+                        playerController.playNext(isAuto = false)
+                    Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM ->
+                        playerController.playPrev(isAuto = false)
+                    else -> playerController.seekTo(if (positionMs == C.TIME_UNSET) 0L else positionMs)
+                }
+                return Futures.immediateVoidFuture()
+            }
+
+            override fun handlePrepare(): ListenableFuture<*> {
+                // MediaSession sends prepare() before play() for an idle player.
+                // During a switch the retained item belongs to the invalidated request.
+                if (exoPlayerManager.currentRequestId == null) return Futures.immediateVoidFuture()
+                return super.handlePrepare()
+            }
+
+            override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+                if (playWhenReady) playerController.play() else playerController.pause()
+                return Futures.immediateVoidFuture()
+            }
+
+            override fun handleStop(): ListenableFuture<*> {
+                playerController.stop()
+                return Futures.immediateVoidFuture()
+            }
         }
 
         // Build sessionActivity — the PendingIntent launched when the user taps
@@ -101,10 +116,10 @@ class MusicPlaybackService : MediaLibraryService() {
         mediaLibrarySession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = mediaLibrarySession?.player
-        if (player == null || !player.playWhenReady || player.playbackState == Player.STATE_IDLE) {
-            stopSelf()
-        }
+        playerController.destroy()
+        exoPlayerManager.stopPlaybackService()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {

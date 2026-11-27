@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LX Music Compose</string>
+    <string name="desktop_lyric_notification">LX Music desktop lyrics</string>
 </resources>
