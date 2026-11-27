@@ -18,7 +18,7 @@ class KgSource @Inject constructor() : MusicSource {
     override val supportedQualities: List<Quality> = listOf(KnownQualities._128K, KnownQualities._320K, KnownQualities.FLAC, KnownQualities.FLAC_24BIT)
     override val supportsSongList: Boolean = true
     override val supportsLeaderboard: Boolean = true
-    override val supportsComments: Boolean = false
+    override val supportsComments: Boolean = true
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
     private fun httpGet(urlStr: String, headers: Map<String, String> = emptyMap()): String {
@@ -516,8 +516,10 @@ class KgSource @Inject constructor() : MusicSource {
                 source = "kg")
         }
     }
-    override suspend fun getHotComments(m: MusicInfo, p: Int, l: Int) = Result.success(CommentResult())
-    override suspend fun getNewComments(m: MusicInfo, p: Int, l: Int) = Result.success(CommentResult())
+    override suspend fun getHotComments(m: MusicInfo, p: Int, l: Int): Result<CommentResult> =
+        KgComments.get(m, p, l, hot = true)
+    override suspend fun getNewComments(m: MusicInfo, p: Int, l: Int): Result<CommentResult> =
+        KgComments.get(m, p, l, hot = false)
 
     // ── Quality helpers (ported from kg/musicSearch.js filterData, kg/leaderboard.js filterData, kg/songList.js filterData2) ──
 

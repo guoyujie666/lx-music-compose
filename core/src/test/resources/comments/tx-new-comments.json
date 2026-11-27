@@ -1,0 +1,34 @@
+{
+  "code": 0,
+  "comment": {
+    "commenttotal": 20,
+    "commentlist": [
+      {
+        "rootcommentid": "root",
+        "commentid": "latest",
+        "rootcommentcontent": "父&amp;评论[em]e400824[/em]\\n[em]e400824[/em]",
+        "rootcommentnick": "o父作者",
+        "encrypt_rootcommentuin": "root-user",
+        "avatarurl": "https://img.test/latest-avatar.jpg",
+        "praisenum": "14",
+        "time": "1700000000",
+        "replynum": 10,
+        "middlecommentcontent": [
+          { "subcommentid": "latest", "subcommentcontent": "最新[em]e401236[/em]", "replynick": "o新作者", "encrypt_replyuin": "latest-user" },
+          { "subcommentid": "older", "subcommentcontent": "较早", "replynick": "o旧作者", "encrypt_replyuin": "older-user" },
+          null
+        ]
+      },
+      {
+        "rootcommentid": "single",
+        "commentid": "single",
+        "rootcommentcontent": "未知[em]e999999[/em]",
+        "rootcommentnick": "o独立作者",
+        "time": "1700000001000",
+        "praisenum": "5"
+      },
+      { "rootcommentid": "missing", "commentid": "missing", "time": "bad", "praisenum": {} },
+      false
+    ]
+  }
+}

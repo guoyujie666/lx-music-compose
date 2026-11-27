@@ -85,7 +85,13 @@ data class CommentItem(
     val avatar: String? = null,
     val content: String = "",
     val time: String = "",
-    val likes: Int = 0
+    val likes: Int = 0,
+    val userId: String? = null,
+    val images: List<String> = emptyList(),
+    val location: String? = null,
+    val replies: List<CommentItem> = emptyList(),
+    val replyCount: Int = 0,
+    val timestamp: Long? = null
 )
 
 data class CommentResult(

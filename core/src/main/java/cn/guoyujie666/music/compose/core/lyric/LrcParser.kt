@@ -230,12 +230,8 @@ class LrcParser @Inject constructor() {
         // Parse romaji
         val romaji = parseTimeTaggedLines(rLrc)
 
-        // Detect singer roles for duet lyrics (only on lines with actual lyric content, not meta tags)
-        val singerRoles = detectSingerRoles(timeTextPairs.map { it.second }.filter { text ->
-            // Skip KRC/LRC metadata lines: [ar:xxx], [ti:xxx], [id:xxx], [language:xxx], etc.
-            !text.startsWith("[") && !text.startsWith("\\[") && !text.startsWith("\\ufeff") &&
-            !TIME_TAG_REGEX.containsMatchIn(text.replaceFirst("^\\[\\d+,\\d+\\]", ""))
-        })
+        // Keep one role per timed line, including metadata, so indices stay aligned.
+        val singerRoles = detectSingerRoles(timeTextPairs.map { it.second })
 
         // Build lyric lines
         // Fuzzy time lookup for translations/romaji (KW uses centiseconds causing precision loss)
@@ -321,6 +317,12 @@ class LrcParser @Inject constructor() {
 
         for (text in texts) {
             val t = text.trim()
+            // Metadata is not a singer marker, but still needs its own role entry.
+            if (t.startsWith("[") || t.startsWith("\\[") || t.startsWith("\\ufeff") ||
+                TIME_TAG_REGEX.containsMatchIn(t.replaceFirst("^\\[\\d+,\\d+\\]", ""))) {
+                roles.add(SingerRole.Unknown)
+                continue
+            }
             val match = prefixRegex.find(t)
             if (match != null) {
                 val prefix = match.groupValues[1].trim()

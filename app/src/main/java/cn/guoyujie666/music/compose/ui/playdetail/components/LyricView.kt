@@ -1,15 +1,15 @@
 package cn.guoyujie666.music.compose.ui.playdetail.components
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,9 +31,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import cn.guoyujie666.music.compose.core.lyric.LyricHighlightTiming
+import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,10 +51,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -52,12 +63,12 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.core.lyric.LyricLine
 import cn.guoyujie666.music.compose.ui.i18n.t
-import kotlin.math.roundToLong
 
 @Composable
 fun LyricView(
@@ -71,6 +82,10 @@ fun LyricView(
     showRomaji: Boolean = false,
     showWordHighlight: Boolean = false,
     showDuetLyric: Boolean = false,
+    wordHighlightStyle: String = LyricWordHighlightStyles.FADE,
+    isPlaying: Boolean = false,
+    isVisible: Boolean = true,
+    positionProvider: (() -> Long)? = null,
     onSeekToLine: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -78,34 +93,63 @@ fun LyricView(
     val scope = rememberCoroutineScope()
     var listHeight by remember { mutableStateOf(0) }
     var isDragging by remember { mutableStateOf(false) }
-    var dragTime by remember { mutableLongStateOf(0L) }
+    var dragIndex by remember(lyrics) { mutableIntStateOf(0) }
+    val dragTime = lyrics.getOrNull(dragIndex)?.timeMs ?: 0L
+    val listIsDragged by listState.interactionSource.collectIsDraggedAsState()
+    var browsedAtIndex by remember(lyrics) { mutableIntStateOf(-1) }
     var dragProgress by remember { mutableFloatStateOf(0f) }
     var hideJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-    val activeLineIndex = lyrics.indexOfLast { it.timeMs <= currentTime }.takeIf { it >= 0 } ?: 0
+    // Keep the 1 Hz progress bar independent from the drawing-only lyric clock.
+    // Reading the clock in a derived state only recomposes when the line changes.
+    val clock = remember { mutableLongStateOf(currentTime) }
+    val lyricTime = remember(clock) { { clock.longValue } }
+    val latestPositionProvider = rememberUpdatedState(positionProvider)
+    val latestCurrentTime = rememberUpdatedState(currentTime)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val activeLineIndex by remember(lyrics) {
+        derivedStateOf { LyricHighlightTiming.lineIndexAt(lyrics, clock.longValue) }
+    }
+    val latestActiveLineIndex by rememberUpdatedState(activeLineIndex)
+    LaunchedEffect(listIsDragged, activeLineIndex, allowSeek, lyrics) {
+        if (listIsDragged && !allowSeek) browsedAtIndex = activeLineIndex
+        else if (allowSeek || browsedAtIndex != activeLineIndex) browsedAtIndex = -1
+    }
+    val readingManually = !allowSeek && (listIsDragged || browsedAtIndex == activeLineIndex)
+    val focusIndex = if (isDragging && allowSeek) dragIndex else activeLineIndex
+    val hasActiveWords = showWordHighlight && !lyrics.getOrNull(activeLineIndex)?.words.isNullOrEmpty()
+    LaunchedEffect(currentTime, isPlaying, isVisible, lyrics) {
+        clock.longValue = latestPositionProvider.value?.invoke() ?: currentTime
+    }
+    LaunchedEffect(lifecycleOwner, isPlaying, isVisible, isDragging, hasActiveWords, lyrics) {
+        if (isPlaying && isVisible && !isDragging && lyrics.isNotEmpty()) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (isActive) {
+                    clock.longValue = latestPositionProvider.value?.invoke() ?: latestCurrentTime.value
+                    // At most 30 redraws/s, for the active line only. Ordinary
+                    // line lyrics need only a low-frequency line-boundary check.
+                    delay(if (hasActiveWords) 34L else 100L)
+                }
+            }
+        }
+    }
     val spacerCount = 9
 
     // Auto-scroll to center active line during playback (not when dragging)
-    LaunchedEffect(activeLineIndex) {
-        if (!isDragging && listHeight > 0) {
+    LaunchedEffect(activeLineIndex, listHeight, isDragging) {
+        if (!isDragging && !listIsDragged && listHeight > 0 && lyrics.isNotEmpty()) {
             val targetIdx = spacerCount + activeLineIndex
             listState.animateScrollToItem(
-                index = maxOf(0, targetIdx),
-                scrollOffset = -(listHeight / 2).toInt()
+                index = targetIdx,
+                scrollOffset = -(listHeight / 2)
             )
         }
     }
 
-    // Scroll LazyColumn to follow drag position
-    LaunchedEffect(dragTime) {
+    // Track the row, not its timestamp: several lines can share the same timestamp.
+    LaunchedEffect(dragIndex, isDragging, listHeight, lyrics) {
         if (isDragging && listHeight > 0 && lyrics.isNotEmpty()) {
-            val idx = lyrics.indexOfFirst { it.timeMs == dragTime }
-                .takeIf { it >= 0 } ?: ((dragProgress * (lyrics.size - 1)).roundToLong().toInt().coerceIn(0, lyrics.size - 1))
-            val targetIdx = spacerCount + idx
-            listState.scrollToItem(
-                index = maxOf(0, targetIdx),
-                scrollOffset = -(listHeight / 2).toInt()
-            )
+            listState.scrollToItem(spacerCount + dragIndex, scrollOffset = -(listHeight / 2))
         }
     }
 
@@ -120,6 +164,16 @@ fun LyricView(
         return
     }
 
+    val density = LocalDensity.current
+    // Reuse at most five effects for every visible row; the lyric clock never recreates them.
+    val focusEffects = remember(density) {
+        LyricFocusTier.entries.map { tier ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && tier.blurDp > 0f) {
+                val radius = with(density) { tier.blurDp.dp.toPx() }
+                BlurEffect(radiusX = radius, radiusY = radius, edgeTreatment = TileMode.Decal)
+            } else null // Older Android uses the same opacity tiers without software blur.
+        }
+    }
     val hasBgImage = MaterialTheme.colorScheme.background.alpha < 1f
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -150,7 +204,7 @@ fun LyricView(
             // Dynamic spacers: fill half the screen so first lyric can reach center
             items(spacerCount) { Box(Modifier.fillMaxWidth().height(48.dp)) }
 
-            itemsIndexed(lyrics) { index, line ->
+            itemsIndexed(lyrics, key = { index, line -> "lyric:$index:${line.timeMs}" }, contentType = { _, _ -> "lyric" }) { index, line ->
                 val isActive = index == activeLineIndex && !isDragging
                 val color by animateColorAsState(
                     targetValue = if (isActive) MaterialTheme.colorScheme.primary
@@ -165,11 +219,14 @@ fun LyricView(
                 // In line mode, highlight with the main lyric line.
                 val lastWord = line.words?.lastOrNull()
                 val lastWordEnd = lastWord?.let { line.timeMs + it.startTime + it.duration } ?: Long.MAX_VALUE
-                val transTarget = when {
-                    line.words != null && currentTime >= lastWordEnd - 500 -> MaterialTheme.colorScheme.primary
-                    line.words == null && isActive -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                val translationHighlighted by remember(line, isActive, showWordHighlight) {
+                    derivedStateOf {
+                        if (showWordHighlight && lastWord != null) lyricTime() >= lastWordEnd - 500
+                        else isActive
+                    }
                 }
+                val transTarget = if (translationHighlighted) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                 val transColor by animateColorAsState(
                     targetValue = transTarget,
                     animationSpec = tween(500)
@@ -199,14 +256,24 @@ fun LyricView(
                     else -> color
                 }
 
-                Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp)) {
-                    if (showWordHighlight && line.words != null) {
+                val tier = lyricFocusTier(index, focusIndex, browsing = readingManually)
+                val focusModifier = if (tier == LyricFocusTier.CURRENT) Modifier else Modifier.graphicsLayer {
+                    alpha = tier.opacity
+                    renderEffect = focusEffects[tier.ordinal]
+                }
+                Column(Modifier.fillMaxWidth().then(focusModifier).padding(horizontal = 24.dp, vertical = 6.dp)) {
+                    if (showWordHighlight && !line.words.isNullOrEmpty()) {
                         WordLyricLine(
-                            line = line, currentTime = currentTime, isActive = isActive,
+                            line = line, currentTime = lyricTime, isActive = isActive,
+                            isPast = index < activeLineIndex,
+                            highlightStyle = wordHighlightStyle,
                             fontSize = fontSize, fontWeight = fontWeight,
                             dimColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            roleArrangement = roleArrangement,
-                            roleColor = roleColor
+                            textAlign = when (roleArrangement) {
+                                Arrangement.Start -> TextAlign.Start
+                                Arrangement.End -> TextAlign.End
+                                else -> TextAlign.Center
+                            }
                         )
                     } else {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = roleArrangement) {
@@ -229,10 +296,14 @@ fun LyricView(
         if (allowSeek) {
             Box(
                 modifier = Modifier.fillMaxSize()
-                    .pointerInput(lyrics.size) {
+                    .pointerInput(lyrics) {
                         detectVerticalDragGestures(
                             onDragStart = {
                                 hideJob?.cancel()
+                                if (!isDragging) {
+                                    dragIndex = latestActiveLineIndex
+                                    dragProgress = lyricPreviewProgress(dragIndex, lyrics.size)
+                                }
                                 isDragging = true
                             },
                             onDragEnd = {
@@ -245,11 +316,9 @@ fun LyricView(
                             onDragCancel = { isDragging = false },
                             onVerticalDrag = { _, amount ->
                                 // Negate: swipe up → later time, swipe down → earlier time
-                                dragProgress = (dragProgress - amount / listHeight).coerceIn(-0.05f, 1.05f)
-                                if (lyrics.isNotEmpty()) {
-                                    val idx = (dragProgress * (lyrics.size - 1)).roundToLong()
-                                        .toInt().coerceIn(0, lyrics.size - 1)
-                                    dragTime = lyrics[idx].timeMs
+                                if (listHeight > 0) {
+                                    dragProgress = (dragProgress - amount / listHeight).coerceIn(0f, 1f)
+                                    dragIndex = lyricPreviewIndex(dragProgress, lyrics.size)
                                 }
                             }
                         )
@@ -302,55 +371,6 @@ fun LyricView(
                     }
                 }
             }
-        }
-    }
-}
-
-/**
- * Render a single lyric line in word-by-word (lxlrc) mode.
- * Each word/syllable is highlighted progressively as the song plays.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun WordLyricLine(
-    line: LyricLine, currentTime: Long, isActive: Boolean,
-    fontSize: androidx.compose.ui.unit.TextUnit, fontWeight: FontWeight,
-    dimColor: Color, roleArrangement: Arrangement.Horizontal? = null,
-    roleColor: Color = Color.Unspecified
-) {
-    val brightColor = if (isActive) MaterialTheme.colorScheme.primary
-        else if (roleColor != Color.Unspecified) roleColor else dimColor
-    val playedColor = MaterialTheme.colorScheme.primary
-
-    val arrangement = roleArrangement ?: Arrangement.Center
-
-    val words = line.words!!
-    @OptIn(ExperimentalLayoutApi::class)
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = arrangement
-    ) {
-        for ((index, word) in words.withIndex()) {
-            val wordStart = line.timeMs + word.startTime
-            val wordEnd = wordStart + word.duration
-
-            val isBeingPlayed = currentTime in wordStart..wordEnd
-            val wordTarget = when {
-                currentTime >= wordEnd -> playedColor
-                currentTime < wordStart -> dimColor
-                else -> brightColor
-            }
-            val wordColor by animateColorAsState(
-                targetValue = wordTarget,
-                animationSpec = tween(durationMillis = word.duration.toInt().coerceIn(100, 500))
-            )
-
-            Text(
-                text = word.text + if (index < words.size - 1) "" else "",
-                fontSize = fontSize,
-                fontWeight = if (isActive && isBeingPlayed) fontWeight else FontWeight.Normal,
-                color = wordColor
-            )
         }
     }
 }

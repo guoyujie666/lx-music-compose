@@ -164,6 +164,9 @@ data class AppSetting(
     @SerialName("playDetail.wordHighlight")
     val showWordHighlight: Boolean = true,
 
+    @SerialName("playDetail.wordHighlightStyle")
+    val wordHighlightStyle: String = LyricWordHighlightStyles.FADE,
+
     // === Desktop Lyric ===
     @SerialName("desktopLyric.enable")
     val desktopLyricEnable: Boolean = false,
@@ -200,6 +203,12 @@ data class AppSetting(
 
     @SerialName("desktopLyric.style.opacity")
     val desktopLyricOpacity: Float = 1f,
+
+    @SerialName("desktopLyric.style.backgroundOpacity")
+    val desktopLyricBackgroundOpacity: Float = 189f / 255f,
+
+    @SerialName("desktopLyric.wordHighlight")
+    val desktopLyricWordHighlight: Boolean = false,
 
     @SerialName("desktopLyric.style.lyricUnplayColor")
     val desktopLyricUnplayColor: String = "#FFFFFF",

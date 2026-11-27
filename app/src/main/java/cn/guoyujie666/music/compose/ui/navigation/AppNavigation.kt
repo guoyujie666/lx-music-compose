@@ -1,12 +1,16 @@
 package cn.guoyujie666.music.compose.ui.navigation
 
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.NavKey
@@ -14,12 +18,12 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.scene.Scene
 import androidx.navigation3.scene.SceneInfo
 import androidx.navigation3.scene.SinglePaneSceneStrategy
 import androidx.navigation3.scene.rememberSceneState
 import androidx.navigation3.ui.NavDisplay
 import androidx.navigation3.ui.NavDisplayTransitionEffects
-import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.NavigationEventState
 import androidx.navigationevent.compose.rememberNavigationEventState
@@ -32,15 +36,33 @@ import cn.guoyujie666.music.compose.ui.playdetail.PlayDetailScreen
 import cn.guoyujie666.music.compose.ui.songlistdetail.SonglistDetailScreen
 import kotlinx.coroutines.launch
 
+private const val PLAYER_TRANSITION_ROLE = "playback.cover.role"
+private const val PLAYER_FROM_MINI = "playback.cover.fromMini"
+
+private fun Scene<NavKey>.playerTransitionRole(): PlayerTransitionRoute =
+    entries.lastOrNull()?.metadata?.get(PLAYER_TRANSITION_ROLE) as? PlayerTransitionRoute
+        ?: PlayerTransitionRoute.OTHER
+
+private fun Scene<NavKey>.playerFromMini(): Boolean =
+    entries.lastOrNull()?.metadata?.get(PLAYER_FROM_MINI) == true
+
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun AppNavigation() {
+fun AppNavigation() = SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
     val predictiveBackHandler: PredictiveBackAnimationHandler = remember { MiuixPredictiveBackAnimation() }
 
     val backStack = rememberNavBackStack(HomeRoute)
     val navigator = remember(backStack) { Navigator(backStack) }
     val navigationScope = rememberCoroutineScope()
 
-    CompositionLocalProvider(LocalNavigator provides navigator) {
+    // Keep the outgoing player's selection available until the pop transition finishes.
+    val coverSettled = rememberSaveable { mutableStateOf(true) }
+    val sharedScope = this
+
+    CompositionLocalProvider(
+        LocalNavigator provides navigator,
+        LocalPlayerSharedTransition provides sharedScope
+    ) {
         var gestureState: NavigationEventState<SceneInfo<NavKey>>? = null
 
         val onBack: (() -> Unit) -> Unit = { callback ->
@@ -78,12 +100,24 @@ fun AppNavigation() {
                 }
             ),
             entryProvider = entryProvider {
-                entry<HomeRoute> { HomeScreen(navigator = navigator) }
+                entry<HomeRoute>(metadata = mapOf(PLAYER_TRANSITION_ROLE to PlayerTransitionRoute.HOME)) {
+                    HomeScreen(navigator = navigator, onOpenPlayer = {
+                        coverSettled.value = true
+                        navigator.push(PlayDetailRoute(fromMiniPlayer = true))
+                    })
+                }
 
-                entry<PlayDetailRoute> {
+                entry<PlayDetailRoute>(metadata = { key ->
+                    mapOf(
+                        PLAYER_TRANSITION_ROLE to PlayerTransitionRoute.PLAYER,
+                        PLAYER_FROM_MINI to key.fromMiniPlayer
+                    )
+                }) { key ->
                     PlayDetailScreen(
                         onBack = { navigator.goBack() },
-                        onShowComment = { navigator.push(CommentRoute) }
+                        onShowComment = { navigator.push(CommentRoute) },
+                        shareCover = key.fromMiniPlayer,
+                        onCoverSettledChange = { coverSettled.value = it }
                     )
                 }
 
@@ -105,7 +139,7 @@ fun AppNavigation() {
             entries = entries,
             sceneStrategies = listOf(SinglePaneSceneStrategy()),
             sceneDecoratorStrategies = emptyList(),
-            sharedTransitionScope = null,
+            sharedTransitionScope = sharedScope,
             onBack = { onBack {} }
         )
         val scene = sceneState.currentScene
@@ -132,13 +166,28 @@ fun AppNavigation() {
                 blockInputDuringTransition = true
             ),
             predictivePopTransitionSpec = { swipeEdge ->
-                with(predictiveBackHandler) { onPredictivePopTransitionSpec(swipeEdge) }
+                if (usesPlayerCoverTransition(
+                        initialState.playerTransitionRole(), targetState.playerTransitionRole(),
+                        initialState.playerFromMini(), coverSettled.value
+                    )
+                ) playerCoverSceneTransform(opening = false)
+                else with(predictiveBackHandler) { onPredictivePopTransitionSpec(swipeEdge) }
             },
             popTransitionSpec = {
-                with(predictiveBackHandler) { onPopTransitionSpec() }
+                if (usesPlayerCoverTransition(
+                        initialState.playerTransitionRole(), targetState.playerTransitionRole(),
+                        initialState.playerFromMini(), coverSettled.value
+                    )
+                ) playerCoverSceneTransform(opening = false)
+                else with(predictiveBackHandler) { onPopTransitionSpec() }
             },
             transitionSpec = {
-                with(predictiveBackHandler) { onTransitionSpec() }
+                if (usesPlayerCoverTransition(
+                        initialState.playerTransitionRole(), targetState.playerTransitionRole(),
+                        targetState.playerFromMini(), coverSettled.value
+                    )
+                ) playerCoverSceneTransform(opening = true)
+                else with(predictiveBackHandler) { onTransitionSpec() }
             }
         )
     }

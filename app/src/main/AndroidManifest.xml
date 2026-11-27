@@ -106,20 +106,6 @@
             </intent-filter>
         </receiver>
 
-        <!-- Desktop lyric overlay service -->
-        <service
-            android:name="cn.guoyujie666.music.compose.ui.desktoplyric.DesktopLyricService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <intent-filter>
-                <action android:name="cn.guoyujie666.music.compose.DESKTOP_LYRIC_SHOW" />
-                <action android:name="cn.guoyujie666.music.compose.DESKTOP_LYRIC_HIDE" />
-                <action android:name="cn.guoyujie666.music.compose.DESKTOP_LYRIC_UPDATE" />
-                <action android:name="cn.guoyujie666.music.compose.DESKTOP_LYRIC_STYLE" />
-                <action android:name="cn.guoyujie666.music.compose.DESKTOP_LYRIC_POSITION" />
-            </intent-filter>
-        </service>
-
         <!-- File provider for APK installation -->
         <provider
             android:name="androidx.core.content.FileProvider"

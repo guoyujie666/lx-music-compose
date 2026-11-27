@@ -7,7 +7,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object HomeRoute : NavKey
 
 /** Detail / push routes */
-@Serializable data object PlayDetailRoute : NavKey
+@Serializable data class PlayDetailRoute(val fromMiniPlayer: Boolean = false) : NavKey
 @Serializable data class SonglistDetailRoute(val listId: String, val source: String = "") : NavKey
 @Serializable data object CommentRoute : NavKey
 @Serializable data class SettingsDetailRoute(val category: String) : NavKey
