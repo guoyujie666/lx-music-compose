@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,10 +33,11 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -42,16 +45,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,12 +75,14 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import kotlin.math.roundToInt
 import cn.guoyujie666.music.compose.R
 import androidx.compose.ui.res.painterResource
+import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.core.model.MusicToggleModes
 import cn.guoyujie666.music.compose.ui.home.tabs.SettingsSliderItem
 import cn.guoyujie666.music.compose.ui.home.tabs.SettingsSwitchItem
 import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
 import cn.guoyujie666.music.compose.ui.i18n.t
+import cn.guoyujie666.music.compose.ui.navigation.sharedPlayerCover
 import cn.guoyujie666.music.compose.ui.playdetail.components.LyricView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -82,6 +92,8 @@ import coil.request.ImageRequest
 fun PlayDetailScreen(
     onBack: () -> Unit = {},
     onShowComment: () -> Unit = {},
+    shareCover: Boolean = false,
+    onCoverSettledChange: (Boolean) -> Unit = {},
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
     val isPlaying by viewModel.isPlaying.collectAsState()
@@ -99,6 +111,7 @@ fun PlayDetailScreen(
     val lyricAlign by viewModel.lyricAlign.collectAsState()
     val lyricSeekEnabled by viewModel.lyricSeekEnabled.collectAsState()
     val showWordHighlight by viewModel.showWordHighlight.collectAsState()
+    val wordHighlightStyle by viewModel.wordHighlightStyle.collectAsState()
     val showDuetLyric by viewModel.showDuetLyric.collectAsState()
 
     val musicInfo = currentMusic?.musicInfo
@@ -108,7 +121,9 @@ fun PlayDetailScreen(
     val displayAlbum = (musicInfo?.meta as? MusicInfoMetaOnline)?.albumName
 
     val pagerState = rememberPagerState(pageCount = { 2 })
-    val pagerPage = pagerState.currentPage
+    val coverSettled = pagerState.settledPage == 0 && !pagerState.isScrollInProgress
+    SideEffect { onCoverSettledChange(coverSettled) }
+    var showSleepTimer by rememberSaveable { mutableStateOf(false) }
 
     cn.guoyujie666.music.compose.ui.theme.ThemeBackground(Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -121,9 +136,34 @@ fun PlayDetailScreen(
         ) { page ->
             when (page) {
                 0 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    AlbumArtBox(picUrl = displayPic, albumName = displayAlbum, modifier = Modifier.fillMaxWidth(0.85f).aspectRatio(1f).padding(16.dp))
+                    AlbumArtBox(
+                        picUrl = displayPic,
+                        albumName = displayAlbum,
+                        modifier = Modifier.fillMaxWidth(0.85f).aspectRatio(1f).padding(16.dp)
+                            .sharedPlayerCover(
+                                enabled = shareCover && coverSettled,
+                                expanded = true,
+                                miniCornerRadius = if (displayPic == null) 8.dp else 6.dp
+                            )
+                    )
                 }
-                1 -> LyricView(lyrics = lyrics, currentTime = progress.nowPlayTime, lyricFontSize = lyricFontSize.sp, transFontSize = transFontSize.sp, lyricAlign = lyricAlign, allowSeek = lyricSeekEnabled, showTranslation = true, showWordHighlight = showWordHighlight, showDuetLyric = showDuetLyric, onSeekToLine = { viewModel.seekTo(it) }, modifier = Modifier.fillMaxSize())
+                1 -> LyricView(
+                    lyrics = lyrics,
+                    currentTime = progress.nowPlayTime,
+                    lyricFontSize = lyricFontSize.sp,
+                    transFontSize = transFontSize.sp,
+                    lyricAlign = lyricAlign,
+                    allowSeek = lyricSeekEnabled,
+                    showTranslation = true,
+                    showWordHighlight = showWordHighlight,
+                    wordHighlightStyle = wordHighlightStyle,
+                    showDuetLyric = showDuetLyric,
+                    isPlaying = isPlaying,
+                    isVisible = (pagerState.settledPage == 1 && !showSettings),
+                    positionProvider = viewModel::lyricPlaybackPosition,
+                    onSeekToLine = { viewModel.seekTo(it) },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
 
@@ -146,7 +186,7 @@ fun PlayDetailScreen(
             }
             ActionButton(Icons.Default.Comment, t("comment")) { onShowComment() }
             ActionButton(Icons.Default.DesktopWindows, t("desktop_lyric")) { /* toggle */ }
-            ActionButton(Icons.Default.Timer, t("sleep_timer")) { /* timer */ }
+            SleepTimerButton(viewModel) { showSleepTimer = true }
             ActionButton(Icons.Default.Settings, t("play_settings")) { showSettings = true }
         }
 
@@ -181,6 +221,8 @@ fun PlayDetailScreen(
         Spacer(Modifier.height(32.dp))
     }
 
+    if (showSleepTimer) SleepTimerDialog(viewModel, onDismiss = { showSleepTimer = false })
+
     // Settings bottom sheet
     if (showSettings) {
         PlaySettingsSheet(
@@ -191,6 +233,7 @@ fun PlayDetailScreen(
             lyricAlign = lyricAlign,
             lyricSeekEnabled = lyricSeekEnabled,
             showWordHighlight = showWordHighlight,
+            wordHighlightStyle = wordHighlightStyle,
             showDuetLyric = showDuetLyric,
             onVolumeChange = { viewModel.setVolume(it) },
             onPlaybackRateChange = { viewModel.setPlaybackRate(it) },
@@ -199,11 +242,28 @@ fun PlayDetailScreen(
             onAlignChange = { viewModel.setLyricAlign(it) },
             onLyricSeekChange = { viewModel.setLyricSeekEnabled(it) },
             onWordHighlightChange = { viewModel.setShowWordHighlight(it) },
+            onWordHighlightStyleChange = { viewModel.setWordHighlightStyle(it) },
             onDuetLyricChange = { viewModel.setShowDuetLyric(it) },
             onDismiss = { showSettings = false }
         )
     }
     } // ThemeBackground
+}
+
+@Composable
+private fun SleepTimerButton(viewModel: PlayerViewModel, onClick: () -> Unit) {
+    val timer by viewModel.sleepTimer.collectAsState()
+    val label = t("sleep_timer")
+    IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
+        BadgedBox(badge = { if (timer.isActive) Badge() }) {
+            Icon(
+                Icons.Default.Timer,
+                contentDescription = if (timer.isActive) "$label · ${sleepTimerStatus(timer)}" else label,
+                modifier = Modifier.size(24.dp),
+                tint = if (timer.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
 
 @Composable
@@ -226,11 +286,11 @@ private fun AlbumArtBox(picUrl: String?, albumName: String?, modifier: Modifier)
         AsyncImage(
             model = ImageRequest.Builder(LocalContext.current).data(picUrl).crossfade(true).build(),
             contentDescription = albumName ?: "Album Art",
-            modifier = modifier.clip(RoundedCornerShape(16.dp)),
+            modifier = modifier,
             contentScale = ContentScale.Crop
         )
     } else {
-        Box(modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+        Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
             Text("🎵", style = MaterialTheme.typography.displayLarge)
         }
     }
@@ -280,21 +340,44 @@ private fun PlaySettingsSheet(
     volume: Float, playbackRate: Float,
     lyricFontSize: Int, transFontSize: Int,
     lyricAlign: String, lyricSeekEnabled: Boolean,
-    showWordHighlight: Boolean, showDuetLyric: Boolean,
+    showWordHighlight: Boolean, wordHighlightStyle: String, showDuetLyric: Boolean,
     onVolumeChange: (Float) -> Unit, onPlaybackRateChange: (Float) -> Unit,
     onFontSizeChange: (Float) -> Unit, onTransFontSizeChange: (Float) -> Unit,
     onAlignChange: (String) -> Unit,
     onLyricSeekChange: (Boolean) -> Unit,
     onWordHighlightChange: (Boolean) -> Unit,
+    onWordHighlightStyleChange: (String) -> Unit,
     onDuetLyricChange: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 32.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
             Text(t("play_settings"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             SettingsSwitchItem(t("lyric_seek"), t("lyric_seek_desc"), checked = lyricSeekEnabled, onCheckedChange = onLyricSeekChange)
             SettingsSwitchItem(t("word_highlight"), t("word_highlight_desc"), checked = showWordHighlight, onCheckedChange = onWordHighlightChange)
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(t("word_highlight_style"), style = MaterialTheme.typography.bodyMedium)
+                val styles = listOf(
+                    LyricWordHighlightStyles.FADE to "word_highlight_style_fade",
+                    LyricWordHighlightStyles.SWEEP to "word_highlight_style_sweep"
+                )
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    styles.forEachIndexed { index, (style, label) ->
+                        SegmentedButton(
+                            selected = wordHighlightStyle == style,
+                            onClick = { onWordHighlightStyleChange(style) },
+                            shape = SegmentedButtonDefaults.itemShape(index, styles.size),
+                            enabled = showWordHighlight
+                        ) {
+                            Text(t(label))
+                        }
+                    }
+                }
+            }
             SettingsSwitchItem(t("duet_lyric"), t("duet_lyric_desc"), checked = showDuetLyric, onCheckedChange = onDuetLyricChange)
             SettingsSliderItem(t("lyric_font_size"), value = lyricFontSize.toFloat(), range = 10f..24f, onValueChange = onFontSizeChange)
             SettingsSliderItem(t("trans_font_size"), value = transFontSize.toFloat(), range = 8f..20f, onValueChange = onTransFontSizeChange)

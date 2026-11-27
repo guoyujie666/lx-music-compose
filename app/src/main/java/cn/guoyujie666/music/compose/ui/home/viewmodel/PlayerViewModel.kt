@@ -3,6 +3,7 @@ package cn.guoyujie666.music.compose.ui.home.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cn.guoyujie666.music.compose.core.lyric.LyricLine
+import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.PlayInfo
 import cn.guoyujie666.music.compose.core.model.PlayMusicInfo
@@ -33,6 +34,8 @@ class PlayerViewModel @Inject constructor(
     val lyricSeekEnabled = _lyricSeekEnabled.asStateFlow()
     private val _showWordHighlight = MutableStateFlow(true)
     val showWordHighlight = _showWordHighlight.asStateFlow()
+    private val _wordHighlightStyle = MutableStateFlow(LyricWordHighlightStyles.FADE)
+    val wordHighlightStyle = _wordHighlightStyle.asStateFlow()
     private val _showDuetLyric = MutableStateFlow(true)
     val showDuetLyric = _showDuetLyric.asStateFlow()
 
@@ -44,6 +47,7 @@ class PlayerViewModel @Inject constructor(
             _lyricAlign.value = s.lyricAlign
             _lyricSeekEnabled.value = s.lyricSeekEnabled
             _showWordHighlight.value = s.showWordHighlight
+            _wordHighlightStyle.value = LyricWordHighlightStyles.normalize(s.wordHighlightStyle)
             _showDuetLyric.value = s.showDuetLyric
         }
     }
@@ -53,21 +57,11 @@ class PlayerViewModel @Inject constructor(
     fun setLyricAlign(v: String) { _lyricAlign.value = v; savePlaySettings() }
     fun setLyricSeekEnabled(v: Boolean) { _lyricSeekEnabled.value = v; savePlaySettings() }
     fun setShowWordHighlight(v: Boolean) { _showWordHighlight.value = v; savePlaySettings() }
+    fun setWordHighlightStyle(v: String) { _wordHighlightStyle.value = LyricWordHighlightStyles.normalize(v); savePlaySettings() }
     fun setShowDuetLyric(v: Boolean) { _showDuetLyric.value = v; savePlaySettings() }
     fun setBluetoothLyric(v: Boolean) {
         playerController.bluetoothLyricEnabled = v
     }
-    fun setDesktopLyricEnabled(v: Boolean) {
-        playerController.desktopLyricEnabled = v
-        if (v) {
-            // If already playing, start desktop lyric service immediately
-            if (playerController.isPlaying.value) {
-                playerController.ensureDesktopLyricService()
-            }
-        }
-    }
-    fun sendDesktopLyricStyle() = playerController.sendDesktopLyricStyle()
-
     /** Replace a song in the default list (试听列表) with one from a different source. */
     fun replaceInDefaultList(oldSong: MusicInfo, newSong: MusicInfo) {
         val list = playerController.getDefaultList().toMutableList()
@@ -96,13 +90,22 @@ class PlayerViewModel @Inject constructor(
                     lyricAlign = _lyricAlign.value,
                     lyricSeekEnabled = _lyricSeekEnabled.value,
                     showDuetLyric = _showDuetLyric.value,
-                    showWordHighlight = _showWordHighlight.value
+                    showWordHighlight = _showWordHighlight.value,
+                    wordHighlightStyle = _wordHighlightStyle.value
                 )
             )
         }
     }
 
     val isPlaying: StateFlow<Boolean> = playerController.isPlaying
+    val sleepTimer = playerController.sleepTimer
+    val sleepTimerPreferences = playerController.sleepTimerPreferences
+
+    fun startSleepTimer(minutes: Int, finishCurrentTrack: Boolean): Boolean =
+        playerController.startSleepTimer(minutes, finishCurrentTrack)
+
+    fun cancelSleepTimer() = playerController.cancelSleepTimer()
+
     val currentMusicInfo: StateFlow<PlayMusicInfo?> = playerController.currentMusicInfo
     val progress: StateFlow<PlaybackProgress> = playerController.progress
     val volume: StateFlow<Float> = playerController.volume
@@ -110,10 +113,13 @@ class PlayerViewModel @Inject constructor(
     val playMode: StateFlow<String> = playerController.togglePlayMethod
     val status: StateFlow<PlayerStatus> = playerController.status
     val playInfo: StateFlow<PlayInfo> = playerController.playInfo
+    val defaultListVersion: StateFlow<Long> = playerController.defaultListVersion
     val lyricLines: StateFlow<List<LyricLine>> = playerController.lyricLines
     val albumArt: StateFlow<String?> = playerController.albumArt
-    val comments: StateFlow<Pair<List<cn.guoyujie666.music.compose.core.music.CommentItem>, List<cn.guoyujie666.music.compose.core.music.CommentItem>>?> = playerController.comments
+    val comments = playerController.comments
     fun fetchComments() = playerController.fetchComments()
+    fun loadMoreComments(sort: cn.guoyujie666.music.compose.core.music.CommentSort) = playerController.loadMoreComments(sort)
+    fun retryComments(sort: cn.guoyujie666.music.compose.core.music.CommentSort) = playerController.retryComments(sort)
 
     // === Playback Control ===
     fun playList(listId: String, list: List<MusicInfo>, index: Int = 0) =
@@ -134,9 +140,10 @@ class PlayerViewModel @Inject constructor(
     fun play() = playerController.play()
     fun pause() = playerController.pause()
     fun stop() = playerController.stop()
-    fun playNext() = playerController.playNext(isAuto = true)
+    fun playNext() = playerController.playNext(isAuto = false)
     fun playPrev() = playerController.playPrev(isAuto = false)
     fun seekTo(positionMs: Long) = playerController.seekTo(positionMs)
+    fun lyricPlaybackPosition(): Long = playerController.lyricPlaybackPosition()
     fun setVolume(vol: Float) = playerController.setVolume(vol)
     fun setPlaybackRate(rate: Float) = playerController.setPlaybackRate(rate)
 

@@ -3,11 +3,15 @@ package cn.guoyujie666.music.compose.core.player
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import android.util.Log
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
@@ -54,26 +58,90 @@ class ExoPlayerManager @Inject constructor(
             .setUpstreamDataSourceFactory(httpFactory)
     }
 
+    private val preparationLock = PlaybackPreparationLock {
+        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lx-music:prepare")
+    }
+
+    fun beginPreparingPlayback(requestId: Long) {
+        runCatching { preparationLock.begin(requestId) }
+            .onFailure { Log.e("ExoPlayerManager", "Could not acquire preparation wake lock", it) }
+    }
+
+    fun endPreparingPlayback(requestId: Long) {
+        runCatching { preparationLock.end(requestId) }
+            .onFailure { Log.e("ExoPlayerManager", "Could not release preparation wake lock", it) }
+    }
+
+    fun cancelPreparingPlayback() {
+        runCatching { preparationLock.cancel() }
+            .onFailure { Log.e("ExoPlayerManager", "Could not cancel preparation wake lock", it) }
+    }
+
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(context)
         .setMediaSourceFactory(ProgressiveMediaSource.Factory(cacheDataSourceFactory))
+        // Streaming audio needs the Wi-Fi radio as well as the CPU while screen-off.
+        .setWakeMode(C.WAKE_MODE_NETWORK)
         .build()
         .apply {
             playWhenReady = false
             repeatMode = Player.REPEAT_MODE_OFF
         }
 
-    var onPlayerError: ((String) -> Unit)? = null
-    var onDurationReady: ((Long) -> Unit)? = null
-    var onCompletion: (() -> Unit)? = null
-    /** Manual skip to next via notification/system controls */
-    var onSkipToNext: (() -> Unit)? = null
-    /** Manual skip to previous */
-    var onSkipToPrevious: (() -> Unit)? = null
+    var onPlayerError: ((Long, String) -> Unit)? = null
+    var onDurationReady: ((Long, Long) -> Unit)? = null
+    var onCompletion: ((Long) -> Unit)? = null
+    internal var onPlaybackPaused: ((Long) -> Unit)? = null
+
+    var currentRequestId: Long? = null
+        private set
 
     private var serviceStarted = false
     private var lastDuration = 0L
-    /** Guard to suppress onMediaItemTransition during playlist rebuilds */
-    private var isUpdatingPlaylist = false
+    private var playbackGeneration = 0L
+    private var requestListener: Player.Listener? = null
+    private var completionNotified = false
+
+    // Media3 drops its CPU lock while hardware offload is sleeping. Keep that lock
+    // covered only while a countdown must pause audio at a specific time.
+    private var sleepTimerCountingDown = false
+    private var offloadTimerWakeLock: PowerManager.WakeLock? = null
+
+    init {
+        installOffloadTimerWakeLockListener()
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun installOffloadTimerWakeLockListener() {
+        val listener = object : Player.Listener, ExoPlayer.AudioOffloadListener {
+            override fun onPlaybackStateChanged(playbackState: Int) = updateOffloadTimerWakeLock()
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = updateOffloadTimerWakeLock()
+            override fun onSleepingForOffloadChanged(isSleepingForOffload: Boolean) = updateOffloadTimerWakeLock()
+        }
+        exoPlayer.addListener(listener)
+        exoPlayer.addAudioOffloadListener(listener)
+    }
+
+    internal fun setSleepTimerCountingDown(countingDown: Boolean) {
+        sleepTimerCountingDown = countingDown
+        updateOffloadTimerWakeLock()
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun updateOffloadTimerWakeLock() {
+        val shouldHold = sleepTimerCountingDown && exoPlayer.playWhenReady && exoPlayer.isSleepingForOffload &&
+            (exoPlayer.playbackState == Player.STATE_READY || exoPlayer.playbackState == Player.STATE_BUFFERING)
+        runCatching<Unit> {
+            if (shouldHold) {
+                val lock = offloadTimerWakeLock ?: (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                    ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lx-music:sleep-timer")
+                    ?.also { offloadTimerWakeLock = it }
+                if (lock?.isHeld == false) lock.acquire()
+            } else {
+                offloadTimerWakeLock?.let { if (it.isHeld) it.release() }
+            }
+        }.onFailure { Log.e("ExoPlayerManager", "Could not update sleep timer wake lock", it) }
+    }
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
 
@@ -117,47 +185,48 @@ class ExoPlayerManager @Inject constructor(
     @Volatile
     private var currentArtworkData: ByteArray? = null
 
-    /**
-     * Play a URL. Maintains a 3-item playlist [__prev__, __curr__, __next__] so that
-     * ExoPlayer natively reports next/prev commands as available. The ForwardingPlayer
-     * in MusicPlaybackService intercepts seekToNextMediaItem/seekToPreviousMediaItem
-     * before ExoPlayer transitions to the placeholder items — no audio glitch.
-     */
-    fun playUrl(url: String, title: String = "", artist: String = "", albumArtUrl: String? = null, durationMs: Long = 0L) {
-        lastDuration = 0L
-        isUpdatingPlaylist = true
-        try {
-            val metadata = buildMediaMetadata(title, artist, albumArtUrl, durationMs)
-            val prevItem = MediaItem.Builder()
-                .setUri(url).setMediaId("__prev__").setMediaMetadata(metadata).build()
-            val currItem = MediaItem.Builder()
-                .setUri(url).setMediaId("__curr__").setMediaMetadata(metadata).build()
-            val nextItem = MediaItem.Builder()
-                .setUri(url).setMediaId("__next__").setMediaMetadata(metadata).build()
-            exoPlayer.setMediaItems(listOf(prevItem, currItem, nextItem), 1, 0)
-            exoPlayer.prepare()
-            exoPlayer.play()
-            startPlaybackService()
-        } finally {
-            isUpdatingPlaylist = false
-        }
+    /** Load only the current song; system skips are intercepted by the service. */
+    fun playUrl(
+        url: String,
+        title: String = "",
+        artist: String = "",
+        albumArtUrl: String? = null,
+        durationMs: Long = 0L,
+        requestId: Long = 0L,
+        startPositionMs: Long = 0L,
+        autoPlay: Boolean = true
+    ) {
+        invalidatePlaybackRequest()
+        currentRequestId = requestId
+        val generation = playbackGeneration
+        val mediaId = "request:$requestId:$generation"
+        val metadata = buildMediaMetadata(title, artist, albumArtUrl, durationMs)
+        val mediaItem = MediaItem.Builder()
+            .setUri(url)
+            .setMediaId(mediaId)
+            .setMediaMetadata(metadata)
+            .build()
+        val listener = createRequestListener(requestId, generation, mediaId)
+        requestListener = listener
+        exoPlayer.addListener(listener)
+        exoPlayer.playWhenReady = autoPlay
+        exoPlayer.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
+        exoPlayer.prepare()
+        // ExoPlayer now owns the playback locks; do not wait for lyrics or artwork.
+        endPreparingPlayback(requestId)
+        startPlaybackService()
     }
 
     fun setMediaMetadata(title: String, artist: String, albumArtUrl: String?) {
-        isUpdatingPlaylist = true
-        try {
-            val currentItem = exoPlayer.currentMediaItem ?: return
-            val metadata = buildMediaMetadata(
-                title, artist, albumArtUrl,
-                exoPlayer.duration.coerceAtLeast(0L)
-            )
-            exoPlayer.replaceMediaItem(
-                exoPlayer.currentMediaItemIndex,
-                currentItem.buildUpon().setMediaMetadata(metadata).build()
-            )
-        } finally {
-            isUpdatingPlaylist = false
-        }
+        val currentItem = exoPlayer.currentMediaItem ?: return
+        val metadata = buildMediaMetadata(
+            title, artist, albumArtUrl,
+            exoPlayer.duration.coerceAtLeast(0L)
+        )
+        exoPlayer.replaceMediaItem(
+            exoPlayer.currentMediaItemIndex,
+            currentItem.buildUpon().setMediaMetadata(metadata).build()
+        )
     }
 
     /**
@@ -168,21 +237,17 @@ class ExoPlayerManager @Inject constructor(
      */
     fun setArtworkData(artworkBytes: ByteArray?) {
         currentArtworkData = artworkBytes
-        // Re-apply metadata with the new artwork data
-        isUpdatingPlaylist = true
-        try {
-            val currentItem = exoPlayer.currentMediaItem ?: return
-            val oldMeta = currentItem.mediaMetadata
-            val newMeta = oldMeta.buildUpon()
-                .setArtworkData(artworkBytes, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                .build()
-            exoPlayer.replaceMediaItem(
-                exoPlayer.currentMediaItemIndex,
-                currentItem.buildUpon().setMediaMetadata(newMeta).build()
-            )
-        } finally {
-            isUpdatingPlaylist = false
-        }
+        // During a switch, cache the next cover without changing the retained old item.
+        if (currentRequestId == null) return
+        // buildUpon preserves the request's media ID when only artwork changes.
+        val currentItem = exoPlayer.currentMediaItem ?: return
+        val newMeta = currentItem.mediaMetadata.buildUpon()
+            .setArtworkData(artworkBytes, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            .build()
+        exoPlayer.replaceMediaItem(
+            exoPlayer.currentMediaItemIndex,
+            currentItem.buildUpon().setMediaMetadata(newMeta).build()
+        )
     }
 
     /**
@@ -218,12 +283,65 @@ class ExoPlayerManager @Inject constructor(
         return builder.build()
     }
 
-    fun play() { exoPlayer.play() }
+    fun play() {
+        when (exoPlayer.playbackState) {
+            Player.STATE_ENDED -> {
+                // Replaying the finished track from its beginning is a new playback pass.
+                completionNotified = false
+                exoPlayer.seekTo(0L)
+                exoPlayer.prepare()
+            }
+            // After a playback error the item is IDLE; it only resumes after prepare().
+            Player.STATE_IDLE -> if (exoPlayer.mediaItemCount > 0) exoPlayer.prepare()
+        }
+        exoPlayer.play()
+    }
     fun pause() { exoPlayer.pause() }
-    fun stop() { exoPlayer.stop(); stopPlaybackService() }
+    fun stop() { cancelPreparingPlayback(); exoPlayer.stop(); stopPlaybackService() }
+
+    /**
+     * Invalidate the old request and stop its audio without tearing down the service.
+     * Keep the media item while resolving the next URL: an empty timeline makes Media3
+     * remove the notification. playUrl replaces it once the new request is ready.
+     * Explicit stop/destroy still clear the item and dismiss the notification.
+     */
+    fun resetPlayback(clearMediaItems: Boolean = true) {
+        if (clearMediaItems) cancelPreparingPlayback()
+        invalidatePlaybackRequest()
+        exoPlayer.stop()
+        if (clearMediaItems) exoPlayer.clearMediaItems()
+    }
+
+    private fun invalidatePlaybackRequest() {
+        playbackGeneration++
+        currentRequestId = null
+        requestListener?.let { exoPlayer.removeListener(it) }
+        requestListener = null
+        lastDuration = 0L
+        completionNotified = false
+    }
     fun seekTo(ms: Long) { exoPlayer.seekTo(ms) }
     fun setVolume(vol: Float) { exoPlayer.volume = vol }
     fun setPlaybackSpeed(rate: Float) { exoPlayer.setPlaybackSpeed(rate) }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    fun setAudioOffloadEnabled(enabled: Boolean) {
+        val parameters = exoPlayer.trackSelectionParameters
+        val offloadMode = if (enabled) {
+            AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+        } else {
+            AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+        }
+        if (parameters.audioOffloadPreferences.audioOffloadMode == offloadMode) return
+        exoPlayer.trackSelectionParameters = parameters.buildUpon()
+            .setAudioOffloadPreferences(
+                parameters.audioOffloadPreferences.buildUpon()
+                    .setAudioOffloadMode(offloadMode)
+                    .build()
+            )
+            .build()
+    }
+
     val isPlaying: Boolean get() = exoPlayer.isPlaying
     val duration: Long get() {
         val d = exoPlayer.duration
@@ -235,68 +353,57 @@ class ExoPlayerManager @Inject constructor(
     }
     val currentPosition: Long get() = exoPlayer.currentPosition
 
-    private fun checkAndNotifyDuration() {
-        val d = exoPlayer.duration.coerceAtLeast(exoPlayer.contentDuration)
+    private fun checkAndNotifyDuration(requestId: Long) {
+        val d = duration
         if (d > 0 && d != lastDuration) {
             lastDuration = d
-            onDurationReady?.invoke(d)
+            onDurationReady?.invoke(requestId, d)
         }
     }
 
-    init {
-        exoPlayer.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) checkAndNotifyDuration()
-            }
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) checkAndNotifyDuration()
-            }
-            /**
-             * Detect skip-to-next/prev via the 3-item playlist placeholders.
-             * ExoPlayer transitions to __next__ (index 2) or __prev__ (index 0) when
-             * the user presses the system next/prev button. We immediately seek back
-             * to __curr__ (index 1) to avoid playing placeholder audio, then route to
-             * the appropriate skip handler which calls playUrl() to load the real song.
-             */
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                if (isUpdatingPlaylist) return
-                when (mediaItem?.mediaId) {
-                    "__curr__" -> return  // Playlist rebuild or seek-back; ignore
-                    "__next__" -> {
-                        exoPlayer.seekToDefaultPosition(1) // Seek back to current, suppress placeholder
-                        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
-                            onCompletion?.invoke()         // Natural end → playNext(isAuto=true)
-                        } else {
-                            onSkipToNext?.invoke()        // Manual skip → playNext(isAuto=false)
-                        }
-                    }
-                    "__prev__" -> {
-                        exoPlayer.seekToDefaultPosition(1) // Seek back to current
-                        onSkipToPrevious?.invoke()
-                    }
-                }
-            }
-            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-                if (reason == Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE) {
-                    checkAndNotifyDuration()
-                }
-            }
-            override fun onPlayerError(error: PlaybackException) {
-                val detail = buildString {
-                    append(error.localizedMessage ?: "Playback error")
-                    append(" (code=${error.errorCode}")
-                    if (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) append(" network-fail")
-                    else if (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) append(" timeout")
-                    else if (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) append(" bad-http")
-                    else if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) append(" unsupported-format")
-                    else if (error.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE) append(" bad-content-type")
-                    append(")")
-                }
-                Log.e("ExoPlayer", "Playback error: $detail", error)
-                onPlayerError?.invoke(detail)
-            }
-        })
-    }
+    private fun createRequestListener(requestId: Long, generation: Long, mediaId: String): Player.Listener =
+        object : Player.Listener {
+            private fun isCurrent(): Boolean =
+                currentRequestId == requestId && playbackGeneration == generation &&
+                    exoPlayer.currentMediaItem?.mediaId == mediaId
 
-    fun release() { stopPlaybackService(); exoPlayer.release() }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (!isCurrent()) return
+                // Leaving the ended state (seek back or replay) arms the next completion.
+                if (state != Player.STATE_ENDED) completionNotified = false
+                if (state == Player.STATE_READY) checkAndNotifyDuration(requestId)
+                if (state == Player.STATE_ENDED && !completionNotified) {
+                    completionNotified = true
+                    onCompletion?.invoke(requestId)
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isCurrent() && isPlaying) checkAndNotifyDuration(requestId)
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && isCurrent()) onPlaybackPaused?.invoke(requestId)
+            }
+
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                if (isCurrent() && reason == Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE) {
+                    checkAndNotifyDuration(requestId)
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (!isCurrent()) return
+                val detail = "${error.localizedMessage ?: "Playback error"} (code=${error.errorCode})"
+                Log.e("ExoPlayer", "Playback error: $detail", error)
+                onPlayerError?.invoke(requestId, detail)
+            }
+        }
+
+    fun release() {
+        setSleepTimerCountingDown(false)
+        cancelPreparingPlayback()
+        stopPlaybackService()
+        exoPlayer.release()
+    }
 }

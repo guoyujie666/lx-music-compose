@@ -1,0 +1,32 @@
+package cn.guoyujie666.music.compose.ui.playdetail.components
+
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+internal enum class LyricFocusTier(val blurDp: Float, val opacity: Float) {
+    CURRENT(0f, 1f),
+    NEIGHBOR(0.65f, 0.92f),
+    NEAR(1.4f, 0.8f),
+    SOFT(2.8f, 0.68f),
+    DISTANT(4.2f, 0.56f),
+    PERIPHERY(5.6f, 0.46f)
+}
+
+/** The same tiers on both sides keep long lines and translations in the same focus band. */
+internal fun lyricFocusTier(index: Int, focusIndex: Int, browsing: Boolean = false): LyricFocusTier = when {
+    browsing -> LyricFocusTier.CURRENT
+    else -> when (abs(index.toLong() - focusIndex.toLong())) {
+        0L -> LyricFocusTier.CURRENT
+        1L -> LyricFocusTier.NEIGHBOR
+        2L -> LyricFocusTier.NEAR
+        3L -> LyricFocusTier.SOFT
+        4L, 5L -> LyricFocusTier.DISTANT
+        else -> LyricFocusTier.PERIPHERY
+    }
+}
+
+internal fun lyricPreviewProgress(index: Int, lineCount: Int): Float =
+    if (lineCount < 2) 0f else index.coerceIn(0, lineCount - 1).toFloat() / (lineCount - 1)
+
+internal fun lyricPreviewIndex(progress: Float, lineCount: Int): Int =
+    if (lineCount < 2) 0 else (progress.coerceIn(0f, 1f) * (lineCount - 1)).roundToInt()

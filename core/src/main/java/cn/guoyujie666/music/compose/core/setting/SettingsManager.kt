@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import cn.guoyujie666.music.compose.core.model.AppSetting
 import cn.guoyujie666.music.compose.core.model.KnownQualities
 import cn.guoyujie666.music.compose.core.model.KnownSources
+import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -92,6 +93,7 @@ class SettingsManager @Inject constructor(
         private val KEY_PLAYDETAIL_LYRIC_ALIGN = stringPreferencesKey("playDetail.lyricAlign")
         private val KEY_PLAYDETAIL_LYRIC_SEEK = booleanPreferencesKey("playDetail.lyricSeek")
         private val KEY_PLAYDETAIL_WORD_HIGHLIGHT = booleanPreferencesKey("playDetail.wordHighlight")
+        private val KEY_PLAYDETAIL_WORD_HIGHLIGHT_STYLE = stringPreferencesKey("playDetail.wordHighlightStyle")
         private val KEY_PLAYDETAIL_DUET_LYRIC = booleanPreferencesKey("playDetail.duetLyric")
 
         // Desktop Lyric
@@ -103,6 +105,8 @@ class SettingsManager @Inject constructor(
         private val KEY_DESKTOP_LYRIC_SHOW_TOGGLE_ANIMA = booleanPreferencesKey("desktopLyric.showToggleAnima")
         private val KEY_DESKTOP_LYRIC_FONT_SIZE = intPreferencesKey("desktopLyric.style.fontSize")
         private val KEY_DESKTOP_LYRIC_OPACITY = floatPreferencesKey("desktopLyric.style.opacity")
+        private val KEY_DESKTOP_LYRIC_BACKGROUND_OPACITY = floatPreferencesKey("desktopLyric.style.backgroundOpacity")
+        private val KEY_DESKTOP_LYRIC_WORD_HIGHLIGHT = booleanPreferencesKey("desktopLyric.wordHighlight")
         private val KEY_DESKTOP_LYRIC_UNPLAY_COLOR = stringPreferencesKey("desktopLyric.style.lyricUnplayColor")
         private val KEY_DESKTOP_LYRIC_PLAYED_COLOR = stringPreferencesKey("desktopLyric.style.lyricPlayedColor")
         private val KEY_DESKTOP_LYRIC_SHADOW_COLOR = stringPreferencesKey("desktopLyric.style.lyricShadowColor")
@@ -134,7 +138,9 @@ class SettingsManager @Inject constructor(
     /**
      * Observe the full settings as a Flow.
      */
-    val settingsFlow: Flow<AppSetting> = context.dataStore.data.map { prefs ->
+    val settingsFlow: Flow<AppSetting> = context.dataStore.data.map(::readSettings)
+
+    private fun readSettings(prefs: Preferences): AppSetting =
         AppSetting(
             version = prefs[KEY_VERSION] ?: "2.0.0",
             isAutoTheme = prefs[KEY_IS_AUTO_THEME] ?: false,
@@ -189,6 +195,9 @@ class SettingsManager @Inject constructor(
             lyricSeekEnabled = prefs[KEY_PLAYDETAIL_LYRIC_SEEK] ?: false,
             showDuetLyric = prefs[KEY_PLAYDETAIL_DUET_LYRIC] ?: true,
             showWordHighlight = prefs[KEY_PLAYDETAIL_WORD_HIGHLIGHT] ?: true,
+            wordHighlightStyle = LyricWordHighlightStyles.normalize(
+                prefs[KEY_PLAYDETAIL_WORD_HIGHLIGHT_STYLE] ?: LyricWordHighlightStyles.FADE
+            ),
 
             desktopLyricEnable = prefs[KEY_DESKTOP_LYRIC_ENABLE] ?: false,
             desktopLyricIsLock = prefs[KEY_DESKTOP_LYRIC_IS_LOCK] ?: false,
@@ -198,6 +207,8 @@ class SettingsManager @Inject constructor(
             desktopLyricShowToggleAnima = prefs[KEY_DESKTOP_LYRIC_SHOW_TOGGLE_ANIMA] ?: true,
             desktopLyricFontSize = prefs[KEY_DESKTOP_LYRIC_FONT_SIZE] ?: 24,
             desktopLyricOpacity = prefs[KEY_DESKTOP_LYRIC_OPACITY] ?: 1f,
+            desktopLyricBackgroundOpacity = prefs[KEY_DESKTOP_LYRIC_BACKGROUND_OPACITY] ?: (189f / 255f),
+            desktopLyricWordHighlight = prefs[KEY_DESKTOP_LYRIC_WORD_HIGHLIGHT] ?: false,
             desktopLyricUnplayColor = prefs[KEY_DESKTOP_LYRIC_UNPLAY_COLOR] ?: "#FFFFFF",
             desktopLyricPlayedColor = prefs[KEY_DESKTOP_LYRIC_PLAYED_COLOR] ?: "#4CAF50",
             desktopLyricShadowColor = prefs[KEY_DESKTOP_LYRIC_SHADOW_COLOR] ?: "#000000",
@@ -217,10 +228,17 @@ class SettingsManager @Inject constructor(
             downloadFileName = prefs[KEY_DOWNLOAD_FILE_NAME] ?: "歌名 - 歌手",
             syncEnable = prefs[KEY_SYNC_ENABLE] ?: false
         )
-    }
 
     /** Get current settings as a one-shot snapshot */
     suspend fun getSettings(): AppSetting = settingsFlow.first()
+
+    /** Only the last duration and option are remembered; an active timer is process-local. */
+    internal suspend fun updateSleepTimerPreferences(minutes: Int, finishCurrentTrack: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_TIMEOUT_EXIT] = minutes.toString()
+            prefs[KEY_TIMEOUT_EXIT_PLAYED] = finishCurrentTrack
+        }
+    }
 
     /** Update a subset of settings */
     suspend fun updateSettings(update: AppSetting) = context.dataStore.edit { prefs ->
@@ -277,18 +295,9 @@ class SettingsManager @Inject constructor(
         prefs[KEY_PLAYDETAIL_LYRIC_SEEK] = update.lyricSeekEnabled
         prefs[KEY_PLAYDETAIL_DUET_LYRIC] = update.showDuetLyric
         prefs[KEY_PLAYDETAIL_WORD_HIGHLIGHT] = update.showWordHighlight
+        prefs[KEY_PLAYDETAIL_WORD_HIGHLIGHT_STYLE] = LyricWordHighlightStyles.normalize(update.wordHighlightStyle)
 
-        prefs[KEY_DESKTOP_LYRIC_ENABLE] = update.desktopLyricEnable
-        prefs[KEY_DESKTOP_LYRIC_IS_LOCK] = update.desktopLyricIsLock
-        prefs[KEY_DESKTOP_LYRIC_WIDTH] = update.desktopLyricWidth
-        prefs[KEY_DESKTOP_LYRIC_MAX_LINE_NUM] = update.desktopLyricMaxLineNum
-        prefs[KEY_DESKTOP_LYRIC_IS_SINGLE_LINE] = update.desktopLyricIsSingleLine
-        prefs[KEY_DESKTOP_LYRIC_SHOW_TOGGLE_ANIMA] = update.desktopLyricShowToggleAnima
-        prefs[KEY_DESKTOP_LYRIC_FONT_SIZE] = update.desktopLyricFontSize
-        prefs[KEY_DESKTOP_LYRIC_OPACITY] = update.desktopLyricOpacity
-        prefs[KEY_DESKTOP_LYRIC_UNPLAY_COLOR] = update.desktopLyricUnplayColor
-        prefs[KEY_DESKTOP_LYRIC_PLAYED_COLOR] = update.desktopLyricPlayedColor
-        prefs[KEY_DESKTOP_LYRIC_SHADOW_COLOR] = update.desktopLyricShadowColor
+        writeDesktopLyricSettings(prefs, update)
 
         prefs[KEY_SEARCH_IS_SHOW_HOT] = update.searchIsShowHotSearch
         prefs[KEY_SEARCH_IS_SHOW_HISTORY] = update.searchIsShowHistorySearch
@@ -304,5 +313,26 @@ class SettingsManager @Inject constructor(
 
         prefs[KEY_DOWNLOAD_FILE_NAME] = update.downloadFileName
         prefs[KEY_SYNC_ENABLE] = update.syncEnable
+    }
+
+    /** Apply desktop lyric edits to the latest preferences without overwriting other settings. */
+    suspend fun updateDesktopLyricSettings(block: AppSetting.() -> AppSetting) = context.dataStore.edit { prefs ->
+        writeDesktopLyricSettings(prefs, readSettings(prefs).block())
+    }
+
+    private fun writeDesktopLyricSettings(prefs: androidx.datastore.preferences.core.MutablePreferences, update: AppSetting) {
+        prefs[KEY_DESKTOP_LYRIC_ENABLE] = update.desktopLyricEnable
+        prefs[KEY_DESKTOP_LYRIC_IS_LOCK] = update.desktopLyricIsLock
+        prefs[KEY_DESKTOP_LYRIC_WIDTH] = update.desktopLyricWidth
+        prefs[KEY_DESKTOP_LYRIC_MAX_LINE_NUM] = update.desktopLyricMaxLineNum
+        prefs[KEY_DESKTOP_LYRIC_IS_SINGLE_LINE] = update.desktopLyricIsSingleLine
+        prefs[KEY_DESKTOP_LYRIC_SHOW_TOGGLE_ANIMA] = update.desktopLyricShowToggleAnima
+        prefs[KEY_DESKTOP_LYRIC_FONT_SIZE] = update.desktopLyricFontSize
+        prefs[KEY_DESKTOP_LYRIC_OPACITY] = update.desktopLyricOpacity
+        prefs[KEY_DESKTOP_LYRIC_BACKGROUND_OPACITY] = update.desktopLyricBackgroundOpacity
+        prefs[KEY_DESKTOP_LYRIC_WORD_HIGHLIGHT] = update.desktopLyricWordHighlight
+        prefs[KEY_DESKTOP_LYRIC_UNPLAY_COLOR] = update.desktopLyricUnplayColor
+        prefs[KEY_DESKTOP_LYRIC_PLAYED_COLOR] = update.desktopLyricPlayedColor
+        prefs[KEY_DESKTOP_LYRIC_SHADOW_COLOR] = update.desktopLyricShadowColor
     }
 }

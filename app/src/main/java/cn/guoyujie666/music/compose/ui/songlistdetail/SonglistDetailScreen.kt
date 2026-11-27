@@ -150,7 +150,7 @@ fun SonglistDetailScreen(
                     val collectedList = userLists.find { it.name == state.name }
                     Row(Modifier.fillMaxWidth()) {
                         FilledTonalButton(onClick = {
-                                if (state.songs.isNotEmpty()) playerVM.playList("songlist", state.songs, 0)
+                                if (state.songs.isNotEmpty()) playerVM.playList("songlist:$source:$listId", state.songs, 0)
                             }, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(t("play_all"))
                         }
@@ -194,7 +194,10 @@ fun SonglistDetailScreen(
                     MusicList(
                         musicList = state.songs, status = if (state.isRefreshing) ListStatus.REFRESHING else ListStatus.IDLE,
                         onRefresh = { viewModel.refresh() }, onLoadMore = { viewModel.loadMore() },
-                        onPlay = { playerVM.playSong(it) }, showSource = false, showAction = true,
+                        onPlay = { song ->
+                            val index = state.songs.indexOfFirst { it.id == song.id && it.source == song.source }
+                            if (index >= 0) playerVM.playInList("songlist:$source:$listId", state.songs, index)
+                        }, showSource = false, showAction = true,
                         showAlbumName = settings.listIsShowAlbumName,
                         showInterval = settings.listIsShowInterval,
                         onPlayLater = { playerVM.addToTempPlayList(it) },

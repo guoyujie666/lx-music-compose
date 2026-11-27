@@ -72,7 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import cn.guoyujie666.music.compose.ui.navigation.Navigator
-import cn.guoyujie666.music.compose.ui.navigation.PlayDetailRoute
+import cn.guoyujie666.music.compose.ui.navigation.sharedPlayerCover
 import cn.guoyujie666.music.compose.ui.navigation.SonglistDetailRoute
 import cn.guoyujie666.music.compose.ui.home.tabs.LeaderboardTab
 import cn.guoyujie666.music.compose.ui.home.tabs.MyListTab
@@ -105,7 +105,7 @@ private val tabIcons = listOf(
 )
 
 @Composable
-fun HomeScreen(navigator: Navigator) {
+fun HomeScreen(navigator: Navigator, onOpenPlayer: () -> Unit) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val playerVM: PlayerViewModel = hiltViewModel()
     val isPlaying by playerVM.isPlaying.collectAsState()
@@ -179,7 +179,7 @@ fun HomeScreen(navigator: Navigator) {
                             onTogglePlay = { playerVM.togglePlay() },
                             onPlayNext = { playerVM.playNext() },
                             onSeek = { playerVM.seekTo(it) },
-                            onClick = { navigator.push(PlayDetailRoute) }
+                            onClick = onOpenPlayer
                         )
                     }
                 ) { padding ->
@@ -210,7 +210,7 @@ fun HomeScreen(navigator: Navigator) {
                                 onTogglePlay = { playerVM.togglePlay() },
                                 onPlayNext = { playerVM.playNext() },
                                 onSeek = { playerVM.seekTo(it) },
-                                onClick = { navigator.push(PlayDetailRoute) }
+                                onClick = onOpenPlayer
                             )
 
                             NavigationBar(
@@ -319,18 +319,16 @@ private fun MiniPlayerBar(
                     coil.compose.AsyncImage(
                         model = coil.request.ImageRequest.Builder(LocalContext.current).data(picUrl).size(80).build(),
                         contentDescription = null,
-                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)),
+                        modifier = Modifier.size(40.dp).sharedPlayerCover(),
                         contentScale = ContentScale.Crop
                     )
                 } else {
-                    Surface(
-                        modifier = Modifier.size(40.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
+                    Box(
+                        modifier = Modifier.size(40.dp).sharedPlayerCover(miniCornerRadius = 8.dp)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("🎵", style = MaterialTheme.typography.titleMedium)
-                        }
+                        Text("🎵", style = MaterialTheme.typography.titleMedium)
                     }
                 }
                 Spacer(Modifier.width(10.dp))

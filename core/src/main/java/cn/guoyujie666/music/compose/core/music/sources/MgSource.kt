@@ -18,7 +18,9 @@ class MgSource @Inject constructor() : MusicSource {
     override val supportedQualities: List<Quality> = listOf(KnownQualities._128K, KnownQualities._320K, KnownQualities.FLAC)
     override val supportsSongList: Boolean = true
     override val supportsLeaderboard: Boolean = true
-    override val supportsComments: Boolean = false
+    override val supportsComments: Boolean = true
+
+    private val commentClient = MgComments()
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
     private val deviceId = "963B7AA0D21511ED807EE5846EC87D20"
@@ -362,8 +364,8 @@ class MgSource @Inject constructor() : MusicSource {
                 source = "mg")
         }
     }
-    override suspend fun getHotComments(m: MusicInfo, p: Int, l: Int): Result<CommentResult> = Result.success(CommentResult())
-    override suspend fun getNewComments(m: MusicInfo, p: Int, l: Int): Result<CommentResult> = Result.success(CommentResult())
+    override suspend fun getHotComments(m: MusicInfo, p: Int, l: Int): Result<CommentResult> = commentClient.hot(m, p, l)
+    override suspend fun getNewComments(m: MusicInfo, p: Int, l: Int): Result<CommentResult> = commentClient.newest(m, p, l)
 
     /** Parse qualitys from audioFormats or newRateFormats (ported from mg/musicInfo.js filterMusicInfoList). */
     private fun parseMgQualitys(item: JsonObject): List<MusicQualityType> {

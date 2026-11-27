@@ -8,6 +8,7 @@ import cn.guoyujie666.music.compose.core.backup.BackupManager
 import cn.guoyujie666.music.compose.core.player.PlayerController
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import cn.guoyujie666.music.compose.core.userapi.UserApiManager
+import cn.guoyujie666.music.compose.ui.desktoplyric.DesktopLyricOverlay
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +29,7 @@ class SettingsViewModel @Inject constructor(
     private val userApiManager: UserApiManager,
     val backupManager: BackupManager,
     private val playerController: PlayerController,
+    private val desktopLyrics: DesktopLyricOverlay,
     val themeManager: cn.guoyujie666.music.compose.ui.theme.ThemeManager,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
@@ -133,6 +135,12 @@ class SettingsViewModel @Inject constructor(
         if (updated.isShowBluetoothLyric != settings.value.isShowBluetoothLyric) {
             playerController.bluetoothLyricEnabled = updated.isShowBluetoothLyric
         }
+    }
+
+    fun reopenDesktopLyric() = desktopLyrics.reopenAndResetPosition()
+
+    fun updateDesktopLyric(block: AppSetting.() -> AppSetting) {
+        viewModelScope.launch { settingsManager.updateDesktopLyricSettings(block) }
     }
 
     /** Replace current settings with imported ones. */

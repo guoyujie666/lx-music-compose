@@ -22,7 +22,7 @@ class TxSource @Inject constructor() : MusicSource {
     override val supportedQualities: List<Quality> = listOf(KnownQualities._128K, KnownQualities._320K, KnownQualities.FLAC, KnownQualities.FLAC_24BIT)
     override val supportsSongList: Boolean = true
     override val supportsLeaderboard: Boolean = true
-    override val supportsComments: Boolean = false
+    override val supportsComments: Boolean = true
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
     private val compactJson = Json { encodeDefaults = true; prettyPrint = false }
@@ -508,8 +508,11 @@ class TxSource @Inject constructor() : MusicSource {
         throw Exception("搜索失败")
     }
 
-    override suspend fun getHotComments(m: MusicInfo, p: Int, l: Int): Result<CommentResult> = Result.success(CommentResult())
-    override suspend fun getNewComments(m: MusicInfo, p: Int, l: Int): Result<CommentResult> = Result.success(CommentResult())
+    private val comments = TxComments()
+    override suspend fun getHotComments(m: MusicInfo, p: Int, l: Int): Result<CommentResult> =
+        comments.get(m, p, l, hot = true)
+    override suspend fun getNewComments(m: MusicInfo, p: Int, l: Int): Result<CommentResult> =
+        comments.get(m, p, l, hot = false)
 
     /** Parse quality from QQ songs. Two API formats:
      *  Client search (c.y.qq.com): song-level keys — size128, size320, sizeflac, sizeape

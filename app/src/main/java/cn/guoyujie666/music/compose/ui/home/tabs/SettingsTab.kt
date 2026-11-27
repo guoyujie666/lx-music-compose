@@ -73,6 +73,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +86,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import cn.guoyujie666.music.compose.ui.desktoplyric.DesktopLyricRuntime
+import cn.guoyujie666.music.compose.ui.desktoplyric.DesktopLyricStage
+import cn.guoyujie666.music.compose.ui.desktoplyric.DesktopLyricStatus
 import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
 import cn.guoyujie666.music.compose.ui.home.viewmodel.SettingsViewModel
 import cn.guoyujie666.music.compose.ui.i18n.t
@@ -258,6 +262,8 @@ fun SettingsCategoryDetail(category: String, onBack: () -> Unit, modifier: Modif
     SettingSection(t("setting_features")) {
         SettingsSwitchItem(t("setting_audio_focus"), checked = s.isHandleAudioFocus,
             onCheckedChange = { vm.update { copy(isHandleAudioFocus = it) } })
+        SettingsSwitchItem(t("setting_audio_offload"), t("setting_audio_offload_desc"), checked = s.isEnableAudioOffload,
+            onCheckedChange = { vm.update { copy(isEnableAudioOffload = it) } })
         SettingsSwitchItem(t("setting_lyric_translation"), checked = s.isShowLyricTranslation,
             onCheckedChange = { vm.update { copy(isShowLyricTranslation = it) } })
         SettingsSwitchItem(t("setting_notification_image"), checked = s.isShowNotificationImage,
@@ -272,41 +278,87 @@ fun SettingsCategoryDetail(category: String, onBack: () -> Unit, modifier: Modif
 
 @Composable private fun DesktopLyricSettings(vm: SettingsViewModel) {
     val s by vm.settings.collectAsState()
-    val playerVM: cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel = hiltViewModel()
+    val status by DesktopLyricRuntime.states.collectAsState()
     val ctx = LocalContext.current
-    fun updateStyle() { playerVM.sendDesktopLyricStyle() }
+    var permissionPending by rememberSaveable { mutableStateOf(false) }
+    var hasPermission by remember { mutableStateOf(android.provider.Settings.canDrawOverlays(ctx)) }
+    val permissionHint = t("setting_desktop_permission_missing")
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val granted = android.provider.Settings.canDrawOverlays(ctx)
+        hasPermission = granted
+        if (permissionPending) {
+            permissionPending = false
+            vm.updateDesktopLyric { copy(desktopLyricEnable = granted) }
+            if (!granted) Toast.makeText(ctx, permissionHint, Toast.LENGTH_SHORT).show()
+        }
+    }
+    androidx.lifecycle.compose.LifecycleResumeEffect(ctx) {
+        hasPermission = android.provider.Settings.canDrawOverlays(ctx)
+        onPauseOrDispose { }
+    }
 
     SettingSection(t("setting_desktop_lyric")) {
-        SettingsSwitchItem(t("setting_desktop_enable"), checked = s.desktopLyricEnable,
+        SettingsSwitchItem(t("setting_desktop_enable"), checked = s.desktopLyricEnable && hasPermission,
             onCheckedChange = { enable ->
-                if (enable && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M &&
-                    !android.provider.Settings.canDrawOverlays(ctx)) {
-                    // Direct user to overlay permission settings
-                    val intent = android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        android.net.Uri.parse("package:${ctx.packageName}"))
-                    intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                    ctx.startActivity(intent)
-                    return@SettingsSwitchItem
-                }
-                vm.update { copy(desktopLyricEnable = enable) }
-                playerVM.setDesktopLyricEnabled(enable)
+                hasPermission = android.provider.Settings.canDrawOverlays(ctx)
+                if (enable && !hasPermission) {
+                    permissionPending = true
+                    val action = android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION
+                    try {
+                        launcher.launch(android.content.Intent(action, Uri.fromParts("package", ctx.packageName, null)))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        try {
+                            launcher.launch(android.content.Intent(action))
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            permissionPending = false
+                            Toast.makeText(ctx, permissionHint, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else vm.updateDesktopLyric { copy(desktopLyricEnable = enable) }
             })
+        if (s.desktopLyricEnable) {
+            val activeStatus = status
+            val label = when {
+                !hasPermission -> permissionHint
+                activeStatus is DesktopLyricStatus.Failed && activeStatus.stage == DesktopLyricStage.PERMISSION -> permissionHint
+                activeStatus is DesktopLyricStatus.Failed -> {
+                    val code = listOfNotNull(activeStatus.stage.code, activeStatus.exception).joinToString(" / ")
+                    t("setting_desktop_status_failed", "code" to code)
+                }
+                activeStatus == DesktopLyricStatus.Drawn -> t("setting_desktop_status_drawn")
+                activeStatus == DesktopLyricStatus.NotDrawn -> t("setting_desktop_status_not_drawn")
+                activeStatus == DesktopLyricStatus.Starting -> t("setting_desktop_status_starting")
+                else -> t("setting_desktop_status_inactive")
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                Text(label, style = MaterialTheme.typography.bodySmall,
+                    color = if (activeStatus is DesktopLyricStatus.Failed || !hasPermission) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant)
+                if (hasPermission) TextButton(onClick = vm::reopenDesktopLyric) {
+                    Text(t("setting_desktop_reopen"))
+                }
+            }
+        }
         SettingsSwitchItem(t("setting_desktop_lock"), checked = s.desktopLyricIsLock,
-            onCheckedChange = { vm.update { copy(desktopLyricIsLock = it) }; updateStyle() })
+            onCheckedChange = { vm.updateDesktopLyric { copy(desktopLyricIsLock = it) } })
         SettingsSwitchItem(t("setting_desktop_single_line"), checked = s.desktopLyricIsSingleLine,
-            onCheckedChange = { vm.update { copy(desktopLyricIsSingleLine = it) }; updateStyle() })
+            onCheckedChange = { vm.updateDesktopLyric { copy(desktopLyricIsSingleLine = it) } })
+        SettingsSwitchItem(t("setting_desktop_word_highlight"), t("setting_desktop_word_highlight_desc"),
+            checked = s.desktopLyricWordHighlight, onCheckedChange = { vm.updateDesktopLyric { copy(desktopLyricWordHighlight = it) } })
         SettingsSwitchItem(t("setting_desktop_toggle_anim"), checked = s.desktopLyricShowToggleAnima,
-            onCheckedChange = { vm.update { copy(desktopLyricShowToggleAnima = it) }; updateStyle() })
+            onCheckedChange = { vm.updateDesktopLyric { copy(desktopLyricShowToggleAnima = it) } })
         SettingsSliderItem(t("setting_desktop_max_lines"), value = s.desktopLyricMaxLineNum.toFloat(), range = 1f..15f,
-            onValueChange = { vm.update { copy(desktopLyricMaxLineNum = it.toInt()) }; updateStyle() })
+            onValueChange = { vm.updateDesktopLyric { copy(desktopLyricMaxLineNum = it.toInt()) } })
         SettingsSliderItem(t("setting_desktop_width"), value = s.desktopLyricWidth.toFloat(), range = 100f..800f,
-            onValueChange = { vm.update { copy(desktopLyricWidth = it.toInt()) }; updateStyle() })
+            onValueChange = { vm.updateDesktopLyric { copy(desktopLyricWidth = it.toInt()) } })
     }
     SettingSection(t("setting_style")) {
         SettingsSliderItem(t("setting_desktop_font_size"), value = s.desktopLyricFontSize.toFloat(), range = 12f..48f,
-            onValueChange = { vm.update { copy(desktopLyricFontSize = it.toInt()) }; updateStyle() })
+            onValueChange = { vm.updateDesktopLyric { copy(desktopLyricFontSize = it.toInt()) } })
         SettingsSliderItem(t("setting_desktop_opacity"), value = s.desktopLyricOpacity, range = 0.1f..1f,
-            onValueChange = { vm.update { copy(desktopLyricOpacity = it) }; updateStyle() })
+            onValueChange = { vm.updateDesktopLyric { copy(desktopLyricOpacity = it) } })
+        SettingsSliderItem(t("setting_desktop_background_opacity"), value = s.desktopLyricBackgroundOpacity, range = 0f..1f,
+            onValueChange = { vm.updateDesktopLyric { copy(desktopLyricBackgroundOpacity = it) } })
     }
 }
 
