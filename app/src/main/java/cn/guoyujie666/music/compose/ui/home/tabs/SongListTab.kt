@@ -32,6 +32,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
@@ -137,7 +139,7 @@ fun SongListTab(
                         onValueChange = {}, readOnly = true,
                         label = { Text(t("source")) },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = platExpanded) },
-                        modifier = Modifier.menuAnchor(),
+                        modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
                         singleLine = true
                     )
                     ExposedDropdownMenu(expanded = platExpanded, onDismissRequest = { platExpanded = false }) {
@@ -160,7 +162,7 @@ fun SongListTab(
                         onValueChange = {}, readOnly = true,
                         label = { Text(t("genre")) },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = tagExpanded) },
-                        modifier = Modifier.menuAnchor(),
+                        modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
                         singleLine = true
                     )
                     ExposedDropdownMenu(expanded = tagExpanded, onDismissRequest = { tagExpanded = false }) {

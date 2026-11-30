@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
@@ -52,6 +51,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.ui.i18n.t
 import cn.guoyujie666.music.compose.ui.common.AddToPlaylistDialog
+import cn.guoyujie666.music.compose.ui.common.AppBarBackButton
+import cn.guoyujie666.music.compose.ui.common.appBarSurfaceColors
 import cn.guoyujie666.music.compose.ui.common.ListStatus
 import cn.guoyujie666.music.compose.ui.common.MusicList
 import cn.guoyujie666.music.compose.ui.home.viewmodel.UserListViewModel
@@ -80,18 +81,13 @@ fun SonglistDetailScreen(
         viewModel.load(listId, source)
     }
 
-    // Wrap in ThemeBackground so background image shows on this page too.
-    cn.guoyujie666.music.compose.ui.theme.ThemeBackground(modifier.fillMaxSize()) {
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             TopAppBar(
                 title = { Text("歌单详情", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                }
+                navigationIcon = { AppBarBackButton(onBack) },
+                colors = appBarSurfaceColors(),
             )
 
             if (state.isLoading && state.songs.isEmpty()) {
@@ -232,7 +228,6 @@ fun SonglistDetailScreen(
         }
         } // Box
     }
-    } // ThemeBackground
 }
 
 @Composable

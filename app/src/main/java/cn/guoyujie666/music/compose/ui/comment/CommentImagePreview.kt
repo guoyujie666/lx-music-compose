@@ -77,6 +77,7 @@ import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import cn.guoyujie666.music.compose.ui.i18n.t
+import cn.guoyujie666.music.compose.ui.navigation.LocalBackGestures
 import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
@@ -206,6 +207,7 @@ internal fun CommentImagePreview(
 
     LaunchedEffect(origin) { if (!motion.dragging && !motion.closing) settle(1f) }
     val dispatcher = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
+    val predictiveBackEnabled by rememberUpdatedState(LocalBackGestures.current.predictiveBackEnabled)
     DisposableEffect(dispatcher, motion) {
         val handler = object : NavigationEventHandler<NavigationEventInfo>(
             NavigationEventInfo.None, isBackEnabled = true, isForwardEnabled = false
@@ -213,7 +215,7 @@ internal fun CommentImagePreview(
             private var startReveal = 1f
 
             override fun onBackStarted(event: NavigationEvent) {
-                if (motion.closing) return
+                if (!predictiveBackEnabled || motion.closing) return
                 motion.animation?.cancel()
                 motion.dragging = true
                 startReveal = motion.reveal

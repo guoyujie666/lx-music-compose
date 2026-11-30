@@ -2,6 +2,7 @@ package cn.guoyujie666.music.compose.core.setting
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -10,17 +11,27 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import cn.guoyujie666.music.compose.core.model.AppSetting
+import cn.guoyujie666.music.compose.core.model.AppearanceMode
+import cn.guoyujie666.music.compose.core.model.BackGestureSettings
 import cn.guoyujie666.music.compose.core.model.KnownQualities
 import cn.guoyujie666.music.compose.core.model.KnownSources
 import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
+import cn.guoyujie666.music.compose.core.model.ThemeColorSettings
+import cn.guoyujie666.music.compose.core.model.ThemeColorSource
+import cn.guoyujie666.music.compose.core.model.ThemeColorSpec
+import cn.guoyujie666.music.compose.core.model.ThemeColorStyle
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "lx_settings")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "lx_settings",
+    produceMigrations = { listOf(AppearancePreferenceMigration) },
+)
 
 /**
  * Settings persistence manager using DataStore.
@@ -39,7 +50,13 @@ class SettingsManager @Inject constructor(
     companion object {
         // Preference keys matching the original flat dotted keys
         private val KEY_VERSION = stringPreferencesKey("version")
-        private val KEY_IS_AUTO_THEME = booleanPreferencesKey("common.isAutoTheme")
+        private val KEY_THEME_SOURCE = stringPreferencesKey("appearance.colors.source")
+        private val KEY_THEME_STYLE = stringPreferencesKey("appearance.colors.style")
+        private val KEY_THEME_SPEC = stringPreferencesKey("appearance.colors.spec")
+        private val KEY_COVER_COLORS = booleanPreferencesKey("appearance.colors.cover")
+        private val KEY_PREDICTIVE_BACK = booleanPreferencesKey("common.backGestures.predictiveBackEnabled")
+        private val KEY_HORIZONTAL_BACK = booleanPreferencesKey("common.backGestures.horizontalBackEnabled")
+        private val defaultBackGestures = BackGestureSettings()
         private val KEY_LANG_ID = stringPreferencesKey("common.langId")
         private val KEY_API_SOURCE = stringPreferencesKey("common.apiSource")
         private val KEY_SOURCE_NAME_TYPE = stringPreferencesKey("common.sourceNameType")
@@ -53,14 +70,6 @@ class SettingsManager @Inject constructor(
         private val KEY_SHOW_EXIT_BTN = booleanPreferencesKey("common.showExitBtn")
         private val KEY_USE_SYSTEM_FILE_SELECTOR = booleanPreferencesKey("common.useSystemFileSelector")
         private val KEY_ALWAYS_KEEP_STATUSBAR_HEIGHT = booleanPreferencesKey("common.alwaysKeepStatusbarHeight")
-
-        // Theme
-        private val KEY_THEME_ID = stringPreferencesKey("theme.id")
-        private val KEY_THEME_LIGHT_ID = stringPreferencesKey("theme.lightId")
-        private val KEY_THEME_DARK_ID = stringPreferencesKey("theme.darkId")
-        private val KEY_THEME_HIDE_BG_DARK = booleanPreferencesKey("theme.hideBgDark")
-        private val KEY_THEME_DYNAMIC_BG = booleanPreferencesKey("theme.dynamicBg")
-        private val KEY_THEME_FONT_SHADOW = booleanPreferencesKey("theme.fontShadow")
 
         // Player
         private val KEY_STARTUP_AUTO_PLAY = booleanPreferencesKey("player.startupAutoPlay")
@@ -143,10 +152,36 @@ class SettingsManager @Inject constructor(
      */
     val settingsFlow: Flow<AppSetting> = context.dataStore.data.map(::readSettings)
 
+    val appearanceModeFlow: Flow<AppearanceMode> = context.dataStore.data
+        .map { AppearanceMode.fromStorage(it[APPEARANCE_MODE_KEY]) }
+        .distinctUntilChanged()
+
+    val backGesturesFlow: Flow<BackGestureSettings> = context.dataStore.data
+        .map(::readBackGestures)
+        .distinctUntilChanged()
+
+    val themeColorsFlow: Flow<ThemeColorSettings> = context.dataStore.data
+        .map(::readThemeColors)
+        .distinctUntilChanged()
+
+    private fun readThemeColors(prefs: Preferences) = ThemeColorSettings(
+        source = ThemeColorSource.entries.firstOrNull { it.name == prefs[KEY_THEME_SOURCE] } ?: ThemeColorSource.System,
+        style = ThemeColorStyle.entries.firstOrNull { it.name == prefs[KEY_THEME_STYLE] } ?: ThemeColorStyle.TonalSpot,
+        spec = ThemeColorSpec.entries.firstOrNull { it.name == prefs[KEY_THEME_SPEC] } ?: ThemeColorSpec.SPEC_2025,
+        coverColorsEnabled = prefs[KEY_COVER_COLORS] ?: true,
+    )
+
+    private fun readBackGestures(prefs: Preferences) = BackGestureSettings(
+        predictiveBackEnabled = prefs[KEY_PREDICTIVE_BACK] ?: defaultBackGestures.predictiveBackEnabled,
+        horizontalBackEnabled = prefs[KEY_HORIZONTAL_BACK] ?: defaultBackGestures.horizontalBackEnabled,
+    )
+
     private fun readSettings(prefs: Preferences): AppSetting =
         AppSetting(
             version = prefs[KEY_VERSION] ?: "2.0.0",
-            isAutoTheme = prefs[KEY_IS_AUTO_THEME] ?: true,
+            appearanceMode = AppearanceMode.fromStorage(prefs[APPEARANCE_MODE_KEY]),
+            backGestures = readBackGestures(prefs),
+            themeColors = readThemeColors(prefs),
             langId = prefs[KEY_LANG_ID],
             apiSource = prefs[KEY_API_SOURCE] ?: KnownSources.KW,
             sourceNameType = prefs[KEY_SOURCE_NAME_TYPE] ?: "alias",
@@ -160,13 +195,6 @@ class SettingsManager @Inject constructor(
             showExitBtn = prefs[KEY_SHOW_EXIT_BTN] ?: false,
             useSystemFileSelector = prefs[KEY_USE_SYSTEM_FILE_SELECTOR] ?: false,
             alwaysKeepStatusbarHeight = prefs[KEY_ALWAYS_KEEP_STATUSBAR_HEIGHT] ?: false,
-
-            themeId = prefs[KEY_THEME_ID] ?: "green",
-            themeLightId = prefs[KEY_THEME_LIGHT_ID] ?: "green",
-            themeDarkId = prefs[KEY_THEME_DARK_ID] ?: "black",
-            themeHideBgDark = prefs[KEY_THEME_HIDE_BG_DARK] ?: false,
-            themeDynamicBg = prefs[KEY_THEME_DYNAMIC_BG] ?: false,
-            themeFontShadow = prefs[KEY_THEME_FONT_SHADOW] ?: false,
 
             startupAutoPlay = prefs[KEY_STARTUP_AUTO_PLAY] ?: false,
             startupPushPlayDetailScreen = prefs[KEY_STARTUP_PUSH_PLAY_DETAIL] ?: false,
@@ -226,13 +254,13 @@ class SettingsManager @Inject constructor(
             listIsShowAlbumName = prefs[KEY_LIST_IS_SHOW_ALBUM_NAME] ?: false,
             listIsShowInterval = prefs[KEY_LIST_IS_SHOW_INTERVAL] ?: false,
             listIsSaveScrollLocation = prefs[KEY_LIST_IS_SAVE_SCROLL] ?: false,
-            listAddMusicLocationType = prefs[KEY_LIST_ADD_MUSIC_LOCATION] ?: "bottom",
+            listAddMusicLocationType = storedListPosition(prefs[KEY_LIST_ADD_MUSIC_LOCATION]),
 
             downloadFileName = prefs[KEY_DOWNLOAD_FILE_NAME] ?: "歌名 - 歌手",
             syncEnable = prefs[KEY_SYNC_ENABLE] ?: false,
             syncIpAddress = prefs[KEY_SYNC_IP] ?: "",
             syncPort = prefs[KEY_SYNC_PORT] ?: "8088",
-            syncHistory = prefs[KEY_SYNC_HISTORY] ?: "http://192.168.31.12:8088;http://192.168.31.14:8088"
+            syncHistory = syncHistoryEntries(prefs[KEY_SYNC_HISTORY].orEmpty()).joinToString(";")
         )
 
     /** Get current settings as a one-shot snapshot */
@@ -246,10 +274,44 @@ class SettingsManager @Inject constructor(
         }
     }
 
-    /** Update a subset of settings */
+    suspend fun updateAppearanceMode(mode: AppearanceMode) {
+        context.dataStore.edit { it[APPEARANCE_MODE_KEY] = mode.storageValue }
+    }
+
+    suspend fun updateThemeColors(block: ThemeColorSettings.() -> ThemeColorSettings) {
+        context.dataStore.edit { prefs -> writeThemeColors(prefs, readThemeColors(prefs).block()) }
+    }
+
+    private fun writeThemeColors(prefs: MutablePreferences, settings: ThemeColorSettings) {
+        prefs[KEY_THEME_SOURCE] = settings.source.name
+        prefs[KEY_THEME_STYLE] = settings.style.name
+        prefs[KEY_THEME_SPEC] = settings.spec.name
+        prefs[KEY_COVER_COLORS] = settings.coverColorsEnabled
+    }
+
+    suspend fun updateBackGestures(block: BackGestureSettings.() -> BackGestureSettings) {
+        context.dataStore.edit { prefs -> writeBackGestures(prefs, readBackGestures(prefs).block()) }
+    }
+
+    private fun writeBackGestures(prefs: MutablePreferences, settings: BackGestureSettings) {
+        prefs[KEY_PREDICTIVE_BACK] = settings.predictiveBackEnabled
+        prefs[KEY_HORIZONTAL_BACK] = settings.horizontalBackEnabled
+    }
+
+    /** Appearance and gesture preferences use independent transactions. */
     suspend fun updateSettings(update: AppSetting) = context.dataStore.edit { prefs ->
+        writeSettings(prefs, update)
+    }
+
+    suspend fun restoreSettings(update: AppSetting) = context.dataStore.edit { prefs ->
+        prefs[APPEARANCE_MODE_KEY] = update.appearanceMode.storageValue
+        writeBackGestures(prefs, update.backGestures)
+        writeThemeColors(prefs, update.themeColors)
+        writeSettings(prefs, update)
+    }
+
+    private fun writeSettings(prefs: MutablePreferences, update: AppSetting) {
         prefs[KEY_VERSION] = update.version
-        prefs[KEY_IS_AUTO_THEME] = update.isAutoTheme
         update.langId?.let { prefs[KEY_LANG_ID] = it } ?: prefs.remove(KEY_LANG_ID)
         prefs[KEY_API_SOURCE] = update.apiSource
         prefs[KEY_SOURCE_NAME_TYPE] = update.sourceNameType
@@ -263,13 +325,6 @@ class SettingsManager @Inject constructor(
         prefs[KEY_SHOW_EXIT_BTN] = update.showExitBtn
         prefs[KEY_USE_SYSTEM_FILE_SELECTOR] = update.useSystemFileSelector
         prefs[KEY_ALWAYS_KEEP_STATUSBAR_HEIGHT] = update.alwaysKeepStatusbarHeight
-
-        prefs[KEY_THEME_ID] = update.themeId
-        prefs[KEY_THEME_LIGHT_ID] = update.themeLightId
-        prefs[KEY_THEME_DARK_ID] = update.themeDarkId
-        prefs[KEY_THEME_HIDE_BG_DARK] = update.themeHideBgDark
-        prefs[KEY_THEME_DYNAMIC_BG] = update.themeDynamicBg
-        prefs[KEY_THEME_FONT_SHADOW] = update.themeFontShadow
 
         prefs[KEY_STARTUP_AUTO_PLAY] = update.startupAutoPlay
         prefs[KEY_STARTUP_PUSH_PLAY_DETAIL] = update.startupPushPlayDetailScreen
@@ -315,13 +370,13 @@ class SettingsManager @Inject constructor(
         prefs[KEY_LIST_IS_SHOW_ALBUM_NAME] = update.listIsShowAlbumName
         prefs[KEY_LIST_IS_SHOW_INTERVAL] = update.listIsShowInterval
         prefs[KEY_LIST_IS_SAVE_SCROLL] = update.listIsSaveScrollLocation
-        prefs[KEY_LIST_ADD_MUSIC_LOCATION] = update.listAddMusicLocationType
+        prefs[KEY_LIST_ADD_MUSIC_LOCATION] = storedListPosition(update.listAddMusicLocationType)
 
         prefs[KEY_DOWNLOAD_FILE_NAME] = update.downloadFileName
         prefs[KEY_SYNC_ENABLE] = update.syncEnable
         prefs[KEY_SYNC_IP] = update.syncIpAddress
         prefs[KEY_SYNC_PORT] = update.syncPort
-        prefs[KEY_SYNC_HISTORY] = update.syncHistory
+        prefs[KEY_SYNC_HISTORY] = syncHistoryEntries(update.syncHistory).joinToString(";")
     }
 
     /** Apply desktop lyric edits to the latest preferences without overwriting other settings. */

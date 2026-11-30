@@ -3,7 +3,7 @@ package cn.guoyujie666.music.compose
 import androidx.lifecycle.ViewModel
 import cn.guoyujie666.music.compose.core.model.UserApiUpdateAlert
 import cn.guoyujie666.music.compose.core.userapi.UserApiManager
-import cn.guoyujie666.music.compose.ui.theme.ThemeManager
+import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,12 +17,15 @@ data class MainUiState(
 
 @HiltViewModel
 class MainViewModel @Inject constructor(
-    val themeManager: ThemeManager,
+    settingsManager: SettingsManager,
     private val userApiManager: UserApiManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+    val appearanceMode = settingsManager.appearanceModeFlow
+    val backGestures = settingsManager.backGesturesFlow
+    val themeColors = settingsManager.themeColorsFlow
     val userApiAlert: StateFlow<UserApiUpdateAlert?> = userApiManager.updateAlert
 
     init {

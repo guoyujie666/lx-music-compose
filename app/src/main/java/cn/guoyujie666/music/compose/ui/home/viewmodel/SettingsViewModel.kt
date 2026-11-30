@@ -3,7 +3,10 @@ package cn.guoyujie666.music.compose.ui.home.viewmodel
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cn.guoyujie666.music.compose.core.model.AppearanceMode
+import cn.guoyujie666.music.compose.core.model.BackGestureSettings
 import cn.guoyujie666.music.compose.core.model.AppSetting
+import cn.guoyujie666.music.compose.core.model.ThemeColorSettings
 import cn.guoyujie666.music.compose.core.backup.BackupManager
 import cn.guoyujie666.music.compose.core.player.PlayerController
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
@@ -30,7 +33,6 @@ class SettingsViewModel @Inject constructor(
     val backupManager: BackupManager,
     private val playerController: PlayerController,
     private val desktopLyrics: DesktopLyricOverlay,
-    val themeManager: cn.guoyujie666.music.compose.ui.theme.ThemeManager,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -137,6 +139,18 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun updateAppearanceMode(mode: AppearanceMode) {
+        viewModelScope.launch { settingsManager.updateAppearanceMode(mode) }
+    }
+
+    fun updateThemeColors(block: ThemeColorSettings.() -> ThemeColorSettings) {
+        viewModelScope.launch { settingsManager.updateThemeColors(block) }
+    }
+
+    fun updateBackGestures(block: BackGestureSettings.() -> BackGestureSettings) {
+        viewModelScope.launch { settingsManager.updateBackGestures(block) }
+    }
+
     fun reopenDesktopLyric() = desktopLyrics.reopenAndResetPosition()
 
     fun updateDesktopLyric(block: AppSetting.() -> AppSetting) {
@@ -146,7 +160,7 @@ class SettingsViewModel @Inject constructor(
     /** Replace current settings with imported ones. */
     fun applyImportedSettings(imported: AppSetting) {
         viewModelScope.launch {
-            settingsManager.updateSettings(imported)
+            settingsManager.restoreSettings(imported)
         }
         cn.guoyujie666.music.compose.ui.common.globalSourceNameType = imported.sourceNameType
         playerController.bluetoothLyricEnabled = imported.isShowBluetoothLyric

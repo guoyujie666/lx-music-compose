@@ -184,12 +184,12 @@ class BackupManager @Inject constructor(
             when (type) {
                 "setting_v2" -> {
                     val dataObj = root["data"]?.jsonObject
-                    if (dataObj != null) settings = json.decodeFromJsonElement(AppSetting.serializer(), dataObj)
+                    if (dataObj != null) settings = json.decodeAppSettings(dataObj)
                 }
                 "playList_v2" -> lists = importPlayListV2(root)
                 "allData_v2" -> {
                     val dataObj = root["data"]?.jsonObject
-                    if (dataObj != null) settings = json.decodeFromJsonElement(AppSetting.serializer(), dataObj)
+                    if (dataObj != null) settings = json.decodeAppSettings(dataObj)
                     lists = importAllDataV2Lists(root)
                 }
                 "playListPart_v2" -> lists = importPlayListPartV2(root)

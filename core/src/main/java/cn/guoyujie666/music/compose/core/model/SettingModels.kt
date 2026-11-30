@@ -3,6 +3,12 @@ package cn.guoyujie666.music.compose.core.model
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+@Serializable
+data class BackGestureSettings(
+    val predictiveBackEnabled: Boolean = true,
+    val horizontalBackEnabled: Boolean = false,
+)
+
 /**
  * Full application settings schema.
  * Ported from src/types/app_setting.d.ts and src/config/defaultSetting.ts.
@@ -13,10 +19,17 @@ data class AppSetting(
     // Version tracking
     val version: String = "2.0.0",
 
-    // === Common ===
-    @SerialName("common.isAutoTheme")
-    val isAutoTheme: Boolean = true,
+    // === Appearance ===
+    @SerialName(AppearanceMode.SETTING_KEY)
+    val appearanceMode: AppearanceMode = AppearanceMode.System,
 
+    @SerialName(ThemeColorSettings.SETTING_KEY)
+    val themeColors: ThemeColorSettings = ThemeColorSettings(),
+
+    @SerialName("common.backGestures")
+    val backGestures: BackGestureSettings = BackGestureSettings(),
+
+    // === Common ===
     @SerialName("common.langId")
     val langId: String? = null,
 
@@ -55,25 +68,6 @@ data class AppSetting(
 
     @SerialName("common.alwaysKeepStatusbarHeight")
     val alwaysKeepStatusbarHeight: Boolean = false,
-
-    // === Theme ===
-    @SerialName("theme.id")
-    val themeId: String = "green",
-
-    @SerialName("theme.lightId")
-    val themeLightId: String = "green",
-
-    @SerialName("theme.darkId")
-    val themeDarkId: String = "black",
-
-    @SerialName("theme.hideBgDark")
-    val themeHideBgDark: Boolean = false,
-
-    @SerialName("theme.dynamicBg")
-    val themeDynamicBg: Boolean = false,
-
-    @SerialName("theme.fontShadow")
-    val themeFontShadow: Boolean = false,
 
     // === Player ===
     @SerialName("player.startupAutoPlay")
@@ -266,7 +260,7 @@ data class AppSetting(
     val syncPort: String = "8088",
 
     @SerialName("sync.history")
-    val syncHistory: String = "http://192.168.31.12:8088;http://192.168.31.14:8088"
+    val syncHistory: String = ""
 ) {
     companion object {
         /** Create default settings (matching the original app's defaults) */

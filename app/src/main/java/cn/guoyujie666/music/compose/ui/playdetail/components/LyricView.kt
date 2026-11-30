@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,8 +55,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlurEffect
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -102,7 +104,7 @@ fun LyricView(
 
     // Keep the 1 Hz progress bar independent from the drawing-only lyric clock.
     // Reading the clock in a derived state only recomposes when the line changes.
-    val clock = remember { mutableLongStateOf(currentTime) }
+    val clock = remember(lyrics) { mutableLongStateOf(positionProvider?.invoke() ?: currentTime) }
     val lyricTime = remember(clock) { { clock.longValue } }
     val latestPositionProvider = rememberUpdatedState(positionProvider)
     val latestCurrentTime = rememberUpdatedState(currentTime)
@@ -135,14 +137,18 @@ fun LyricView(
     }
     val spacerCount = 9
 
-    // Auto-scroll to center active line during playback (not when dragging)
-    LaunchedEffect(activeLineIndex, listHeight, isDragging) {
+    // Snap the first render of a fresh lyric sheet to the playback line. Animate normal line changes.
+    var centeredLyrics by remember { mutableStateOf<List<LyricLine>?>(null) }
+    LaunchedEffect(lyrics, activeLineIndex, listHeight, isDragging, listIsDragged) {
         if (!isDragging && !listIsDragged && listHeight > 0 && lyrics.isNotEmpty()) {
             val targetIdx = spacerCount + activeLineIndex
-            listState.animateScrollToItem(
-                index = targetIdx,
-                scrollOffset = -(listHeight / 2)
-            )
+            val offset = -(listHeight / 2)
+            if (centeredLyrics !== lyrics) {
+                listState.scrollToItem(targetIdx, scrollOffset = offset)
+                centeredLyrics = lyrics
+            } else {
+                listState.animateScrollToItem(targetIdx, scrollOffset = offset)
+            }
         }
     }
 
@@ -165,7 +171,7 @@ fun LyricView(
     }
 
     val density = LocalDensity.current
-    // Reuse at most five effects for every visible row; the lyric clock never recreates them.
+    // Reuse five blur effects and a single active-line shadow across lyric rows.
     val focusEffects = remember(density) {
         LyricFocusTier.entries.map { tier ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && tier.blurDp > 0f) {
@@ -174,31 +180,17 @@ fun LyricView(
             } else null // Older Android uses the same opacity tiers without software blur.
         }
     }
-    val hasBgImage = MaterialTheme.colorScheme.background.alpha < 1f
+    val colors = MaterialTheme.colorScheme
+    val activeColor = colors.onSurface
+    val glowColor = colors.primary.copy(alpha = if (colors.surface.luminance() < 0.5f) 0.74f else 0.40f)
+    val glow = remember(density, glowColor) {
+        Shadow(color = glowColor, blurRadius = with(density) { 7.dp.toPx() })
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().onSizeChanged { listHeight = it.height }
-                .then(if (hasBgImage) Modifier.graphicsLayer { alpha = 0.99f }.drawWithContent {
-                    drawContent()
-                    // Top fade mask
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.06f to Color.Black
-                        ),
-                        blendMode = androidx.compose.ui.graphics.BlendMode.DstIn
-                    )
-                    // Bottom fade mask
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.94f to Color.Black,
-                            1f to Color.Transparent
-                        ),
-                        blendMode = androidx.compose.ui.graphics.BlendMode.DstIn
-                    )
-                } else Modifier),
+            modifier = Modifier.fillMaxSize().onSizeChanged { listHeight = it.height },
             userScrollEnabled = !isDragging && !allowSeek
         ) {
             // Dynamic spacers: fill half the screen so first lyric can reach center
@@ -207,7 +199,7 @@ fun LyricView(
             itemsIndexed(lyrics, key = { index, line -> "lyric:$index:${line.timeMs}" }, contentType = { _, _ -> "lyric" }) { index, line ->
                 val isActive = index == activeLineIndex && !isDragging
                 val color by animateColorAsState(
-                    targetValue = if (isActive) MaterialTheme.colorScheme.primary
+                    targetValue = if (isActive) activeColor
                                   else MaterialTheme.colorScheme.onSurfaceVariant,
                     animationSpec = tween(300)
                 )
@@ -219,20 +211,20 @@ fun LyricView(
                 // In line mode, highlight with the main lyric line.
                 val lastWord = line.words?.lastOrNull()
                 val lastWordEnd = lastWord?.let { line.timeMs + it.startTime + it.duration } ?: Long.MAX_VALUE
-                val translationHighlighted by remember(line, isActive, showWordHighlight) {
+                val translationHighlighted by remember(line, isActive, showWordHighlight, lyricTime) {
                     derivedStateOf {
                         if (showWordHighlight && lastWord != null) lyricTime() >= lastWordEnd - 500
                         else isActive
                     }
                 }
-                val transTarget = if (translationHighlighted) MaterialTheme.colorScheme.primary
+                val transTarget = if (translationHighlighted) activeColor
                     else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                 val transColor by animateColorAsState(
                     targetValue = transTarget,
                     animationSpec = tween(500)
                 )
                 val romaColor = when {
-                    isActive -> MaterialTheme.colorScheme.primary
+                    isActive -> activeColor
                     else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                 }
 
@@ -252,23 +244,28 @@ fun LyricView(
                     else -> Arrangement.Center
                 }
                 val roleColor = when {
-                    isActive -> MaterialTheme.colorScheme.primary
+                    isActive -> activeColor
                     else -> color
                 }
 
                 val tier = lyricFocusTier(index, focusIndex, browsing = readingManually)
+                val wordTimed = showWordHighlight && !line.words.isNullOrEmpty()
+                val textStyle = LocalTextStyle.current
+                val lyricStyle = if (isActive && !wordTimed) textStyle.copy(shadow = glow) else textStyle
                 val focusModifier = if (tier == LyricFocusTier.CURRENT) Modifier else Modifier.graphicsLayer {
                     alpha = tier.opacity
                     renderEffect = focusEffects[tier.ordinal]
                 }
                 Column(Modifier.fillMaxWidth().then(focusModifier).padding(horizontal = 24.dp, vertical = 6.dp)) {
-                    if (showWordHighlight && !line.words.isNullOrEmpty()) {
+                    if (wordTimed) {
                         WordLyricLine(
                             line = line, currentTime = lyricTime, isActive = isActive,
                             isPast = index < activeLineIndex,
                             highlightStyle = wordHighlightStyle,
                             fontSize = fontSize, fontWeight = fontWeight,
-                            dimColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            dimColor = colors.onSurfaceVariant,
+                            activeColor = activeColor,
+                            glow = if (isActive) glow else null,
                             textAlign = when (roleArrangement) {
                                 Arrangement.Start -> TextAlign.Start
                                 Arrangement.End -> TextAlign.End
@@ -278,11 +275,18 @@ fun LyricView(
                     } else {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = roleArrangement) {
                             Text(text = line.text, fontSize = fontSize, fontWeight = fontWeight,
-                                color = roleColor)
+                                color = roleColor, style = lyricStyle)
                         }
                     }
                     if (showTranslation && line.translation != null)
-                        Text(line.translation!!, fontSize = transFontSize, color = transColor, textAlign = textAlign, modifier = Modifier.fillMaxWidth())
+                        Text(
+                            line.translation!!,
+                            fontSize = transFontSize,
+                            color = transColor,
+                            textAlign = textAlign,
+                            modifier = Modifier.fillMaxWidth(),
+                            style = if (translationHighlighted) lyricStyle else textStyle,
+                        )
                     if (showRomaji && line.romaji != null)
                         Text(line.romaji!!, fontSize = transFontSize, color = romaColor, textAlign = textAlign, modifier = Modifier.fillMaxWidth())
                 }
@@ -323,19 +327,6 @@ fun LyricView(
                             }
                         )
                     }
-            )
-        }
-
-        // Top/bottom fade: gradient overlay for non-bg-image themes
-        if (!hasBgImage) {
-            val bgColor = MaterialTheme.colorScheme.background
-            Box(
-                modifier = Modifier.fillMaxWidth().height(48.dp).align(Alignment.TopCenter)
-                    .background(Brush.verticalGradient(listOf(bgColor, Color.Transparent)))
-            )
-            Box(
-                modifier = Modifier.fillMaxWidth().height(48.dp).align(Alignment.BottomCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, bgColor)))
             )
         }
 
