@@ -57,14 +57,17 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":nativelib"))
 
-    val composeBom = platform("androidx.compose:compose-bom:2026.06.01")
+    // Keep Compose core compatible with compileSdk 37.0; Material 3 stable supports it.
+    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom); androidTestImplementation(composeBom)
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3:1.5.0-alpha24")
-    implementation("com.materialkolor:material-kolor:5.0.0")
+    implementation("androidx.compose.material3:material3:1.5.0")
+    // HCT palettes and image seed scoring for the playback screen.
+    implementation("com.materialkolor:material-color-utilities:5.0.1")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.foundation:foundation")

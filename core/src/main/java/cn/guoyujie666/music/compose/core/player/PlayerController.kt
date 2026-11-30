@@ -3,6 +3,8 @@ package cn.guoyujie666.music.compose.core.player
 import android.content.Context
 import cn.guoyujie666.music.compose.core.event.EventBus
 import dagger.hilt.android.qualifiers.ApplicationContext
+import cn.guoyujie666.music.compose.core.lyric.LyricLine
+import cn.guoyujie666.music.compose.core.model.LyricInfo
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.MusicToggleModes
 import cn.guoyujie666.music.compose.core.model.PlayInfo
@@ -131,8 +133,8 @@ class PlayerController @Inject constructor(
     val playbackRate: StateFlow<Float> = _playbackRate.asStateFlow()
 
     // === Lyric & Cover ===
-    private val _lyricLines = MutableStateFlow<List<cn.guoyujie666.music.compose.core.lyric.LyricLine>>(emptyList())
-    val lyricLines: StateFlow<List<cn.guoyujie666.music.compose.core.lyric.LyricLine>> = _lyricLines.asStateFlow()
+    private val _lyricLines = MutableStateFlow<List<LyricLine>>(emptyList())
+    val lyricLines: StateFlow<List<LyricLine>> = _lyricLines.asStateFlow()
 
     private val _albumArt = MutableStateFlow<String?>(null)
     val albumArt: StateFlow<String?> = _albumArt.asStateFlow()
@@ -178,6 +180,7 @@ class PlayerController @Inject constructor(
     // === Progress tracking ===
     private var progressJob: Job? = null
     private var playbackJob: Job? = null
+    private var lyricJob: Job? = null
     private var restoredMetadataJob: Job? = null
     private var playbackRequestId = 0L
     // A completion can already be queued when a pause/replay invalidates the same loaded request.
@@ -252,17 +255,14 @@ class PlayerController @Inject constructor(
                 } else {
                     // Fetch lyrics and album art to restore full UI state
                     val restored = _currentMusicInfo.value?.musicInfo
+                    restored?.let { startTrackLyrics(it, playbackRequestId) }
                     restoredMetadataJob = launch(Dispatchers.IO) {
                         val info = restored ?: return@launch
                         val src = sourceRegistry.getSource(info.source) ?: aggregateSearch.getSource(info.source)
                         try {
-                            val lyric = src?.getLyric(info)?.getOrNull()
                             val pic = src?.getPic(info)?.getOrNull()
                             withContext(Dispatchers.Main) {
                                 if (playbackRequestId == 0L && _currentMusicInfo.value?.musicInfo == info) {
-                                    if (lyric != null && lyric.lyric.isNotBlank()) {
-                                        _lyricLines.value = lrcParser.fromLyricInfo(lyric).lines
-                                    }
                                     if (!pic.isNullOrEmpty()) _albumArt.value = pic
                                 }
                             }
@@ -627,6 +627,7 @@ class PlayerController @Inject constructor(
         playbackRequestId++
         playbackJob?.cancel()
         playbackJob = null
+        lyricJob?.cancel()
         restoredMetadataJob?.cancel()
         pendingSeek = null
         exoPlayerManager.resetPlayback()
@@ -834,6 +835,7 @@ class PlayerController @Inject constructor(
         _albumArt.value = null
         commentPager.select(musicInfo)
         lastBluetoothTitle = ""
+        startTrackLyrics(musicInfo, requestId)
         savePlayState(force = true)
         playbackJob = scope.launch {
             try {
@@ -952,65 +954,10 @@ class PlayerController @Inject constructor(
                         }
                     }
 
-                    // Fetch lyrics — use toggled source if auto-switched, else original
-                    val src = if (toggledCandidate != null) {
-                        aggregateSearch.getSource(toggledCandidate.source) ?: selectedSource
-                    } else selectedSource
-                    val info = musicInfo
-                    val lyricMusicInfo = toggledCandidate ?: musicInfo
-                    launch(Dispatchers.IO) {
-                        try {
-                            android.util.Log.d("LyricFallback", "START lyric fetch for ${lyricMusicInfo.source}/${lyricMusicInfo.id} (toggled=${toggledCandidate != null})")
-                            // Lyric: check cache first, then API (use toggled candidate's ID for proper caching)
-                            var lyric: cn.guoyujie666.music.compose.core.model.LyricInfo? = loadCachedLyric(lyricMusicInfo.id)
-                            android.util.Log.d("LyricFallback", "cached lyric: ${if (lyric == null) "null" else "len=${lyric.lyric.length} lxlyric=${lyric.lxlyric?.length ?: 0}"}")
-                            // Re-fetch if cached lyric is missing lxlyric (may have been cached before lx support was added)
-                            if (lyric != null && lyric.lxlyric.isNullOrBlank() && lyric.lyric.isNotBlank()) {
-                                android.util.Log.d("PlayerController", "Cached lyric missing lxlyric, re-fetching ${info.source}")
-                                lyric = null
-                            }
-                            val triedSources = mutableSetOf<String>()
-                            if (lyric == null || lyric.lyric.isBlank()) {
-                                try {
-                                    lyric = src?.getLyric(lyricMusicInfo)?.getOrNull()
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {}
-                                android.util.Log.d("LyricFallback", "after src getLyric: lyric=${lyric != null} src=${src != null}")
-                                if (src != null) triedSources.add(src.sourceId)
-                                android.util.Log.d("LyricFallback", "after triedSources add: lyric=${lyric?.lyric?.take(50)} isBlank=${lyric?.lyric?.isBlank()}")
-                                if (lyric == null || lyric.lyric.isBlank()) {
-                                    android.util.Log.d("LyricFallback", "entering fallback loop, allSources.size=${aggregateSearch.allSources.size}")
-                                    for (bs in aggregateSearch.allSources) {
-                                        if (bs.sourceId in triedSources) continue
-                                        try {
-                                            val l = bs.getLyric(lyricMusicInfo).getOrNull()
-                                            android.util.Log.d("LyricFallback", "tried ${bs.sourceId} for ${lyricMusicInfo.source}: ${if (l != null) "got len=${l.lyric.length} lxlyric=${l.lxlyric?.length ?: 0}" else "null"}")
-                                            if (l != null && l.lyric.isNotBlank()) { lyric = l; break }
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (e: Exception) {
-                                            android.util.Log.e("LyricFallback", "error ${bs.sourceId}: ${e.message}")
-                                        }
-                                    }
-                                }
-                                // Save to cache
-                                if (lyric != null && lyric.lyric.isNotBlank()) saveCachedLyric(lyricMusicInfo.id, lyric)
-                            }
-                            if (lyric != null && lyric.lyric.isNotBlank()) {
-                                android.util.Log.d("LyricFallback", "lxlyric present: ${lyric.lxlyric != null} len=${lyric.lxlyric?.length ?: 0} sample=${lyric.lxlyric?.take(100)}")
-                                val parsed = lrcParser.fromLyricInfo(lyric)
-                                android.util.Log.d("LyricFallback", "parsed lines=${parsed.lines.size} first=${parsed.lines.firstOrNull()?.text?.take(50)} hasWords=${parsed.lines.firstOrNull()?.words != null}")
-                                withContext(Dispatchers.Main) {
-                                    if (requestId == playbackRequestId) _lyricLines.value = parsed.lines
-                                }
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            // Lyrics are optional: a malformed response must not fail audio playback.
-                            android.util.Log.w("PlayerController", "Lyric loading failed: ${e.message}")
-                        }
+                    // The actual audio version may have different timings. Keep any lyrics
+                    // already on screen until matched lyrics for the alternate are ready.
+                    toggledCandidate?.takeUnless { sameMusic(it, musicInfo) }?.let { alternate ->
+                        startTrackLyrics(alternate, requestId, fallback = musicInfo)
                     }
                 } else {
                     _isPlaying.value = false
@@ -1036,6 +983,70 @@ class PlayerController @Inject constructor(
                 exoPlayerManager.endPreparingPlayback(requestId)
             }
         }
+    }
+
+    private fun startTrackLyrics(music: MusicInfo, requestId: Long, fallback: MusicInfo? = null) {
+        lyricJob?.cancel()
+        lyricJob = scope.launch(Dispatchers.IO) {
+            try {
+                if (!loadTrackLyrics(music, requestId) && fallback != null) {
+                    val needsLyrics = withContext(Dispatchers.Main) {
+                        requestId == playbackRequestId && _lyricLines.value.isEmpty()
+                    }
+                    if (needsLyrics) loadTrackLyrics(fallback, requestId)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("PlayerController", "Lyric loading failed: ${e.message}")
+            }
+        }
+    }
+
+    private suspend fun loadTrackLyrics(music: MusicInfo, requestId: Long): Boolean {
+        val cached = loadCachedLyric(music.id)
+        val cachedLines = parseLyrics(cached)
+        if (cachedLines.isNotEmpty()) {
+            publishLyrics(requestId, cachedLines)
+            if (!cached?.lxlyric.isNullOrBlank()) return true
+        }
+
+        val native = sourceRegistry.getSource(music.source) ?: aggregateSearch.getSource(music.source)
+        val configured = settingsManager.getSettings().apiSource
+            .takeIf { it.startsWith("user_api_") }?.let(sourceRegistry::getSource)
+        val sources = (listOfNotNull(native, configured) + aggregateSearch.allSources).distinctBy { it.sourceId }
+        for (source in sources) {
+            currentCoroutineContext().ensureActive()
+            val lyric = try {
+                source.getLyric(music).getOrThrow()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                continue
+            }
+            currentCoroutineContext().ensureActive()
+            val lines = parseLyrics(lyric)
+            if (lines.isNotEmpty()) {
+                publishLyrics(requestId, lines)
+                saveCachedLyric(music.id, lyric)
+                return true
+            }
+        }
+        return cachedLines.isNotEmpty()
+    }
+
+    private fun parseLyrics(lyric: LyricInfo?): List<LyricLine> {
+        if (lyric == null || lyric.lyric.isBlank()) return emptyList()
+        return try {
+            lrcParser.fromLyricInfo(lyric).lines
+        } catch (e: Exception) {
+            Log.w("PlayerController", "Lyric parsing failed: ${e.message}")
+            emptyList()
+        }
+    }
+
+    private suspend fun publishLyrics(requestId: Long, lines: List<LyricLine>) = withContext(Dispatchers.Main) {
+        if (requestId == playbackRequestId) _lyricLines.value = lines
     }
 
     private fun setPlayMusicInfo(listId: String, musicInfo: MusicInfo, isTempPlay: Boolean = false) {
@@ -1372,6 +1383,7 @@ class PlayerController @Inject constructor(
         playWhenReady = false
         playbackRequestId++
         playbackJob?.cancel()
+        lyricJob?.cancel()
         restoredMetadataJob?.cancel()
         cancelAutoSkip()
         stopProgressTracking()

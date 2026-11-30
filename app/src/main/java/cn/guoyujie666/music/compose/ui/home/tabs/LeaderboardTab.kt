@@ -18,6 +18,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenu
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -80,7 +82,7 @@ fun LeaderboardTab(onPlay: (MusicInfo) -> Unit = {},
                         value = if (useAlias) srcAliases[state.selectedSource] ?: state.selectedSource else t("src_${state.selectedSource}"),
                         onValueChange = {}, readOnly = true, label = { Text(t("source")) },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = srcExp) },
-                        modifier = Modifier.menuAnchor(), singleLine = true)
+                        modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable), singleLine = true)
                     ExposedDropdownMenu(expanded = srcExp, onDismissRequest = { srcExp = false }) {
                         sourceIds.forEach { sid ->
                             DropdownMenuItem(text = { Text(if (useAlias) srcAliases[sid] ?: sid else t("src_$sid"), fontWeight = if (sid == state.selectedSource) FontWeight.Bold else FontWeight.Normal) },
@@ -94,7 +96,7 @@ fun LeaderboardTab(onPlay: (MusicInfo) -> Unit = {},
                         value = state.selectedBoard?.name ?: t("select_board"),
                         onValueChange = {}, readOnly = true, label = { Text(t("board")) },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = brdExp) },
-                        modifier = Modifier.menuAnchor(), singleLine = true)
+                        modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable), singleLine = true)
                     ExposedDropdownMenu(expanded = brdExp, onDismissRequest = { brdExp = false }) {
                         state.boards.forEach { b ->
                             DropdownMenuItem(text = { Text(b.name, fontWeight = if (b.id == state.selectedBoard?.id) FontWeight.Bold else FontWeight.Normal) },

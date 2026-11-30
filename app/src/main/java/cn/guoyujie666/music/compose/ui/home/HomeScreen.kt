@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 package cn.guoyujie666.music.compose.ui.home
 
 import androidx.compose.foundation.background
@@ -9,7 +9,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +31,10 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Pause
@@ -45,13 +49,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.WideNavigationRail
+import androidx.compose.material3.WideNavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -74,7 +77,6 @@ import androidx.compose.runtime.collectAsState
 import cn.guoyujie666.music.compose.ui.navigation.Navigator
 import cn.guoyujie666.music.compose.ui.navigation.sharedPlayerCover
 import cn.guoyujie666.music.compose.ui.navigation.SonglistDetailRoute
-import cn.guoyujie666.music.compose.ui.theme.ThemeBackground
 import cn.guoyujie666.music.compose.ui.theme.rememberWindowLayoutInfo
 import cn.guoyujie666.music.compose.ui.home.tabs.LeaderboardTab
 import cn.guoyujie666.music.compose.ui.home.tabs.MyListTab
@@ -99,11 +101,11 @@ private data class HomeTab(
 )
 
 private val tabIcons = listOf(
-    Icons.Outlined.Search to Icons.Outlined.Search,
-    Icons.Outlined.Album to Icons.Outlined.Album,
-    Icons.Outlined.BarChart to Icons.Outlined.BarChart,
+    Icons.Outlined.Search to Icons.Filled.Search,
+    Icons.Outlined.Album to Icons.Filled.Album,
+    Icons.Outlined.BarChart to Icons.Filled.BarChart,
     Icons.Outlined.FavoriteBorder to Icons.Filled.Favorite,
-    Icons.Filled.Settings to Icons.Filled.Settings,
+    Icons.Outlined.Settings to Icons.Filled.Settings,
 )
 
 @Composable
@@ -138,114 +140,41 @@ fun HomeScreen(navigator: Navigator, onOpenPlayer: () -> Unit) {
 
     val tabLabels = listOf(t("tab_search"), t("tab_songlist"), t("tab_leaderboard"), t("tab_library"), t("tab_settings"))
 
-    cn.guoyujie666.music.compose.ui.theme.ThemeBackground(Modifier.fillMaxSize()) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val layoutInfo = rememberWindowLayoutInfo()
-        val isWide = layoutInfo.showNavigationRail
+    val isWide = rememberWindowLayoutInfo().showNavigationRail
 
-        if (isWide) {
-            // Wide screen: NavigationRail on left, content + player on right
-            Row(Modifier.fillMaxSize()) {
-                NavigationRail(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.fillMaxHeight()
-                ) {
-                    Spacer(Modifier.height(8.dp))
-                    tabLabels.forEachIndexed { index, label ->
-                        val sel = selectedTab == index
-                        val icons = tabIcons[index]
-                        NavigationRailItem(
-                            selected = sel,
-                            onClick = { selectedTab = index },
-                            icon = { Icon(if (sel) icons.second else icons.first, label) },
-                            label = {
-                                Text(label, style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
-                            },
-                            colors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                            )
-                        )
-                    }
-                }
-
-                Scaffold(
-                    bottomBar = {
-                        if (!hideBar) MiniPlayerBar(
-                            currentMusic = currentMusic, albumArt = albumArt,
-                            pbProgress = pbProgress, isPlaying = isPlaying,
-                            currentLyric = currentLyric, allowDrag = settings.allowProgressBarSeek,
-                            onTogglePlay = { playerVM.togglePlay() },
-                            onPlayNext = { playerVM.playNext() },
-                            onSeek = { playerVM.seekTo(it) },
-                            onClick = onOpenPlayer
-                        )
-                    }
-                ) { padding ->
-                    HorizontalPager(
-                        state = pagerState, userScrollEnabled = settings.homePageScroll,
-                        modifier = Modifier.fillMaxSize().padding(padding)
-                    ) { page ->
-                        when (page) {
-                            0 -> SearchTab(onSongListClick = { id, src -> navigator.push(SonglistDetailRoute(id, src)) }, onPlay = playSong, onPlayLater = { playerVM.addToTempPlayList(it) })
-                            1 -> SongListTab(onSongListClick = { id, src -> navigator.push(SonglistDetailRoute(id, src)) })
-                            2 -> LeaderboardTab(onPlay = playSong)
-                            3 -> MyListTab()
-                            4 -> SettingsTab(navigator)
-                        }
-                    }
+    if (isWide) {
+        // Wide screen: navigation rail on left, content + player on right
+        Row(Modifier.fillMaxSize()) {
+            WideNavigationRail(Modifier.fillMaxHeight()) {
+                tabLabels.forEachIndexed { index, label ->
+                    val selected = selectedTab == index
+                    val (inactive, active) = tabIcons[index]
+                    WideNavigationRailItem(
+                        railExpanded = false,
+                        selected = selected,
+                        onClick = { selectedTab = index },
+                        icon = { Icon(if (selected) active else inactive, contentDescription = null) },
+                        label = { Text(label, maxLines = 1) },
+                    )
                 }
             }
-        } else {
-            // Narrow screen: NavigationBar at bottom, player above it
+
             Scaffold(
                 bottomBar = {
-                    if (!hideBar) {
-                        Column {
-                            MiniPlayerBar(
-                                currentMusic = currentMusic, albumArt = albumArt,
-                                pbProgress = pbProgress, isPlaying = isPlaying,
-                                currentLyric = currentLyric, allowDrag = settings.allowProgressBarSeek,
-                                onTogglePlay = { playerVM.togglePlay() },
-                                onPlayNext = { playerVM.playNext() },
-                                onSeek = { playerVM.seekTo(it) },
-                                onClick = onOpenPlayer
-                            )
-
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                contentColor = MaterialTheme.colorScheme.onSurface
-                            ) {
-                                tabLabels.forEachIndexed { index, label ->
-                                    val sel = selectedTab == index
-                                    val icons = tabIcons[index]
-                                    NavigationBarItem(
-                                        selected = sel,
-                                        onClick = { selectedTab = index },
-                                        icon = { Icon(if (sel) icons.second else icons.first, label) },
-                                        label = {
-                                            Text(label, style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
-                                        },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    if (!hideBar) MiniPlayerBar(
+                        currentMusic = currentMusic, albumArt = albumArt,
+                        pbProgress = pbProgress, isPlaying = isPlaying,
+                        currentLyric = currentLyric, allowDrag = settings.allowProgressBarSeek,
+                        onTogglePlay = { playerVM.togglePlay() },
+                        onPlayNext = { playerVM.playNext() },
+                        onSeek = { playerVM.seekTo(it) },
+                        onClick = onOpenPlayer
+                    )
                 }
             ) { padding ->
                 HorizontalPager(
                     state = pagerState, userScrollEnabled = settings.homePageScroll,
-                    modifier = Modifier.fillMaxSize().padding(padding)
+                    modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
                 ) { page ->
                     when (page) {
                         0 -> SearchTab(onSongListClick = { id, src -> navigator.push(SonglistDetailRoute(id, src)) }, onPlay = playSong, onPlayLater = { playerVM.addToTempPlayList(it) })
@@ -257,8 +186,52 @@ fun HomeScreen(navigator: Navigator, onOpenPlayer: () -> Unit) {
                 }
             }
         }
+    } else {
+        // Narrow screen: short navigation bar at bottom, player above it
+        Scaffold(
+            bottomBar = {
+                if (!hideBar) {
+                    Column {
+                        MiniPlayerBar(
+                            currentMusic = currentMusic, albumArt = albumArt,
+                            pbProgress = pbProgress, isPlaying = isPlaying,
+                            currentLyric = currentLyric, allowDrag = settings.allowProgressBarSeek,
+                            onTogglePlay = { playerVM.togglePlay() },
+                            onPlayNext = { playerVM.playNext() },
+                            onSeek = { playerVM.seekTo(it) },
+                            onClick = onOpenPlayer
+                        )
+
+                        ShortNavigationBar {
+                            tabLabels.forEachIndexed { index, label ->
+                                val selected = selectedTab == index
+                                val (inactive, active) = tabIcons[index]
+                                ShortNavigationBarItem(
+                                    selected = selected,
+                                    onClick = { selectedTab = index },
+                                    icon = { Icon(if (selected) active else inactive, contentDescription = null) },
+                                    label = { Text(label, maxLines = 1) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        ) { padding ->
+            HorizontalPager(
+                state = pagerState, userScrollEnabled = settings.homePageScroll,
+                modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
+            ) { page ->
+                when (page) {
+                    0 -> SearchTab(onSongListClick = { id, src -> navigator.push(SonglistDetailRoute(id, src)) }, onPlay = playSong, onPlayLater = { playerVM.addToTempPlayList(it) })
+                    1 -> SongListTab(onSongListClick = { id, src -> navigator.push(SonglistDetailRoute(id, src)) })
+                    2 -> LeaderboardTab(onPlay = playSong)
+                    3 -> MyListTab()
+                    4 -> SettingsTab(navigator)
+                }
+            }
+        }
     }
-    } // ThemeBackground
 }
 
 @Composable

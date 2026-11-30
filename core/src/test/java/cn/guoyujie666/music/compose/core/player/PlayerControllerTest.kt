@@ -55,6 +55,7 @@ import org.junit.Test
 class PlayerControllerTest {
     private val dispatcher = StandardTestDispatcher()
     private val savedState = mutableMapOf<String, Any?>()
+    private val cachedState = mutableMapOf<String, Any?>()
     private val loads = mutableListOf<Load>()
     private val urlGates = mutableListOf<CompletableDeferred<Result<String>>>()
     private lateinit var context: Context
@@ -105,7 +106,7 @@ class PlayerControllerTest {
 
         context = mockk(relaxed = true)
         val playPreferences = preferences(savedState)
-        val cachePreferences = preferences(mutableMapOf())
+        val cachePreferences = preferences(cachedState)
         every { context.getSharedPreferences("lx_play_state", Context.MODE_PRIVATE) } returns playPreferences
         every { context.getSharedPreferences("lx_cache", Context.MODE_PRIVATE) } returns cachePreferences
 
@@ -534,6 +535,59 @@ class PlayerControllerTest {
         assertEquals(listOf("A", "B"), loads.map { it.title })
         assertNull(controller.albumArt.value)
         verify(exactly = 0) { manager.setMediaMetadata("A", any(), any()) }
+    }
+
+    @Test
+    fun switchShowsPlainLyricCacheWhileAudioAndLyricRequestsWait() = regression {
+        val cached = LyricInfo(lyric = "[00:00.00]cached B")
+        cachedState["@lyric__${b.id}"] = Json.encodeToString(LyricInfo.serializer(), cached)
+        val parser = LrcParser()
+        every { lrcParser.fromLyricInfo(any()) } answers { parser.fromLyricInfo(firstArg()) }
+        val audio = urlGate()
+        val remoteLyric = CompletableDeferred<Result<LyricInfo>>()
+        coEvery { source.getLyric(a) } returns Result.success(LyricInfo(lyric = "[00:00.00]track A"))
+        coEvery { source.getLyric(b) } coAnswers { remoteLyric.await() }
+        coEvery { source.getMusicUrl(b, any()) } coAnswers { audio.await() }
+        createController()
+        controller.playInList("main", listOf(a, b), 0)
+        runCurrent()
+        assertEquals("track A", controller.lyricLines.value.single().text)
+
+        controller.playNext(isAuto = false)
+        assertTrue(controller.lyricLines.value.isEmpty())
+        runCurrent()
+        assertEquals("cached B", controller.lyricLines.value.single().text)
+        assertEquals(listOf("A"), loads.map { it.title })
+
+        remoteLyric.complete(Result.failure(IllegalStateException("offline")))
+        runCurrent()
+        assertEquals("cached B", controller.lyricLines.value.single().text)
+    }
+
+    @Test
+    fun freshLyricsCanArriveBeforeAudioAndIgnoreLateOldTrack() = regression {
+        val parser = LrcParser()
+        every { lrcParser.fromLyricInfo(any()) } answers { parser.fromLyricInfo(firstArg()) }
+        val audio = urlGate()
+        val lateLyric = CompletableDeferred<Result<LyricInfo>>()
+        coEvery { source.getLyric(a) } coAnswers { withContext(NonCancellable) { lateLyric.await() } }
+        coEvery { source.getLyric(b) } returns Result.success(LyricInfo(lyric = "[00:00.00]track B"))
+        coEvery { source.getMusicUrl(b, any()) } coAnswers { audio.await() }
+        createController()
+        try {
+            controller.playInList("main", listOf(a, b), 0)
+            runCurrent()
+            controller.playNext(isAuto = false)
+            runCurrent()
+            assertEquals(listOf("A"), loads.map { it.title })
+            assertEquals("track B", controller.lyricLines.value.single().text)
+
+            lateLyric.complete(Result.success(LyricInfo(lyric = "[00:00.00]late A")))
+            runCurrent()
+            assertEquals("track B", controller.lyricLines.value.single().text)
+        } finally {
+            lateLyric.cancel()
+        }
     }
 
     @Test

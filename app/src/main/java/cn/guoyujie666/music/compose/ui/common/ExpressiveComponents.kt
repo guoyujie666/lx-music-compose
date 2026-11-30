@@ -101,9 +101,14 @@ fun ExpressiveSwitchRow(
                 if (description.isNotEmpty()) Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.width(12.dp))
-            Switch(checked = checked, onCheckedChange = null, thumbContent = {
-                Icon(if (checked) Icons.Filled.Check else Icons.Filled.Close, null, Modifier.size(14.dp))
-            })
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                colors = settingsSwitchColors(),
+                thumbContent = {
+                    Icon(if (checked) Icons.Filled.Check else Icons.Filled.Close, null, Modifier.size(14.dp))
+                },
+            )
         }
     }
 }

@@ -1,0 +1,45 @@
+package cn.guoyujie666.music.compose.core.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class ThemeColorSource(val seedArgb: Int?) {
+    System(null),
+    Coral(0xFFB75143.toInt()),
+    Rose(0xFFB64D69.toInt()),
+    Orchid(0xFF9059A3.toInt()),
+    Indigo(0xFF5266B3.toInt()),
+    Ocean(0xFF167D9B.toInt()),
+    Jade(0xFF238264.toInt()),
+    Amber(0xFFB76920.toInt()),
+}
+
+@Serializable
+enum class ThemeColorStyle(val supportsSpec2025: Boolean = false) {
+    TonalSpot(supportsSpec2025 = true),
+    Neutral(supportsSpec2025 = true),
+    Vibrant(supportsSpec2025 = true),
+    Expressive(supportsSpec2025 = true),
+    Rainbow,
+    FruitSalad,
+    Monochrome,
+    Fidelity,
+    Content,
+}
+
+@Serializable
+enum class ThemeColorSpec { SPEC_2021, SPEC_2025 }
+
+@Serializable
+data class ThemeColorSettings(
+    val source: ThemeColorSource = ThemeColorSource.System,
+    val style: ThemeColorStyle = ThemeColorStyle.TonalSpot,
+    val spec: ThemeColorSpec = ThemeColorSpec.SPEC_2025,
+    val coverColorsEnabled: Boolean = true,
+) {
+    val effectiveSpec: ThemeColorSpec get() = if (style.supportsSpec2025) spec else ThemeColorSpec.SPEC_2021
+
+    internal companion object {
+        const val SETTING_KEY = "appearance.colors"
+    }
+}

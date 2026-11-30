@@ -1,0 +1,171 @@
+package cn.guoyujie666.music.compose.ui.navigation
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.navigationevent.NavigationEvent
+import androidx.navigationevent.NavigationEventDispatcher
+import androidx.navigationevent.NavigationEventDispatcherOwner
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.NavigationEventInput
+import androidx.navigationevent.NavigationEventTransitionState
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.navigationevent.compose.NavigationEventState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class HorizontalBackGestureUiTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val owner = object : NavigationEventDispatcherOwner {
+        override val navigationEventDispatcher = NavigationEventDispatcher()
+    }
+
+    @Test
+    fun swipeCanStartOverAClickableInTheMiddleAndSwitchAppliesOnSamePage() {
+        var enabled by mutableStateOf(false)
+        var pops = 0
+        var taps = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
+                rememberBackGestureState(NavigationEventInfo.None, emptyList(), true, false) { pops++ }
+                Box(Modifier.fillMaxSize().testTag("page").horizontalBackGesture(owner.navigationEventDispatcher, enabled, null)) {
+                    Box(Modifier.fillMaxSize().clickable { taps++ })
+                }
+            }
+        }
+        fun swipePage(right: Boolean) = compose.onNodeWithTag("page").performTouchInput {
+            swipe(
+                start = Offset(width * if (right) 0.30f else 0.70f, center.y),
+                end = Offset(width * if (right) 0.70f else 0.30f, center.y),
+            )
+        }
+        swipePage(right = true)
+        compose.runOnIdle {
+            assertEquals(0, pops)
+            enabled = true
+        }
+        swipePage(right = false)
+        compose.runOnIdle { assertEquals(0, pops) }
+        swipePage(right = true)
+        compose.runOnIdle {
+            assertEquals(1, pops)
+            assertEquals(0, taps)
+            enabled = false
+        }
+        swipePage(right = true)
+        compose.runOnIdle { assertEquals(1, pops) }
+    }
+
+    @Test
+    fun shortRightwardDragTracksDistanceAndCancelsOnRelease() {
+        var pops = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
+                rememberBackGestureState(NavigationEventInfo.None, emptyList(), true, true) { pops++ }
+                Box(Modifier.fillMaxSize().testTag("page").horizontalBackGesture(owner.navigationEventDispatcher, true, null))
+            }
+        }
+        val page = compose.onNodeWithTag("page")
+        page.performTouchInput {
+            down(Offset(width * .4f, center.y))
+            moveTo(Offset(width * .5f, center.y))
+            moveTo(Offset(width * .6f, center.y))
+        }
+        compose.runOnIdle {
+            val inProgress = owner.navigationEventDispatcher.transitionState.value as NavigationEventTransitionState.InProgress
+            assertEquals(.20f, inProgress.latestEvent.progress, .01f)
+            assertEquals(0, pops)
+        }
+        page.performTouchInput { up() }
+        compose.runOnIdle { assertEquals(0, pops) }
+    }
+
+    @Test
+    fun horizontalChildKeepsItsDragAndVerticalSwipeDoesNotPop() {
+        var pops = 0
+        var distance = 0f
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
+                rememberBackGestureState(NavigationEventInfo.None, emptyList(), true, true) { pops++ }
+                Box(Modifier.fillMaxSize().testTag("page").horizontalBackGesture(owner.navigationEventDispatcher, true, null)) {
+                    Box(Modifier.fillMaxSize().draggable(rememberDraggableState { distance += it }, Orientation.Horizontal))
+                }
+            }
+        }
+        compose.onNodeWithTag("page").performTouchInput {
+            swipe(Offset(width * .25f, center.y), Offset(width * .75f, center.y))
+            swipe(Offset(center.x, height * .25f), Offset(center.x, height * .75f))
+        }
+        compose.runOnIdle {
+            assertTrue(distance > 0f)
+            assertEquals(0, pops)
+        }
+    }
+
+    @Test
+    fun predictiveSwitchKeepsDisplayStateAndSystemBackCompletion() {
+        var predictive by mutableStateOf(true)
+        var pops = 0
+        lateinit var display: NavigationEventState<NavigationEventInfo.None>
+        val system = TestBackInput()
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
+                val state = rememberBackGestureState(NavigationEventInfo.None, emptyList(), true, predictive) { pops++ }
+                SideEffect { display = state }
+            }
+        }
+        val original = compose.runOnIdle {
+            owner.navigationEventDispatcher.addInput(system)
+            system.start()
+            assertTrue(display.transitionState is NavigationEventTransitionState.InProgress)
+            system.cancel()
+            predictive = false
+            display
+        }
+        compose.runOnIdle {
+            assertSame(original, display)
+            system.start()
+            assertFalse(display.transitionState is NavigationEventTransitionState.InProgress)
+            system.complete()
+            assertEquals(1, pops)
+            predictive = true
+        }
+        compose.runOnIdle {
+            system.start()
+            assertTrue(display.transitionState is NavigationEventTransitionState.InProgress)
+            system.complete()
+            assertEquals(2, pops)
+            owner.navigationEventDispatcher.removeInput(system)
+        }
+    }
+
+    private class TestBackInput : NavigationEventInput() {
+        fun start() {
+            dispatchOnBackStarted(NavigationEvent(swipeEdge = NavigationEvent.EDGE_LEFT))
+            dispatchOnBackProgressed(NavigationEvent(progress = 0.3f, swipeEdge = NavigationEvent.EDGE_LEFT))
+        }
+
+        fun cancel() = dispatchOnBackCancelled()
+        fun complete() = dispatchOnBackCompleted()
+    }
+}
