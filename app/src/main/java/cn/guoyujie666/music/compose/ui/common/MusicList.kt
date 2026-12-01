@@ -17,11 +17,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -84,7 +82,7 @@ fun MusicList(
     }
 
     val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    PullToRefreshBox(
+    ExpressivePullToRefreshBox(
         isRefreshing = status == ListStatus.REFRESHING,
         onRefresh = onRefresh,
         modifier = modifier.fillMaxSize()
@@ -132,7 +130,7 @@ fun MusicList(
                                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                    AppLoadingIndicator(modifier = Modifier.size(24.dp))
                                 }
                             }
                             ListStatus.END -> {
@@ -157,7 +155,7 @@ fun MusicList(
 fun LoadingView(modifier: Modifier = Modifier) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator()
+            AppLoadingIndicator()
             Text(
                 text = "Loading...",
                 style = MaterialTheme.typography.bodyMedium,

@@ -3,20 +3,29 @@ package cn.guoyujie666.music.compose.ui.home.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cn.guoyujie666.music.compose.core.model.MusicInfo
-import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
+import cn.guoyujie666.music.compose.core.model.KnownSources
 import cn.guoyujie666.music.compose.core.music.AggregateSearch
-import cn.guoyujie666.music.compose.core.music.SearchResult
+import cn.guoyujie666.music.compose.core.music.MusicSource
 import cn.guoyujie666.music.compose.core.music.SongListItem
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonPrimitive
 import javax.inject.Inject
 
 data class SearchUiState(
@@ -31,7 +40,11 @@ data class SearchUiState(
     val error: String? = null,
     val selectedSource: String = "all",
     val searchType: Int = 0, // 0=music, 1=songlist
-    val songlistResults: List<SongListItem> = emptyList()
+    val songlistResults: List<SongListItem> = emptyList(),
+    val submittedQuery: String = "",
+    val hasMore: Boolean = false,
+    val pageError: String? = null,
+    val requestId: Long = 0L,
 )
 
 @HiltViewModel
@@ -42,7 +55,10 @@ class SearchViewModel @Inject constructor(
 
     private val _state = MutableStateFlow(SearchUiState())
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private var pageJob: Job? = null
+    private var hotJob: Job? = null
+    private var suggestionJob: Job? = null
+    private var failedPage: Int? = null
 
     /** Levenshtein-based similarity score (ported from RN utils/common similar) */
     private fun similar(a: String, b: String): Double {
@@ -78,147 +94,204 @@ class SearchViewModel @Inject constructor(
     }
 
     init {
-        viewModelScope.launch(Dispatchers.IO) {
-            val s = settingsManager.getSettings()
-            // Restore persisted source and history
-            val history = try {
-                json.parseToJsonElement(s.searchHistoryList).jsonArray.map { it.jsonPrimitive.content }
-            } catch (_: Exception) { emptyList() }
-            _state.value = _state.value.copy(
-                selectedSource = s.searchSource,
-                searchHistory = history
-            )
-            loadHotSearch()
+        viewModelScope.launch {
+            var initial = true
+            settingsManager.settingsFlow.map { it.searchSource to it.searchHistoryList }
+                .distinctUntilChanged().collect { (savedSource, savedHistory) ->
+                    val source = savedSource.takeIf { it in KnownSources.allOnline } ?: KnownSources.ALL
+                    val changedSource = state.value.selectedSource != source
+                    _state.value = state.value.copy(selectedSource = source, searchHistory = decodeSearchHistory(savedHistory))
+                    if (initial || changedSource) loadHotSearch(source)
+                    if (changedSource && state.value.hasSearched) startSearch(state.value.submittedQuery)
+                    initial = false
+                }
         }
     }
 
     fun onQueryChange(query: String) {
-        _state.value = _state.value.copy(query = query)
-        if (query.isNotBlank()) loadSuggestions(query)
-        else _state.value = _state.value.copy(suggestions = emptyList())
+        if (query == state.value.query) return
+        suggestionJob?.cancel()
+        _state.value = state.value.copy(query = query, suggestions = emptyList())
+        if (query.isBlank()) {
+            clearResults()
+            return
+        }
+        suggestionJob = viewModelScope.launch {
+            delay(250)
+            val words = withContext(Dispatchers.IO) {
+                searchAttempt { search.getSource(KnownSources.KW)?.tipSearch(query.trim())?.getOrThrow()?.list.orEmpty() }
+                    .getOrDefault(emptyList()).filter(String::isNotBlank).distinct().take(8)
+            }
+            _state.value = state.value.copy(suggestions = words)
+        }
     }
 
     fun selectSource(source: String) {
-        _state.value = _state.value.copy(selectedSource = source)
-        loadHotSearch()
-        val q = _state.value.query
-        if (q.isNotBlank()) search(q)
-        // Persist source selection
-        viewModelScope.launch(Dispatchers.IO) {
-            settingsManager.updateSettings(settingsManager.getSettings().copy(searchSource = source))
-        }
+        if (source !in KnownSources.allOnline && source != KnownSources.ALL) return
+        viewModelScope.launch { settingsManager.updateSearchSource(source) }
     }
 
     fun setSearchType(type: Int) {
-        if (_state.value.searchType == type) return
-        _state.value = _state.value.copy(searchType = type)
-        val q = _state.value.query
-        if (q.isNotBlank() && _state.value.hasSearched) search(q)
+        if (type !in 0..1 || state.value.searchType == type) return
+        _state.value = state.value.copy(searchType = type)
+        if (state.value.hasSearched) startSearch(state.value.submittedQuery)
     }
 
-    private fun loadHotSearch() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val list = if (_state.value.selectedSource == "all")
-                search.hotSearchAll().values.flatMap { it.take(20) }.distinct()
-            else search.hotSearchOne(_state.value.selectedSource).take(20)
-            _state.value = _state.value.copy(hotSearches = list)
-        }
-    }
-
-    private fun loadSuggestions(keyword: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            // Always use KW (酷我) for search suggestions — most stable API,
-            // consistent with the RN version which hardcodes temp_source = 'kw'
-            val src = search.getSource("kw")
-            src?.tipSearch(keyword)?.onSuccess { r ->
-                _state.value = _state.value.copy(suggestions = r.list)
+    private fun loadHotSearch(source: String) {
+        hotJob?.cancel()
+        _state.value = state.value.copy(hotSearches = emptyList())
+        hotJob = viewModelScope.launch {
+            val words = withContext(Dispatchers.IO) {
+                searchAttempt {
+                    if (source == KnownSources.ALL) search.hotSearchAll().values.flatMap { it.take(20) }
+                    else search.hotSearchOne(source).take(20)
+                }.getOrDefault(emptyList())
             }
+            _state.value = state.value.copy(hotSearches = words.filter(String::isNotBlank).distinct())
         }
     }
 
     fun search(query: String) {
-        val q = query.ifBlank { _state.value.query }
-        if (q.isBlank()) return
-        val history = (listOf(q) + _state.value.searchHistory).distinct().take(12)
-        _state.value = _state.value.copy(query = q, isSearching = true, hasSearched = true, error = null, searchHistory = history, page = 1)
+        val term = query.ifBlank { state.value.query }.trim()
+        if (term.isEmpty()) return
+        suggestionJob?.cancel()
+        _state.value = state.value.copy(query = term, suggestions = emptyList())
+        updateHistory { (listOf(term) + it).distinct().take(12) }
+        startSearch(term)
+    }
 
-        // Persist history
-        viewModelScope.launch(Dispatchers.IO) {
-            val historyJson = history.joinToString(",", "[", "]") { "\"${it.replace("\"", "\\\"")}\"" }
-            settingsManager.updateSettings(settingsManager.getSettings().copy(searchHistoryList = historyJson))
-        }
-
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                if (_state.value.searchType == 1) {
-                    val list = if (_state.value.selectedSource == "all")
-                        search.searchSongListAll(q, 1)
-                    else search.searchSongListOne(_state.value.selectedSource, q, 1)
-                    _state.value = _state.value.copy(
-                        songlistResults = list, total = list.size, page = 1,
-                        isSearching = false, isRefreshing = false, error = null
-                    )
-                    return@launch
-                }
-                val result = if (_state.value.selectedSource == "all") {
-                    val all = search.searchAll(q, 1, 30)
-                    SearchResult(list = sortAndDedupe(all.flatMap { it.list }, q), total = all.sumOf { it.total })
-                } else {
-                    search.searchOne(_state.value.selectedSource, q, 1, 30)
-                }
-                _state.value = _state.value.copy(
-                    results = result.list, total = result.total, page = 1,
-                    isSearching = false, isRefreshing = false, error = null
-                )
-            } catch (e: Exception) {
-                _state.value = _state.value.copy(
-                    isSearching = false, isRefreshing = false,
-                    error = e.message ?: "Search failed"
-                )
-            }
-        }
+    private fun startSearch(term: String) {
+        val current = state.value
+        _state.value = current.copy(
+            submittedQuery = term, hasSearched = true, hasMore = false, requestId = current.requestId + 1,
+            results = emptyList(), songlistResults = emptyList(), total = 0, page = 1,
+        )
+        requestPage(1)
     }
 
     fun loadMore() {
-        val s = _state.value
-        if (s.searchType == 1) return
-        if (s.isLoading || s.results.size >= s.total) return
-        _state.value = s.copy(isLoading = true)
-        viewModelScope.launch(Dispatchers.IO) {
+        val current = state.value
+        if (!current.hasMore || pageJob?.isActive == true || failedPage != null) return
+        requestPage(current.page + 1)
+    }
+
+    fun refresh() {
+        if (state.value.hasSearched && !state.value.isRefreshing) requestPage(1, refreshing = true)
+    }
+
+    fun retry() {
+        val page = failedPage ?: return
+        requestPage(page, refreshing = page == 1 && (state.value.results.isNotEmpty() || state.value.songlistResults.isNotEmpty()))
+    }
+
+    fun clearResults() {
+        suggestionJob?.cancel()
+        pageJob?.cancel()
+        failedPage = null
+        val current = state.value
+        _state.value = SearchUiState(
+            hotSearches = current.hotSearches, searchHistory = current.searchHistory,
+            selectedSource = current.selectedSource, searchType = current.searchType,
+            requestId = current.requestId + 1,
+        )
+    }
+
+    private fun requestPage(page: Int, refreshing: Boolean = false) {
+        pageJob?.cancel()
+        failedPage = null
+        val current = state.value
+        _state.value = current.copy(
+            isSearching = page == 1 && !refreshing, isLoading = page > 1, isRefreshing = refreshing,
+            error = null, pageError = null,
+        )
+        pageJob = viewModelScope.launch {
             try {
-                val nextPage = s.page + 1
-                val result = if (s.selectedSource == "all") {
-                    val all = search.searchAll(s.query, nextPage, 30)
-                    SearchResult(list = sortAndDedupe(all.flatMap { it.list }, s.query), total = all.sumOf { it.total })
-                } else {
-                    search.searchOne(s.selectedSource, s.query, nextPage, 30)
-                }
-                _state.value = _state.value.copy(
-                    results = _state.value.results + result.list,
-                    page = nextPage, isLoading = false
+                val result = withContext(Dispatchers.IO) { fetchPage(current, page) }
+                _state.value = state.value.applySearchPage(current.requestId, page, result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failedPage = page
+                val message = e.message?.takeIf(String::isNotBlank) ?: "Search failed"
+                val hasContent = current.results.isNotEmpty() || current.songlistResults.isNotEmpty()
+                _state.value = state.value.copy(
+                    isSearching = false, isLoading = false, isRefreshing = false,
+                    error = message.takeUnless { hasContent }, pageError = message.takeIf { hasContent },
                 )
-            } catch (_: Exception) {
-                _state.value = _state.value.copy(isLoading = false)
             }
         }
     }
 
-    fun refresh() { _state.value = _state.value.copy(isRefreshing = true, page = 1); search(_state.value.query) }
-    fun clearResults() { _state.value = _state.value.copy(results = emptyList(), songlistResults = emptyList(), query = "", hasSearched = false, error = null, isSearching = false, suggestions = emptyList()) }
-    fun removeHistory(word: String) {
-        _state.value = _state.value.copy(searchHistory = _state.value.searchHistory - word)
-        // Persist removal
-        viewModelScope.launch(Dispatchers.IO) {
-            val h = _state.value.searchHistory
-            val historyJson = h.joinToString(",", "[", "]") { "\"${it.replace("\"", "\\\"")}\"" }
-            settingsManager.updateSettings(settingsManager.getSettings().copy(searchHistoryList = historyJson))
+    private suspend fun fetchPage(current: SearchUiState, page: Int): SearchPage {
+        val all = current.selectedSource == KnownSources.ALL
+        val sources = if (all) search.allSources.filter { it.isEnabled } else listOfNotNull(search.getSource(current.selectedSource))
+        val term = current.submittedQuery
+        if (current.searchType == 1) {
+            val incoming = querySources(sources) { it.searchSongList(term, page) }.flatten()
+            val previous = if (page == 1) emptyList() else current.songlistResults
+            return mergePlaylistPage(previous, incoming)
         }
+
+        val limit = 30
+        val incoming = querySources(sources) { it.searchMusic(term, page, limit) }
+        val tracks = incoming.flatMap { it.list }
+        val previous = if (page == 1) emptyList() else current.results
+        val unique = (previous + if (all) sortAndDedupe(tracks, term) else tracks).distinctBy { it.source to it.id }
+        val songs = if (all) unique.distinctBy { it.name to it.singer } else unique
+        val more = incoming.any { it.list.isNotEmpty() && (page * limit < it.total || it.total == 0 && it.list.size >= limit) }
+        return SearchPage(songs = songs, total = maxOf(songs.size, incoming.sumOf { it.total }), hasMore = more && songs.size > previous.size)
     }
-    fun clearHistory() {
-        _state.value = _state.value.copy(searchHistory = emptyList())
-        viewModelScope.launch(Dispatchers.IO) {
-            settingsManager.updateSettings(settingsManager.getSettings().copy(searchHistoryList = ""))
+
+    // AggregateSearch's convenience methods flatten provider failures into empty search results.
+    // Keep partial successes, but retain an error for the retry action when every source fails.
+    private suspend fun <T> querySources(sources: List<MusicSource>, fetch: suspend (MusicSource) -> Result<T>): List<T> = coroutineScope {
+        val responses = sources.map { source -> async { searchAttempt { fetch(source).getOrThrow() } } }.awaitAll()
+        val successes = responses.filter { it.isSuccess }.map { it.getOrThrow() }
+        if (successes.isEmpty()) responses.firstOrNull()?.getOrThrow()
+        successes
+    }
+
+    private fun updateHistory(transform: (List<String>) -> List<String>) {
+        viewModelScope.launch {
+            settingsManager.updateSearchHistory { encodeSearchHistory(transform(decodeSearchHistory(it))) }
         }
     }
 
+    fun removeHistory(word: String) = updateHistory { it - word }
+
+    fun clearHistory() = updateHistory { emptyList() }
+}
+
+internal data class SearchPage(
+    val songs: List<MusicInfo> = emptyList(),
+    val playlists: List<SongListItem> = emptyList(),
+    val total: Int,
+    val hasMore: Boolean,
+)
+
+internal fun SearchUiState.applySearchPage(generation: Long, page: Int, result: SearchPage): SearchUiState {
+    if (generation != requestId) return this
+    return copy(
+        results = result.songs, songlistResults = result.playlists, page = page,
+        total = result.total, hasMore = result.hasMore,
+        isSearching = false, isLoading = false, isRefreshing = false,
+    )
+}
+
+internal fun mergePlaylistPage(previous: List<SongListItem>, incoming: List<SongListItem>): SearchPage {
+    val playlists = (previous + incoming).filter { it.id.isNotBlank() }.distinctBy { it.source to it.id }
+    return SearchPage(playlists = playlists, total = playlists.size, hasMore = playlists.size > previous.size)
+}
+
+internal fun decodeSearchHistory(value: String): List<String> =
+    runCatching { Json.decodeFromString<List<String>>(value) }.getOrDefault(emptyList())
+
+internal fun encodeSearchHistory(history: List<String>): String = Json.encodeToString(history)
+
+private inline fun <T> searchAttempt(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Result.failure(e)
 }

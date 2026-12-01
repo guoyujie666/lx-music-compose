@@ -461,8 +461,8 @@ class PlayerController @Inject constructor(
 
     /** Add songs to default list (试听列表) without playing — used for import */
     fun addToDefaultList(songs: List<MusicInfo>) {
-        val existingIds = defaultList.map { it.id }.toSet()
-        val toAdd = songs.filter { it.id !in existingIds }
+        val existingIds = defaultList.mapTo(mutableSetOf()) { it.id }
+        val toAdd = songs.filter { existingIds.add(it.id) }
         if (toAdd.isNotEmpty()) {
             defaultList.addAll(0, toAdd)
             saveDefaultList()

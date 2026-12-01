@@ -1,5 +1,6 @@
 package cn.guoyujie666.music.compose.ui.modals
 
+import cn.guoyujie666.music.compose.ui.common.AppLoadingIndicator
 import cn.guoyujie666.music.compose.ui.i18n.t
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -7,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -82,7 +82,7 @@ fun VersionModal(
                 when (updateStatus) {
                     "checking" -> {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator()
+                            AppLoadingIndicator()
                             Spacer(Modifier.height(8.dp))
                             Text("Checking for updates...")
                         }

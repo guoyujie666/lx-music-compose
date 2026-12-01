@@ -42,7 +42,9 @@ import kotlin.math.PI
 import kotlin.math.roundToLong
 import kotlin.math.sin
 
-private val seekThumbSize = 12.dp
+private val seekMarkerWidth = 4.dp
+private val seekMarkerHeight = 16.dp
+internal val playbackSeekThumbSize = 12.dp
 
 @Composable
 internal fun PlaybackSeekBar(
@@ -53,25 +55,6 @@ internal fun PlaybackSeekBar(
     waveMotionEnabled: Boolean = true,
 ) {
     val enabled = progress.maxPlayTime > 0L
-    val playingWave = isPlaying && enabled
-    // Only transport state controls the shape. A fresh composition starts at
-    // its actual playback amplitude, including during the comment pop animation.
-    val amplitude by animateFloatAsState(if (playingWave) 1f else 0f, tween(220), label = "seekWaveAmplitude")
-    var phase by remember { mutableFloatStateOf(0f) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val moveWave = playingWave && waveMotionEnabled
-    LaunchedEffect(lifecycle, moveWave) {
-        if (moveWave) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            var previousFrame = withInfiniteAnimationFrameNanos { it }
-            while (true) {
-                val frame = withInfiniteAnimationFrameNanos { it }
-                // 24 dp/s at a wavelength of 40 dp.
-                phase = (phase + ((frame - previousFrame) / 1e9 * 0.6).toFloat()) % 1f
-                previousFrame = frame
-            }
-        }
-    }
-
     val slider = remember { SliderState(progress.progress) }
     var pendingFraction by remember { mutableStateOf<Float?>(null) }
     slider.value = if (enabled) pendingFraction ?: progress.progress else 0f
@@ -88,16 +71,15 @@ internal fun PlaybackSeekBar(
             },
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
             enabled = enabled,
-            // Reserve the standard slider's endpoint space, but paint the dot
-            // with the rail so both share the exact same vertical center.
-            thumb = { Spacer(Modifier.size(seekThumbSize)) },
+            // Preserve the rail endpoints and draw the positioning marker on its centerline.
+            thumb = { Spacer(Modifier.size(playbackSeekThumbSize)) },
             track = { state ->
                 PlaybackSeekTrack(
                     fraction = { state.coercedValueAsFraction },
-                    amplitude = { amplitude },
-                    phase = { phase },
+                    isPlaying = isPlaying && enabled,
                     activeColor = if (enabled) colors.primary else colors.outlineVariant,
                     trackColor = colors.outlineVariant,
+                    waveMotionEnabled = waveMotionEnabled,
                 )
             },
         )
@@ -114,33 +96,52 @@ internal fun PlaybackSeekBar(
 }
 
 @Composable
-private fun PlaybackSeekTrack(
+internal fun PlaybackSeekTrack(
     fraction: () -> Float,
-    amplitude: () -> Float,
-    phase: () -> Float,
+    isPlaying: Boolean,
     activeColor: Color,
     trackColor: Color,
+    modifier: Modifier = Modifier,
+    waveMotionEnabled: Boolean = true,
 ) {
-    Spacer(Modifier.fillMaxWidth().height(seekThumbSize).drawWithCache {
+    // A newly composed track starts at the amplitude for its current playback state.
+    val amplitude by animateFloatAsState(if (isPlaying) 1f else 0f, tween(220), label = "seekWaveAmplitude")
+    var phase by remember { mutableFloatStateOf(0f) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val moveWave = isPlaying && waveMotionEnabled
+    LaunchedEffect(lifecycle, moveWave) {
+        if (moveWave) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var previousFrame = withInfiniteAnimationFrameNanos { it }
+            while (true) {
+                val frame = withInfiniteAnimationFrameNanos { it }
+                // 24 dp/s at a wavelength of 40 dp.
+                phase = (phase + ((frame - previousFrame) / 1e9 * 0.6).toFloat()) % 1f
+                previousFrame = frame
+            }
+        }
+    }
+
+    Spacer(modifier.fillMaxWidth().height(seekMarkerHeight).drawWithCache {
         val wave = Path()
         val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-        val thumbRadius = seekThumbSize.toPx() / 2f
+        val markerWidth = seekMarkerWidth.toPx()
+        val markerHalfTravel = (seekMarkerHeight.toPx() - markerWidth) / 2f
         val wavelength = 40.dp.toPx()
         val sampleStep = 2.dp.toPx()
         val maxAmplitude = 2.34.dp.toPx()
         val taperLength = 8.dp.toPx()
         onDrawBehind {
             val y = center.y
-            val endX = size.width * fraction()
+            val endX = size.width * fraction().coerceIn(0f, 1f)
             val head = Offset(endX, y)
             scale(scaleX = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, scaleY = 1f) {
                 if (endX < size.width) {
                     drawLine(trackColor, head, Offset(size.width, y), stroke.width, cap = StrokeCap.Round)
                 }
                 if (endX > 0f) {
-                    val height = maxAmplitude * amplitude()
+                    val height = maxAmplitude * amplitude
                     if (height > 0f) {
-                        val phaseOffset = phase()
+                        val phaseOffset = phase
                         wave.reset()
                         wave.moveTo(0f, y)
                         var x = sampleStep
@@ -156,7 +157,10 @@ private fun PlaybackSeekTrack(
                         drawLine(activeColor, Offset(0f, y), head, stroke.width, cap = StrokeCap.Round)
                     }
                 }
-                drawCircle(activeColor, radius = thumbRadius, center = head)
+                drawLine(
+                    activeColor, Offset(endX, y - markerHalfTravel), Offset(endX, y + markerHalfTravel),
+                    strokeWidth = markerWidth, cap = StrokeCap.Round,
+                )
             }
         }
     })
@@ -165,7 +169,7 @@ private fun PlaybackSeekTrack(
 internal fun seekPositionMs(fraction: Float, durationMs: Long): Long =
     (fraction.coerceIn(0f, 1f).toDouble() * durationMs.coerceAtLeast(0L)).roundToLong()
 
-private fun formatSeekTime(timeMs: Long): String {
+internal fun formatSeekTime(timeMs: Long): String {
     val seconds = timeMs / 1000L
     val minutesText = (seconds / 60L).toString().padStart(2, '0')
     val secondsText = (seconds % 60L).toString().padStart(2, '0')

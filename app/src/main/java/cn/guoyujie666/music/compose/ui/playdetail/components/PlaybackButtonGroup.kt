@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.ui.i18n.t
 
@@ -73,6 +74,7 @@ internal fun ButtonGroupScope.playerButton(
     onClick: () -> Unit,
     transport: Boolean = false,
     prominent: Boolean = false,
+    height: Dp = if (transport) IconButtonDefaults.mediumContainerSize().height else 48.dp,
     icon: @Composable () -> Unit,
 ) {
     customItem(
@@ -82,7 +84,7 @@ internal fun ButtonGroupScope.playerButton(
             FilledIconButton(
                 onClick = onClick,
                 modifier = Modifier.weight(1f).animateWidth(interaction)
-                    .height(if (transport) IconButtonDefaults.mediumContainerSize().height else 48.dp),
+                    .height(height),
                 shapes = IconButtonDefaults.shapes(
                     shape = CircleShape,
                     pressedShape = if (transport) MaterialTheme.shapes.largeIncreased else MaterialTheme.shapes.large,

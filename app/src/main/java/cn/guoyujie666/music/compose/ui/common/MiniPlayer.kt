@@ -2,84 +2,190 @@ package cn.guoyujie666.music.compose.ui.common
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.PlaybackProgress
+import cn.guoyujie666.music.compose.ui.i18n.t
+import cn.guoyujie666.music.compose.ui.navigation.sharedPlayerCover
+import cn.guoyujie666.music.compose.ui.playdetail.components.PlaybackSeekTrack
+import cn.guoyujie666.music.compose.ui.playdetail.components.formatSeekTime
+import cn.guoyujie666.music.compose.ui.playdetail.components.playbackSeekThumbSize
+import cn.guoyujie666.music.compose.ui.playdetail.components.playerButton
+import cn.guoyujie666.music.compose.ui.playdetail.components.seekPositionMs
+import coil.compose.AsyncImage
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun MiniPlayer(
+internal fun MiniPlayer(
+    song: MusicInfo?,
+    albumArt: String?,
+    progress: PlaybackProgress,
     isPlaying: Boolean,
-    title: String,
-    singer: String,
-    progress: Float,
+    lyric: String,
+    allowSeek: Boolean,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onSeek: (Long) -> Unit,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth().clickable { onClick() },
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 3.dp,
-        shadowElevation = 4.dp
+    val colors = MaterialTheme.colorScheme
+    val shapes = MaterialTheme.shapes
+    val title = song?.let { listOf(it.name, it.singer).filter(String::isNotBlank).joinToString(" - ") }
+        ?.takeIf(String::isNotBlank) ?: t("not_playing")
+    val cover = song?.let { albumArt?.takeIf(String::isNotBlank) ?: it.meta.picUrl?.takeIf(String::isNotBlank) }
+    val openLabel = t("play_detail")
+    // Draw the floating background without adding the pointer-blocking layer of a Surface.
+    Column(
+        modifier.fillMaxWidth().background(colors.surfaceContainerHigh, shapes.largeIncreased)
+            .padding(vertical = 4.dp),
     ) {
-        Column {
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().padding(top = 0.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = Color.Transparent,
-                strokeCap = StrokeCap.Butt,
-            )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                Modifier.weight(1f).sizeIn(minHeight = 52.dp).clip(shapes.large)
+                    .clickable(onClickLabel = openLabel, role = Role.Button, onClick = onOpen)
+                    .padding(start = 2.dp, end = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = singer, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                IconButton(onClick = onPlayPause, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = null, modifier = Modifier.size(24.dp)
-                    )
+                Box(
+                    Modifier.size(44.dp).sharedPlayerCover().background(colors.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = colors.onSecondaryContainer)
+                    if (cover != null) {
+                        AsyncImage(cover, contentDescription = null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                    }
                 }
-                IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.SkipNext, null, Modifier.size(24.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(lyric, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                        minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            MiniPlayerButtonGroup(isPlaying, onPlayPause, onNext)
         }
+        if (song != null && progress.maxPlayTime > 0L) {
+            MiniPlayerTimeline(progress, allowSeek, isPlaying, onSeek)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun MiniPlayerButtonGroup(isPlaying: Boolean, onPlayPause: () -> Unit, onNext: () -> Unit) {
+    val playLabel = t(if (isPlaying) "pause" else "play")
+    val nextLabel = t("next_track")
+    val playIcon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
+
+    ButtonGroup(
+        overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
+        modifier = Modifier.width(108.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        playerButton(playLabel, onPlayPause, transport = true, prominent = true, height = 48.dp) {
+            Icon(playIcon, playLabel)
+        }
+        playerButton(nextLabel, onNext, transport = true, height = 48.dp) {
+            Icon(Icons.Rounded.SkipNext, nextLabel)
+        }
+    }
+}
+
+@Composable
+private fun MiniPlayerTimeline(progress: PlaybackProgress, allowSeek: Boolean, isPlaying: Boolean, onSeek: (Long) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val label = t("playback_position")
+    var pending by remember(allowSeek) { mutableStateOf<Float?>(null) }
+    val fraction = pending ?: progress.progress.coerceIn(0f, 1f)
+    val sliderState = remember { SliderState(fraction) }
+    sliderState.value = fraction
+    val time = pending?.let { formatSeekTime(seekPositionMs(it, progress.maxPlayTime)) } ?: progress.nowPlayTimeStr
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val timeline = Modifier.weight(1f).height(24.dp).semantics { contentDescription = label }
+        if (allowSeek) {
+            Slider(
+                state = sliderState,
+                onValueChange = { value ->
+                    pending = value
+                    sliderState.value = value
+                },
+                onValueChangeFinished = {
+                    pending?.let { onSeek(seekPositionMs(it, progress.maxPlayTime)) }
+                    pending = null
+                },
+                modifier = timeline,
+                thumb = { Spacer(Modifier.size(playbackSeekThumbSize)) },
+                track = { state ->
+                    PlaybackSeekTrack({ state.coercedValueAsFraction }, isPlaying, colors.primary, colors.outlineVariant)
+                },
+            )
+        } else {
+            Box(timeline.progressSemantics(fraction), contentAlignment = Alignment.Center) {
+                PlaybackSeekTrack(
+                    fraction = { fraction },
+                    isPlaying = isPlaying,
+                    activeColor = colors.primary,
+                    trackColor = colors.outlineVariant,
+                    modifier = Modifier.padding(horizontal = playbackSeekThumbSize / 2),
+                )
+            }
+        }
+        Text(
+            "$time / ${progress.maxPlayTimeStr}",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 116.dp),
+        )
     }
 }

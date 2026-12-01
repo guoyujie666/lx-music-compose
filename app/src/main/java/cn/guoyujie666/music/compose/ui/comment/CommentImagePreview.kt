@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,6 +75,7 @@ import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import cn.guoyujie666.music.compose.ui.common.AppLoadingIndicator
 import cn.guoyujie666.music.compose.ui.i18n.t
 import cn.guoyujie666.music.compose.ui.navigation.LocalBackGestures
 import coil.compose.AsyncImage
@@ -304,7 +304,7 @@ internal fun CommentImagePreview(
                 TextButton(onClick = { attempt++ }, modifier = Modifier.align(Alignment.Center)) {
                     Text(t("retry"), color = Color.White)
                 }
-            } else CircularProgressIndicator(modifier = Modifier.align(Alignment.Center), color = Color.White)
+            } else AppLoadingIndicator(modifier = Modifier.align(Alignment.Center), color = Color.White)
         }
         IconButton(
             onClick = ::close,

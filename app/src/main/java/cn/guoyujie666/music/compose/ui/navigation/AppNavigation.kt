@@ -36,7 +36,7 @@ import cn.guoyujie666.music.compose.ui.home.tabs.SettingsCategoryDetail
 import cn.guoyujie666.music.compose.ui.playdetail.PlayDetailScreen
 import cn.guoyujie666.music.compose.ui.songlistdetail.SonglistDetailScreen
 
-private const val SETTINGS_DETAIL = "settings.detail"
+private const val MIUIX_PAGE_SLIDE = "navigation.miuix.slide"
 private const val PLAYER_TRANSITION_ROLE = "playback.cover.role"
 private const val PLAYER_FROM_MINI = "playback.cover.fromMini"
 
@@ -87,7 +87,7 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
                     )
                 }) { key ->
                     PlayDetailScreen(
-                        onBack = { navigator.goBack() },
+                        onBack = onBack,
                         onShowComment = { navigator.push(CommentRoute) },
                         onShowDesktopLyrics = { navigator.push(SettingsDetailRoute("desktopLyric")) },
                         shareCover = key.fromMiniPlayer,
@@ -95,16 +95,16 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
                     )
                 }
 
-                entry<SonglistDetailRoute> { key ->
-                    SonglistDetailScreen(listId = key.listId, source = key.source, onBack = { navigator.goBack() })
+                entry<SonglistDetailRoute>(metadata = mapOf(MIUIX_PAGE_SLIDE to true)) { key ->
+                    SonglistDetailScreen(listId = key.listId, source = key.source, onBack = onBack)
                 }
 
                 entry<CommentRoute> {
                     CommentScreen(musicInfo = null, onBack = { navigator.goBack() })
                 }
 
-                entry<SettingsDetailRoute>(metadata = mapOf(SETTINGS_DETAIL to true)) { key ->
-                    SettingsCategoryDetail(category = key.category, onBack = { navigator.goBack() })
+                entry<SettingsDetailRoute>(metadata = mapOf(MIUIX_PAGE_SLIDE to true)) { key ->
+                    SettingsCategoryDetail(category = key.category, onBack = onBack)
                 }
             }
         )
@@ -137,6 +137,7 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
                 navigationEventState = displayState,
                 modifier = Modifier.fillMaxSize(),
                 transitionEffects = NavDisplayTransitionEffects(
+                    dimAmount = 0f,
                     blockInputDuringTransition = true
                 ),
                 predictivePopTransitionSpec = { swipeEdge ->
@@ -151,14 +152,16 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
                     else with(predictiveBackHandler) { onPredictivePopTransitionSpec(swipeEdge) }
                 },
                 popTransitionSpec = {
-                    if (usesPlayerCoverTransition(
-                            initialState.playerTransitionRole(), targetState.playerTransitionRole(),
-                            initialState.playerFromMini(), coverSettled.value
-                        )
-                    ) playerCoverSceneTransform(opening = false)
-                    else if (initialState.entries.lastOrNull()?.metadata?.get(SETTINGS_DETAIL) == true)
-                        defaultPopTransitionSpec<NavKey>().invoke(this)
-                    else with(predictiveBackHandler) { onPopTransitionSpec() }
+                    val from = initialState.playerTransitionRole()
+                    val to = targetState.playerTransitionRole()
+                    val closingPlayer = from == PlayerTransitionRoute.PLAYER && to == PlayerTransitionRoute.HOME
+                    val leavingSlidePage = initialState.entries.lastOrNull()?.metadata?.get(MIUIX_PAGE_SLIDE) == true
+                    when {
+                        usesPlayerCoverTransition(from, to, initialState.playerFromMini(), coverSettled.value) ->
+                            playerCoverSceneTransform(opening = false)
+                        closingPlayer || leavingSlidePage -> defaultPopTransitionSpec<NavKey>().invoke(this)
+                        else -> with(predictiveBackHandler) { onPopTransitionSpec() }
+                    }
                 },
                 transitionSpec = {
                     if (usesPlayerCoverTransition(
@@ -166,7 +169,7 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
                             targetState.playerFromMini(), coverSettled.value
                         )
                     ) playerCoverSceneTransform(opening = true)
-                    else if (targetState.entries.lastOrNull()?.metadata?.get(SETTINGS_DETAIL) == true)
+                    else if (targetState.entries.lastOrNull()?.metadata?.get(MIUIX_PAGE_SLIDE) == true)
                         defaultTransitionSpec<NavKey>().invoke(this)
                     else with(predictiveBackHandler) { onTransitionSpec() }
                 }

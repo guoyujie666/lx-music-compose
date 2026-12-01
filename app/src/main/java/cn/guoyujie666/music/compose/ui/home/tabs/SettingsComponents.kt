@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.ui.common.AppBarBackButton
 import cn.guoyujie666.music.compose.ui.common.appBarSurfaceColors
+import cn.guoyujie666.music.compose.ui.home.LocalMiniPlayerBottomPadding
 
 private val SettingsMaxWidth = 720.dp
 
@@ -81,7 +82,7 @@ internal fun SettingsPage(
                         .widthIn(max = SettingsMaxWidth)
                         .fillMaxWidth()
                         .padding(horizontal = gutters)
-                        .padding(bottom = 32.dp),
+                         .padding(bottom = 32.dp + LocalMiniPlayerBottomPadding.current),
                     content = content,
                 )
             }

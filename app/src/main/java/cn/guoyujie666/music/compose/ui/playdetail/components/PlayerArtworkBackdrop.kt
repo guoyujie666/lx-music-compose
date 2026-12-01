@@ -86,13 +86,13 @@ internal fun rememberPlayerArtwork(cover: String?): PlayerArtwork? {
 }
 
 @Composable
-internal fun PlayerArtworkBackdrop(artwork: PlayerArtwork?, dimCenter: Boolean, modifier: Modifier = Modifier) {
+internal fun PlayerArtworkBackdrop(artwork: PlayerArtwork?, modifier: Modifier = Modifier) {
     val surface = MaterialTheme.colorScheme.surface
-    val scrim = remember(surface, dimCenter) {
+    val scrim = remember(surface) {
         Brush.verticalGradient(
             0f to surface.copy(alpha = 0.86f),
             0.18f to surface.copy(alpha = 0.81f),
-            0.48f to surface.copy(alpha = if (dimCenter) 0.84f else 0.46f),
+            0.48f to surface.copy(alpha = 0.84f),
             0.78f to surface.copy(alpha = 0.87f),
             1f to surface.copy(alpha = 0.96f),
         )
