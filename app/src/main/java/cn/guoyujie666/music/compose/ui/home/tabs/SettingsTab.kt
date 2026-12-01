@@ -32,7 +32,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,6 +58,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.guoyujie666.music.compose.core.setting.syncHistoryEntries
+import cn.guoyujie666.music.compose.ui.common.ExpressiveFormField
 import cn.guoyujie666.music.compose.ui.common.SettingsGroup
 import cn.guoyujie666.music.compose.ui.common.SettingsHeading
 import cn.guoyujie666.music.compose.ui.common.SettingsBottomSheet
@@ -357,35 +358,33 @@ private fun SyncSettings(viewModel: SettingsViewModel) {
         toggle("启用同步", "跨设备同步歌单", settings.syncEnable) { viewModel.update { copy(syncEnable = it) } }
     }
     SettingsHeading("配置")
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
         val ipValid = isSyncAddressValid(ip)
-        OutlinedTextField(
+        ExpressiveFormField(
             value = ip,
             onValueChange = {
                 ip = it
                 if (isSyncAddressValid(it)) viewModel.update { copy(syncIpAddress = it.trim()) }
             },
-            label = { Text("IP 地址") },
-            singleLine = true,
+            label = "IP 地址",
+            shape = ListItemDefaults.segmentedShapes(index = 0, count = 2).shape,
             isError = !ipValid,
-            supportingText = { Text(if (ipValid) "同步服务所在设备的 IPv4 地址" else "请输入有效 IP 地址") },
+            supportingText = if (ipValid) "同步服务所在设备的 IPv4 地址" else "请输入有效 IP 地址",
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            modifier = Modifier.fillMaxWidth(),
         )
         val portValid = port.toIntOrNull() in 1..65535
-        OutlinedTextField(
+        ExpressiveFormField(
             value = port,
             onValueChange = {
                 val filtered = it.filter(Char::isDigit).take(5)
                 port = filtered
                 if (filtered.isEmpty() || filtered.toIntOrNull() in 1..65535) viewModel.update { copy(syncPort = filtered) }
             },
-            label = { Text("端口号") },
-            singleLine = true,
+            label = "端口号",
+            shape = ListItemDefaults.segmentedShapes(index = 1, count = 2).shape,
             isError = !portValid,
-            supportingText = { Text(if (portValid) "本地同步服务端口" else "端口范围为 1–65535") },
+            supportingText = if (portValid) "本地同步服务端口" else "端口范围为 1–65535",
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
         )
     }
     val history = remember(settings.syncHistory) { syncHistoryEntries(settings.syncHistory) }
@@ -457,6 +456,7 @@ private fun BackupSettings(viewModel: SettingsViewModel) {
     val importListLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let {
             val imported = viewModel.backupManager.importLists(it)
+            imported?.defaultListSongs?.let(playerViewModel::addToDefaultList)
             Toast.makeText(context, if (imported != null) "歌单已导入" else "导入失败：文件格式不正确", Toast.LENGTH_SHORT).show()
         }
     }
@@ -464,6 +464,7 @@ private fun BackupSettings(viewModel: SettingsViewModel) {
         uri?.let {
             val imported = viewModel.backupManager.importAll(it)
             if (imported.first != null) viewModel.applyImportedSettings(imported.first!!)
+            imported.second?.defaultListSongs?.let(playerViewModel::addToDefaultList)
             Toast.makeText(context, if (imported.first != null || imported.second != null) "所有数据已导入" else "导入失败：文件格式不正确", Toast.LENGTH_SHORT).show()
         }
     }

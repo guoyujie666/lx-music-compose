@@ -122,7 +122,7 @@ fun PlayDetailScreen(
     MaterialTheme(colorScheme = playerColors) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 540.dp && maxWidth > maxHeight
-            PlayerArtworkBackdrop(artwork, dimCenter = lyricsSelected || wide, modifier = Modifier.matchParentSize())
+            PlayerArtworkBackdrop(artwork, modifier = Modifier.matchParentSize())
             Column(
                 Modifier.fillMaxSize().windowInsetsPadding(
                     WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),

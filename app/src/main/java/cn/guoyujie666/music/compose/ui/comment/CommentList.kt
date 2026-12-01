@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.core.music.CommentItem
 import cn.guoyujie666.music.compose.core.music.CommentPageState
+import cn.guoyujie666.music.compose.ui.common.AppLoadingIndicator
 import cn.guoyujie666.music.compose.ui.i18n.t
 import coil.compose.AsyncImage
 
@@ -67,7 +68,7 @@ internal fun CommentList(
                 ) {
                     when {
                         state.isLoading || (!state.loaded && state.error == null) -> {
-                            CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                            AppLoadingIndicator(modifier = Modifier.size(28.dp))
                             Text(t("loading"), style = MaterialTheme.typography.bodyMedium)
                         }
                         state.error != null -> {

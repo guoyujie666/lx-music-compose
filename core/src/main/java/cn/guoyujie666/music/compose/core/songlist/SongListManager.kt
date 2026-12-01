@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -47,7 +48,8 @@ class SongListManager @Inject constructor(
                 kotlinx.serialization.builtins.ListSerializer(UserSongList.serializer()),
                 jsonStr
             )
-            _lists.value = list
+            _lists.value = list.filter { it.id.isNotBlank() && it.id != "default" && it.id != "love" }
+                .distinctBy { it.id }
         } catch (_: Exception) {}
     }
 
@@ -62,12 +64,27 @@ class SongListManager @Inject constructor(
     }
 
     fun createList(name: String, source: String? = null, sourceListId: String? = null): UserSongList {
-        val id = "user_${System.currentTimeMillis()}"
+        val id = "user_${UUID.randomUUID()}"
         val list = UserSongList(id, name, source, sourceListId)
         _lists.value = _lists.value + list
         saveLists()
         bumpSongs()
         return list
+    }
+
+    /** Merge an imported user list under its stable backup ID. */
+    fun importList(id: String, name: String, songs: List<MusicInfo>) {
+        if (id.isBlank() || id == "default" || id == "love") return
+        val existing = getSongs(id)
+        val existingIds = existing.mapTo(mutableSetOf()) { it.id }
+        val added = songs.filter { existingIds.add(it.id) }
+        if (added.isNotEmpty()) saveSongs(id, existing + added)
+        val lists = _lists.value
+        if (lists.none { it.id == id }) {
+            _lists.value = lists + UserSongList(id, name.ifBlank { "Imported" })
+            saveLists()
+        }
+        if (added.isNotEmpty()) bumpSongs()
     }
 
     fun deleteList(id: String) {

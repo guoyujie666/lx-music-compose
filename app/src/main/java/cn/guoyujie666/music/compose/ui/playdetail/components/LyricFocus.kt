@@ -1,7 +1,7 @@
 package cn.guoyujie666.music.compose.ui.playdetail.components
 
 import kotlin.math.abs
-import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 internal enum class LyricFocusTier(val blurDp: Float, val opacity: Float) {
     CURRENT(0f, 1f),
@@ -25,8 +25,15 @@ internal fun lyricFocusTier(index: Int, focusIndex: Int, browsing: Boolean = fal
     }
 }
 
-internal fun lyricPreviewProgress(index: Int, lineCount: Int): Float =
-    if (lineCount < 2) 0f else index.coerceIn(0, lineCount - 1).toFloat() / (lineCount - 1)
+internal data class LyricGuideAnchor(val index: Int, val centerY: Float, val timeMs: Long)
 
-internal fun lyricPreviewIndex(progress: Float, lineCount: Int): Int =
-    if (lineCount < 2) 0 else (progress.coerceIn(0f, 1f) * (lineCount - 1)).roundToInt()
+internal data class LyricSeekPreview(val focusIndex: Int, val timeMs: Long)
+
+internal fun lyricSeekPreview(y: Float, before: LyricGuideAnchor?, after: LyricGuideAnchor?): LyricSeekPreview? {
+    val start = before ?: after ?: return null
+    val end = after ?: start
+    val distance = end.centerY - start.centerY
+    val fraction = if (distance > 0) ((y - start.centerY) / distance).coerceIn(0f, 1f) else 0f
+    val time = start.timeMs + ((end.timeMs - start.timeMs) * fraction.toDouble()).roundToLong()
+    return LyricSeekPreview(if (fraction < 0.5f) start.index else end.index, time)
+}

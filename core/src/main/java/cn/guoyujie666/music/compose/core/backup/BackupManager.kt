@@ -173,7 +173,9 @@ class BackupManager @Inject constructor(
      * Unified import: reads the file once and extracts both settings and lists.
      * Handles all known types (playList_v2, setting_v2, allData_v2, and legacy).
      */
-    fun importAll(uri: Uri): Pair<AppSetting?, BackupImportResult?> {
+    fun importAll(uri: Uri): Pair<AppSetting?, BackupImportResult?> = importBackup(uri)
+
+    private fun importBackup(uri: Uri, singleListDestination: String? = null): Pair<AppSetting?, BackupImportResult?> {
         return try {
             val root = readAndParseRoot(uri) ?: return Pair(null, null)
             val type = root["type"]?.jsonPrimitive?.content ?: return Pair(null, null)
@@ -192,9 +194,9 @@ class BackupManager @Inject constructor(
                     if (dataObj != null) settings = json.decodeAppSettings(dataObj)
                     lists = importAllDataV2Lists(root)
                 }
-                "playListPart_v2" -> lists = importPlayListPartV2(root)
+                "playListPart_v2" -> lists = importPlayListPartV2(root, singleListDestination)
                 "playList", "allData" -> lists = importPlayListV1(root)
-                "playListPart" -> lists = importPlayListPartV1(root)
+                "playListPart" -> lists = importPlayListPartV1(root, singleListDestination)
                 else -> Log.w("BackupManager", "Unknown backup type: $type")
             }
 
@@ -205,8 +207,9 @@ class BackupManager @Inject constructor(
         }
     }
 
-    /** Import only lists (legacy method — prefer importAll to avoid double-read). */
-    fun importLists(uri: Uri): BackupImportResult? = importAll(uri).second
+    /** A single-list file can be merged into the selected list. Full backups keep their list IDs. */
+    fun importLists(uri: Uri, singleListDestination: String? = null): BackupImportResult? =
+        importBackup(uri, singleListDestination).second
 
     /** allData_v2 has playList under "playList" key, not "data". */
     private fun importAllDataV2Lists(root: JsonObject): BackupImportResult {
@@ -265,23 +268,11 @@ class BackupManager @Inject constructor(
         return BackupImportResult(count, defaultSongs, loveSongs, userLists)
     }
 
-    private fun importPlayListPartV2(root: JsonObject): BackupImportResult {
+    private fun importPlayListPartV2(root: JsonObject, destination: String?): BackupImportResult {
         val dataEl = root["data"] ?: return BackupImportResult(0)
         val entry = json.decodeFromJsonElement(BackupListEntry.serializer(), dataEl)
         val songs = entry.list.mapNotNull { it.toMusicInfo() }
-        if (songs.isEmpty()) return BackupImportResult(0)
-
-        when (entry.id) {
-            "default" -> return BackupImportResult(1, defaultListSongs = songs)
-            "love" -> {
-                mergeOrSetSongs("love", songs)
-                return BackupImportResult(1, loveListSongs = songs)
-            }
-            else -> {
-                mergeOrSetUserSongs(entry.id, entry.name, songs)
-                return BackupImportResult(1, importedUserLists = listOf(entry.id to songs))
-            }
-        }
+        return importSingleList(entry.id, entry.name, songs, destination)
     }
 
     private fun importPlayListV1(root: JsonObject): BackupImportResult {
@@ -311,46 +302,43 @@ class BackupManager @Inject constructor(
         return BackupImportResult(count, defaultSongs, loveSongs, userLists)
     }
 
-    private fun importPlayListPartV1(root: JsonObject): BackupImportResult {
+    private fun importPlayListPartV1(root: JsonObject, destination: String?): BackupImportResult {
         val obj = root["data"]?.jsonObject ?: return BackupImportResult(0)
         val songs = obj["list"]?.jsonArray?.mapNotNull { it.toMusicInfoV1() } ?: return BackupImportResult(0)
-        if (songs.isEmpty()) return BackupImportResult(0)
         val id = obj["id"]?.jsonPrimitive?.content ?: return BackupImportResult(0)
         val name = obj["name"]?.jsonPrimitive?.content ?: id
 
-        when (id) {
-            "default" -> return BackupImportResult(1, defaultListSongs = songs)
+        return importSingleList(id, name, songs, destination)
+    }
+
+    private fun importSingleList(id: String, name: String, songs: List<MusicInfo>, destination: String?): BackupImportResult {
+        if (songs.isEmpty()) return BackupImportResult(0)
+        val targetId = destination ?: id
+        return when (targetId) {
+            "default" -> BackupImportResult(1, defaultListSongs = songs)
             "love" -> {
-                mergeOrSetSongs("love", songs)
-                return BackupImportResult(1, loveListSongs = songs)
+                mergeOrSetSongs(targetId, songs)
+                BackupImportResult(1, loveListSongs = songs)
             }
             else -> {
-                mergeOrSetUserSongs(id, name, songs)
-                return BackupImportResult(1, importedUserLists = listOf(id to songs))
+                if (destination == null) mergeOrSetUserSongs(targetId, name, songs)
+                else mergeOrSetSongs(targetId, songs)
+                BackupImportResult(1, importedUserLists = listOf(targetId to songs))
             }
         }
     }
 
     private fun mergeOrSetSongs(listId: String, songs: List<MusicInfo>) {
         val current = songListManager.getSongs(listId)
-        val existingIds = current.map { it.id }.toSet()
-        val toAdd = songs.filter { it.id !in existingIds }
+        val existingIds = current.mapTo(mutableSetOf()) { it.id }
+        val toAdd = songs.filter { existingIds.add(it.id) }
         if (toAdd.isNotEmpty()) {
-            songListManager.saveSongs(listId, current + toAdd)
+            songListManager.setSongs(listId, current + toAdd)
         }
     }
 
     private fun mergeOrSetUserSongs(id: String, name: String, songs: List<MusicInfo>) {
-        val existing = songListManager.lists.value.find { it.id == id }
-        if (existing != null) {
-            val current = songListManager.getSongs(existing.id)
-            val existingIds = current.map { it.id }.toSet()
-            val toAdd = songs.filter { it.id !in existingIds }
-            songListManager.saveSongs(existing.id, current + toAdd)
-        } else {
-            val list = songListManager.createList(name.ifEmpty { "Imported" })
-            songListManager.saveSongs(list.id, songs)
-        }
+        songListManager.importList(id, name, songs)
     }
 
     // ── Settings import ───────────────────────────────────────────

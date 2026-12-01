@@ -15,25 +15,28 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.songlist.UserSongList
@@ -58,9 +61,11 @@ fun AddToPlaylistDialog(
     var showCreateDialog by remember { mutableStateOf(false) }
 
     if (showCreateDialog) {
-        CreatePlaylistDialog(
+        PlaylistNameDialog(
+            title = t("new_playlist"),
+            confirmLabel = t("create"),
             onDismiss = { showCreateDialog = false },
-            onCreate = { name ->
+            onConfirm = { name ->
                 onCreateList(name)
                 showCreateDialog = false
             }
@@ -142,33 +147,40 @@ private fun PlaylistItemButton(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun CreatePlaylistDialog(
+internal fun PlaylistNameDialog(
+    title: String,
+    confirmLabel: String,
     onDismiss: () -> Unit,
-    onCreate: (String) -> Unit
+    onConfirm: (String) -> Unit,
+    initialName: String = "",
+    maxLength: Int? = null,
 ) {
-    var name by remember { mutableStateOf("") }
+    var name by rememberSaveable(initialName) { mutableStateOf(initialName) }
+    fun submit() {
+        val trimmed = name.trim()
+        if (trimmed.isNotEmpty()) onConfirm(trimmed)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(t("new_playlist")) },
+        title = { Text(title) },
         text = {
-            OutlinedTextField(
+            ExpressiveFormField(
                 value = name,
-                onValueChange = { name = it },
-                label = { Text(t("playlist_name")) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                onValueChange = { if (maxLength == null || it.length <= maxLength) name = it },
+                label = t("playlist_name"),
+                placeholder = "—",
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
             )
         },
         confirmButton = {
-            TextButton(
-                onClick = { if (name.isNotBlank()) onCreate(name.trim()) },
-                enabled = name.isNotBlank()
-            ) { Text(t("create")) }
+            Button(onClick = ::submit, enabled = name.isNotBlank(), shapes = ButtonDefaults.shapes()) {
+                Text(confirmLabel)
+            }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(t("cancel")) }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("cancel")) } },
     )
 }

@@ -1,63 +1,79 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class,
+)
 
 package cn.guoyujie666.music.compose.ui.songlistdetail
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.guoyujie666.music.compose.core.model.MusicInfo
-import cn.guoyujie666.music.compose.ui.i18n.t
 import cn.guoyujie666.music.compose.ui.common.AddToPlaylistDialog
 import cn.guoyujie666.music.compose.ui.common.AppBarBackButton
+import cn.guoyujie666.music.compose.ui.common.AppLoadingIndicator
+import cn.guoyujie666.music.compose.ui.common.ExpressivePullToRefreshBox
+import cn.guoyujie666.music.compose.ui.common.OnlineSongRow
+import cn.guoyujie666.music.compose.ui.common.PlaylistArtwork
 import cn.guoyujie666.music.compose.ui.common.appBarSurfaceColors
-import cn.guoyujie666.music.compose.ui.common.ListStatus
-import cn.guoyujie666.music.compose.ui.common.MusicList
+import cn.guoyujie666.music.compose.ui.common.playlistPlayCount
+import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
+import cn.guoyujie666.music.compose.ui.home.viewmodel.SettingsViewModel
 import cn.guoyujie666.music.compose.ui.home.viewmodel.UserListViewModel
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
+import cn.guoyujie666.music.compose.ui.i18n.t
+import kotlinx.coroutines.flow.first
 
 @Composable
 fun SonglistDetailScreen(
@@ -65,174 +81,276 @@ fun SonglistDetailScreen(
     source: String = "",
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
-    viewModel: SonglistDetailViewModel = hiltViewModel()
+    viewModel: SonglistDetailViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.state.collectAsState()
-    val playerVM: cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel = hiltViewModel()
-    val settingsVM: cn.guoyujie666.music.compose.ui.home.viewmodel.SettingsViewModel = hiltViewModel()
-    val settings by settingsVM.settings.collectAsState()
-    val userListVM: UserListViewModel = hiltViewModel()
-    val userLists by userListVM.userLists.collectAsState()
-    var showAddToDialog by remember { mutableStateOf(false) }
-    var pendingAddToSong by remember { mutableStateOf<MusicInfo?>(null) }
-    var descExpanded by remember { mutableStateOf(false) }
-
-    LaunchedEffect(listId, source) {
-        viewModel.load(listId, source)
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val player: PlayerViewModel = hiltViewModel()
+    val library: UserListViewModel = hiltViewModel()
+    val settingsViewModel: SettingsViewModel = hiltViewModel()
+    val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val current by player.currentMusicInfo.collectAsStateWithLifecycle()
+    val userLists by library.userLists.collectAsStateWithLifecycle()
+    var pendingSong by remember(listId, source) { mutableStateOf<MusicInfo?>(null) }
+    var removeCollectionId by rememberSaveable(listId, source) { mutableStateOf<String?>(null) }
+    val collectionId = state.listId.collectionKey(state.source)
+    val collection = userLists.firstOrNull {
+        collectionId.isNotBlank() && it.source.orEmpty() == state.source &&
+            it.sourceListId?.collectionKey(state.source) == collectionId
     }
+    val title = t("playlist_detail")
+    val playlistName = state.name.ifBlank { t("songlist") }
+    val playbackId = "songlist:${state.source}:${state.listId}"
+    LaunchedEffect(listId, source) { viewModel.load(listId, source) }
 
     Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             TopAppBar(
-                title = { Text("歌单详情", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { AppBarBackButton(onBack) },
                 colors = appBarSurfaceColors(),
             )
-
-            if (state.isLoading && state.songs.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            } else {
-                Column(
-                    Modifier
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp)
-                ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                        Box(
-                            Modifier.size(120.dp).clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (state.pic != null) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(LocalContext.current).data(state.pic).crossfade(true).build(),
-                                    contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Box(
+                Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                key(listId, source) {
+                    SongListDetailContent(
+                        state = state,
+                        current = current?.musicInfo,
+                        showAlbum = settings.listIsShowAlbumName,
+                        showDuration = settings.listIsShowInterval,
+                        useAlias = settings.sourceNameType == "alias",
+                        collected = collection != null,
+                        onPlayAll = { player.playList(playbackId, state.songs, 0) },
+                        onCollect = {
+                            if (collection != null) {
+                                removeCollectionId = collection.id
                             } else {
-                                Text("🎵", style = MaterialTheme.typography.displaySmall)
-                            }
-                        }
-                        Spacer(Modifier.width(16.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(state.name.ifEmpty { "Song List" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(4.dp))
-                            if (state.author.isNotEmpty()) {
-                                Text(state.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(Modifier.height(2.dp))
-                            }
-                            Text(formatPlayCount(state.playCount), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (state.desc.isNotEmpty()) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    state.desc,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = if (descExpanded) Int.MAX_VALUE else 3,
-                                    overflow = TextOverflow.Ellipsis
+                                val list = library.createList(
+                                    name = playlistName,
+                                    source = state.source.ifBlank { null },
+                                    sourceListId = state.listId,
                                 )
-                                if (state.desc.length > 50) {
-                                    Text(
-                                        if (descExpanded) "收起" else "展开",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.clickable { descExpanded = !descExpanded }
-                                    )
-                                }
+                                library.setSongs(list.id, state.songs.distinctBy(MusicInfo::id))
                             }
-                        }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    // Check if this songlist is already collected (exists in user lists)
-                    val collectedList = userLists.find { it.name == state.name }
-                    Row(Modifier.fillMaxWidth()) {
-                        FilledTonalButton(onClick = {
-                                if (state.songs.isNotEmpty()) playerVM.playList("songlist:$source:$listId", state.songs, 0)
-                            }, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(t("play_all"))
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        FilledTonalButton(onClick = {
-                            val existing = userLists.find { it.name == state.name }
-                            if (existing != null) {
-                                userListVM.deleteList(existing.id)
-                            } else {
-                                val list = userListVM.createList(
-                                    state.name.ifEmpty { "歌单" },
-                                    source = source.ifBlank { null },
-                                    sourceListId = listId.ifBlank { null }
-                                )
-                                state.songs.forEach { userListVM.addSong(list.id, it) }
-                            }
-                        }, modifier = Modifier.weight(1f)) {
-                            Icon(
-                                if (collectedList != null) Icons.Filled.Favorite else Icons.Default.FavoriteBorder,
-                                null, Modifier.size(20.dp),
-                                tint = if (collectedList != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(t("collect"), color = if (collectedList != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-
-                    Text(t("songs_count_unit", "n" to "${state.songs.size}"), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp))
-                    if (state.error != null && state.songs.isEmpty()) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(32.dp)) {
-                            Text("Load failed", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
-                            Text(state.error ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-
-                // Song list — fills remaining space, scrolls independently
-                if (state.songs.isNotEmpty() || state.isRefreshing) {
-                    MusicList(
-                        musicList = state.songs, status = if (state.isRefreshing) ListStatus.REFRESHING else ListStatus.IDLE,
-                        onRefresh = { viewModel.refresh() }, onLoadMore = { viewModel.loadMore() },
-                        onPlay = { song ->
-                            val index = state.songs.indexOfFirst { it.id == song.id && it.source == song.source }
-                            if (index >= 0) playerVM.playInList("songlist:$source:$listId", state.songs, index)
-                        }, showSource = false, showAction = true,
-                        showAlbumName = settings.listIsShowAlbumName,
-                        showInterval = settings.listIsShowInterval,
-                        onPlayLater = { playerVM.addToTempPlayList(it) },
-                        onAddTo = { pendingAddToSong = it; showAddToDialog = true },
-                        modifier = Modifier.weight(1f, fill = true))
+                        },
+                        onPlay = { index -> player.playInList(playbackId, state.songs, index) },
+                        onPlayLater = { player.addToTempPlayList(it) },
+                        onAdd = { pendingSong = it },
+                        onRefresh = viewModel::refresh,
+                        onLoadMore = viewModel::loadMore,
+                        onRetry = viewModel::retry,
+                        modifier = Modifier.widthIn(max = 820.dp).fillMaxSize(),
+                    )
                 }
             }
         }
-        // ── Add to playlist dialog ──────────────────────────────
-        if (showAddToDialog && pendingAddToSong != null) {
-            AddToPlaylistDialog(
-                song = pendingAddToSong!!,
-                userLists = userLists,
-                songCounts = mapOf(
-                    "default" to playerVM.getDefaultList().size,
-                    "love" to userListVM.getSongCount("love")
-                ) + userLists.associate { it.id to userListVM.getSongCount(it.id) },
-                onDismiss = { showAddToDialog = false; pendingAddToSong = null },
-                onAddToList = { listId ->
-                    val song = pendingAddToSong!!
-                    if (listId == "default") {
-                        playerVM.addToTempPlayList(song)
-                    } else if (listId == "love") {
-                        userListVM.addSong("love", song)
-                    } else {
-                        userListVM.addSong(listId, song)
-                    }
-                    showAddToDialog = false; pendingAddToSong = null
+    }
+
+    removeCollectionId?.let { id ->
+        val saved = userLists.firstOrNull { it.id == id }
+        if (saved != null) {
+            AlertDialog(
+                onDismissRequest = { removeCollectionId = null },
+                title = { Text(t("playlist_uncollect")) },
+                text = { Text(t("playlist_uncollect_message", "name" to saved.name)) },
+                confirmButton = {
+                    Button(onClick = { library.deleteList(id); removeCollectionId = null }) { Text(t("confirm")) }
                 },
-                onCreateList = { name -> userListVM.createList(name) }
+                dismissButton = { TextButton(onClick = { removeCollectionId = null }) { Text(t("cancel")) } },
             )
         }
-        } // Box
+    }
+    pendingSong?.let { song ->
+        AddToPlaylistDialog(
+            song = song,
+            userLists = userLists,
+            songCounts = mapOf("default" to player.getDefaultList().size, "love" to library.getSongCount("love")) +
+                userLists.associate { it.id to library.getSongCount(it.id) },
+            onDismiss = { pendingSong = null },
+            onAddToList = { id ->
+                if (id == "default") player.addToTempPlayList(song) else library.addSong(id, song)
+                pendingSong = null
+            },
+            onCreateList = { name -> library.createList(name) },
+        )
+    }
+}
+
+private fun String.collectionKey(source: String): String {
+    val id = parseSongListId(this)
+    return if (source == "kw") id.removePrefix("digest-8__") else id
+}
+
+@Composable
+private fun SongListDetailContent(
+    state: SongListDetailUiState,
+    current: MusicInfo?,
+    showAlbum: Boolean,
+    showDuration: Boolean,
+    useAlias: Boolean,
+    collected: Boolean,
+    onPlayAll: () -> Unit,
+    onCollect: () -> Unit,
+    onPlay: (Int) -> Unit,
+    onPlayLater: (MusicInfo) -> Unit,
+    onAdd: (MusicInfo) -> Unit,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.songs.size, state.canLoadMore, state.isLoading, state.isRefreshing, state.error) {
+        if (state.songs.isNotEmpty() && state.canLoadMore && !state.isLoading && !state.isRefreshing && state.error == null) {
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull { it.key is Int }?.key as? Int }
+                .first { it != null && it >= state.songs.size - 5 }
+            onLoadMore()
+        }
+    }
+    val bottomInset = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
+    ExpressivePullToRefreshBox(state.isRefreshing, onRefresh, modifier) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomInset + 16.dp),
+            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+        ) {
+            val showHeader = state.name.isNotBlank() || state.songs.isNotEmpty() ||
+                (state.listId.isNotBlank() && !state.isLoading && !state.isRefreshing && state.error == null)
+            if (showHeader) {
+                item(key = "playlist-header") {
+                    PlaylistHeader(state, useAlias, collected, onPlayAll, onCollect)
+                }
+                item(key = "tracks-heading") {
+                    Text(
+                        t("songs_count", "n" to maxOf(state.songs.size, state.total).toString()),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 6.dp).semantics { heading() },
+                    )
+                }
+            }
+            itemsIndexed(state.songs, key = { index, _ -> index }) { index, song ->
+                OnlineSongRow(
+                    song = song,
+                    index = index,
+                    count = state.songs.size,
+                    current = current?.id == song.id && current.source == song.source,
+                    showAlbum = showAlbum,
+                    showDuration = showDuration,
+                    onPlay = { onPlay(index) },
+                    onPlayLater = { onPlayLater(song) },
+                    onAdd = { onAdd(song) },
+                    leading = {
+                        Box(Modifier.widthIn(min = 32.dp), contentAlignment = Alignment.Center) {
+                            Text("${index + 1}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                )
+            }
+            if (state.songs.isEmpty() || state.error != null || (state.isLoading && !state.isRefreshing)) {
+                item(key = "playlist-status") {
+                    val initial = !showHeader && state.songs.isEmpty()
+                    val statusModifier = if (initial) Modifier.fillParentMaxSize() else Modifier.fillMaxWidth().padding(20.dp)
+                    Box(statusModifier, contentAlignment = Alignment.Center) {
+                        when {
+                            state.isRefreshing -> Unit
+                            state.isLoading || (state.listId.isBlank() && state.error == null) -> AppLoadingIndicator()
+                            state.error != null -> Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(t("load_failed"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                FilledTonalButton(onClick = onRetry) { Text(t("retry")) }
+                            }
+                            else -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = MaterialTheme.colorScheme.primary)
+                                Text(t("no_songs"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun formatPlayCount(count: Long): String = when {
-    count >= 100_000_000L -> t("play_count_yi", "n" to "%.1f".format(count / 100_000_000.0))
-    count >= 10_000L -> t("play_count_wan", "n" to "%.1f".format(count / 10_000.0))
-    else -> t("play_count", "n" to "$count")
+private fun PlaylistHeader(
+    state: SongListDetailUiState,
+    useAlias: Boolean,
+    collected: Boolean,
+    onPlayAll: () -> Unit,
+    onCollect: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    var expanded by rememberSaveable(state.listId, state.source) { mutableStateOf(false) }
+    var descriptionOverflows by remember(state.desc) { mutableStateOf(false) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = colors.primaryContainer,
+        contentColor = colors.onPrimaryContainer,
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                PlaylistArtwork(state.pic, Modifier.size(88.dp).clip(MaterialTheme.shapes.large))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        state.name.ifBlank { t("songlist") },
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (state.author.isNotBlank()) {
+                        Text(state.author, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    val platform = state.source.takeIf { it.isNotBlank() }?.let { t(if (useAlias) "source_alias_$it" else "src_$it") }
+                    val plays = state.playCount.takeIf { it > 0 }?.let { t("play_count", "n" to playlistPlayCount(it)) }
+                    val metadata = listOfNotNull(platform, plays).joinToString(" · ")
+                    if (metadata.isNotEmpty()) Text(metadata, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            if (state.desc.isNotBlank()) {
+                Column {
+                    Text(
+                        state.desc,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = if (expanded) Int.MAX_VALUE else 3,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { if (!expanded) descriptionOverflows = it.hasVisualOverflow },
+                    )
+                    if (expanded || descriptionOverflows) {
+                        TextButton(onClick = { expanded = !expanded }) {
+                            Text(t(if (expanded) "playlist_show_less" else "playlist_show_more"))
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onPlayAll,
+                    enabled = state.songs.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp))
+                    Text(t("play_all"), modifier = Modifier.padding(start = 6.dp))
+                }
+                FilledTonalIconToggleButton(
+                    checked = collected,
+                    onCheckedChange = { onCollect() },
+                    enabled = collected || state.songs.isNotEmpty() || state.name.isNotBlank(),
+                ) {
+                    Icon(
+                        if (collected) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        t(if (collected) "playlist_uncollect" else "collect"),
+                    )
+                }
+            }
+        }
+    }
 }

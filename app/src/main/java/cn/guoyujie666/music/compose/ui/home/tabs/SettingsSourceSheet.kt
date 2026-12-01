@@ -17,7 +17,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
@@ -33,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.guoyujie666.music.compose.ui.common.ExpressiveFormField
 import cn.guoyujie666.music.compose.ui.common.SettingsBottomSheet
 import cn.guoyujie666.music.compose.ui.modals.UserApiViewModel
 
@@ -121,14 +121,13 @@ private fun SourceUrlForm(onImport: (String) -> Unit) {
     val value = url.trim()
     val parsed = value.toUri()
     val valid = !parsed.host.isNullOrBlank() && (parsed.scheme == "https" || parsed.scheme == "http")
-    OutlinedTextField(
+    ExpressiveFormField(
         value = url,
         onValueChange = { url = it },
-        label = { Text("音源网址") },
-        supportingText = { Text("请输入以 https:// 或 http:// 开头的链接") },
-        singleLine = true,
+        label = "音源网址",
+        placeholder = "https://…",
+        supportingText = "请输入以 https:// 或 http:// 开头的链接",
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        modifier = Modifier.fillMaxWidth(),
     )
     FilledTonalButton(onClick = { onImport(value) }, enabled = valid, modifier = Modifier.fillMaxWidth()) {
         Text("导入")

@@ -7,6 +7,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,9 +15,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.WatchLater
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -38,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.ui.i18n.t
 
 /**
@@ -116,13 +125,7 @@ fun MusicListItem(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // Pick highest available quality (matches RN useQualityTag priority chain)
-            val qualityOrder = mapOf("flac24bit" to 4, "flac" to 3, "ape" to 3, "wav" to 3, "320k" to 2)
-            val qualityType = if (showQuality && musicInfo.meta is cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline)
-                (musicInfo.meta as cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline).qualitys
-                    .filter { it.type in qualityOrder }
-                    .maxByOrNull { qualityOrder[it.type]!! }?.type ?: ""
-            else ""
+            val qualityType = if (showQuality) musicInfo.highestQualityType() else ""
             val hasQuality = qualityType.isNotEmpty()
 
             // Row 1: song name + quality (when source IS shown, quality goes here)
@@ -220,11 +223,18 @@ fun MusicListItem(
     }
 }
 
+private val qualityOrder = mapOf("flac24bit" to 4, "flac" to 3, "ape" to 3, "wav" to 3, "320k" to 2)
+
+internal fun MusicInfo.highestQualityType(): String = (meta as? MusicInfoMetaOnline)?.qualitys
+    ?.filter { it.type in qualityOrder }
+    ?.maxByOrNull { qualityOrder.getValue(it.type) }
+    ?.type.orEmpty()
+
 // ── Quality badge (SQ / HQ / Hi-Res) ──────────────────────────
 // Labels ported from RN i18n: quality_lossless_24bit / quality_lossless / quality_high_quality
 
 @Composable
-fun QualityBadge(quality: String) {
+fun QualityBadge(quality: String, modifier: Modifier = Modifier) {
     val (label, color) = when (quality) {
         "flac24bit" -> "24bit" to Color(0xFFE91E63)   // pink — lossless 24bit
         "flac"      -> "SQ"    to Color(0xFFE91E63)   // pink — lossless
@@ -236,6 +246,7 @@ fun QualityBadge(quality: String) {
     if (label.isNotEmpty()) {
         Text(
             text = label,
+            modifier = modifier,
             style = MaterialTheme.typography.labelSmall,
             color = color,
             fontWeight = FontWeight.Bold
@@ -281,76 +292,78 @@ fun MusicActionMenu(
     onPlayLater: () -> Unit = {},
     onAddTo: () -> Unit = {},
     onCopyName: () -> Unit = {},
-    onSourceDetail: () -> Unit = {},
-    onDislike: () -> Unit = {},
+    onSourceDetail: (() -> Unit)? = {},
+    onDislike: (() -> Unit)? = {},
     onDelete: () -> Unit = {},
     onMoveTo: () -> Unit = {},
     onToggleSource: () -> Unit = {},
     showPlayLater: Boolean = true,
     showMyListActions: Boolean = false,
+    expressive: Boolean = showMyListActions,
 ) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    val items: @Composable ColumnScope.() -> Unit = {
         DropdownMenuItem(
             text = { Text(t("play")) },
             leadingIcon = { Icon(Icons.Filled.PlayArrow, null) },
-            onClick = onPlay
+            onClick = onPlay,
         )
         if (showPlayLater) {
             DropdownMenuItem(
                 text = { Text(t("play_later")) },
-                leadingIcon = { Icon(Icons.Filled.PlayArrow, null) },
-                onClick = onPlayLater
+                leadingIcon = { Icon(Icons.Rounded.WatchLater, null) },
+                onClick = onPlayLater,
             )
         }
-        HorizontalDivider()
+        if (!expressive) HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text(t("add_to")) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
+            onClick = onAddTo,
+        )
         if (showMyListActions) {
-            DropdownMenuItem(
-                text = { Text(t("add_to")) },
-                leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
-                onClick = onAddTo
-            )
             DropdownMenuItem(
                 text = { Text(t("move_to")) },
-                leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
-                onClick = onMoveTo ?: {}
+                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, null) },
+                onClick = onMoveTo,
             )
-        } else {
-            DropdownMenuItem(
-                text = { Text(t("add_to")) },
-                leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
-                onClick = onAddTo
-            )
-        }
-        HorizontalDivider()
-        if (showMyListActions) {
             DropdownMenuItem(
                 text = { Text(t("toggle_source")) },
-                leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
-                onClick = onToggleSource
+                leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
+                onClick = onToggleSource,
             )
+        } else if (!expressive) {
+            HorizontalDivider()
         }
         DropdownMenuItem(
             text = { Text(t("copy_name")) },
-            leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
-            onClick = onCopyName
+            leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+            onClick = onCopyName,
         )
-        DropdownMenuItem(
-            text = { Text(t("source_detail")) },
-            leadingIcon = { Icon(Icons.Filled.PlayArrow, null) },
-            onClick = onSourceDetail
-        )
-        if (showMyListActions) {
+        if (onSourceDetail != null) {
             DropdownMenuItem(
-                text = { Text(t("delete"), color = MaterialTheme.colorScheme.error) },
-                leadingIcon = { Icon(Icons.Filled.ContentCopy, null, tint = MaterialTheme.colorScheme.error) },
-                onClick = onDelete
-            )
-        } else {
-            DropdownMenuItem(
-                text = { Text(t("dislike")) },
-                leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
-                onClick = onDislike
+                text = { Text(t("source_detail")) },
+                leadingIcon = { Icon(Icons.Filled.Info, null) },
+                onClick = onSourceDetail,
             )
         }
+        if (showMyListActions) {
+            val error = MaterialTheme.colorScheme.error
+            DropdownMenuItem(
+                text = { Text(t("delete"), color = error) },
+                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = error) },
+                onClick = onDelete,
+            )
+        } else if (onDislike != null) {
+            DropdownMenuItem(
+                text = { Text(t("dislike")) },
+                leadingIcon = { Icon(Icons.Rounded.Block, null) },
+                onClick = onDislike,
+            )
+        }
+    }
+    if (expressive) {
+        ExpressiveActionMenu(expanded, onDismiss, content = items)
+    } else {
+        DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, content = items)
     }
 }

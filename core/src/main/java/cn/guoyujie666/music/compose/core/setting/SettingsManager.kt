@@ -298,6 +298,16 @@ class SettingsManager @Inject constructor(
         prefs[KEY_HORIZONTAL_BACK] = settings.horizontalBackEnabled
     }
 
+    suspend fun updateSearchSource(source: String) {
+        context.dataStore.edit { it[KEY_SEARCH_SOURCE] = source }
+    }
+
+    suspend fun updateSearchHistory(transform: (String) -> String) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_SEARCH_HISTORY_LIST] = transform(prefs[KEY_SEARCH_HISTORY_LIST].orEmpty())
+        }
+    }
+
     /** Appearance and gesture preferences use independent transactions. */
     suspend fun updateSettings(update: AppSetting) = context.dataStore.edit { prefs ->
         writeSettings(prefs, update)

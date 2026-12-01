@@ -32,12 +32,27 @@ class LyricFocusTest {
         assertEquals(LyricFocusTier.CURRENT, lyricFocusTier(180, 2, browsing = true))
     }
 
-    @Test fun previewMovesRelativeToCurrentLineAndClampsAtTheEnds() {
-        val start = lyricPreviewProgress(37, 140)
-        assertEquals(37, lyricPreviewIndex(start, 140))
-        assertEquals(0, lyricPreviewIndex(start - 2f, 140))
-        assertEquals(139, lyricPreviewIndex(start + 2f, 140))
-        assertEquals(0, lyricPreviewIndex(1f, 1))
-        assertEquals(0f, lyricPreviewProgress(0, 0), 0f)
+    @Test fun guideInterpolatesTimeWithoutSnappingToEitherRow() {
+        val first = LyricGuideAnchor(3, 80f, 12_000)
+        val second = LyricGuideAnchor(4, 160f, 16_000)
+
+        assertEquals(LyricSeekPreview(3, 12_500), lyricSeekPreview(90f, first, second))
+        assertEquals(LyricSeekPreview(4, 15_000), lyricSeekPreview(140f, first, second))
+    }
+
+    @Test fun guideUsesEndpointWithOnlyOneVisibleNeighbor() {
+        val row = LyricGuideAnchor(5, 110f, 21_000)
+
+        assertEquals(LyricSeekPreview(5, 21_000), lyricSeekPreview(10f, null, row))
+        assertEquals(LyricSeekPreview(5, 21_000), lyricSeekPreview(250f, row, null))
+        assertEquals(null, lyricSeekPreview(100f, null, null))
+    }
+
+    @Test fun identicalTimestampsKeepSeparateFocusRows() {
+        val first = LyricGuideAnchor(5, 80f, 21_000)
+        val second = LyricGuideAnchor(6, 160f, 21_000)
+
+        assertEquals(LyricSeekPreview(5, 21_000), lyricSeekPreview(90f, first, second))
+        assertEquals(LyricSeekPreview(6, 21_000), lyricSeekPreview(150f, first, second))
     }
 }
