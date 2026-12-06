@@ -8,11 +8,13 @@ import cn.guoyujie666.music.compose.core.music.AggregateSearch
 import cn.guoyujie666.music.compose.core.songlist.SongListManager
 import cn.guoyujie666.music.compose.core.songlist.UserSongList
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -46,10 +48,24 @@ class UserListViewModel @Inject constructor(
      * Search for a song across all sources for the "切换音源" feature.
      * Returns results grouped by source ID.
      */
-    suspend fun searchForToggleSource(name: String, singer: String): List<Pair<String, List<MusicInfo>>> =
-        aggregateSearch.allSources.filter { it.isEnabled }.map { src ->
-            src.sourceId to (src.searchMusic("$name $singer", 1, 20).getOrElse { cn.guoyujie666.music.compose.core.music.SearchResult() }.list)
-        }.filter { it.second.isNotEmpty() }
+    suspend fun searchForToggleSource(name: String, singer: String): Result<List<Pair<String, List<MusicInfo>>>> =
+        withContext(Dispatchers.IO) {
+            val searches = aggregateSearch.allSources.filter { it.isEnabled }.map { source ->
+                val result = source.searchMusic("$name $singer", 1, 20)
+                val failure = result.exceptionOrNull()
+                if (failure is CancellationException) throw failure
+                source.sourceId to result
+            }
+            val firstFailure = searches.firstOrNull()?.second?.exceptionOrNull()
+            if (firstFailure != null && searches.all { it.second.isFailure }) {
+                Result.failure(firstFailure)
+            } else {
+                Result.success(searches.mapNotNull { (source, result) ->
+                    val songs = result.getOrNull()?.list.orEmpty()
+                    songs.takeIf { it.isNotEmpty() }?.let { source to it }
+                })
+            }
+        }
 
     /**
      * Replace a song in the list with one from a different source.

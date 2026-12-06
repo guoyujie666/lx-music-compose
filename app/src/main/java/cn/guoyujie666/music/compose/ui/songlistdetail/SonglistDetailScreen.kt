@@ -285,8 +285,6 @@ private fun PlaylistHeader(
     onCollect: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    var expanded by rememberSaveable(state.listId, state.source) { mutableStateOf(false) }
-    var descriptionOverflows by remember(state.desc) { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -314,22 +312,7 @@ private fun PlaylistHeader(
                     if (metadata.isNotEmpty()) Text(metadata, style = MaterialTheme.typography.labelMedium)
                 }
             }
-            if (state.desc.isNotBlank()) {
-                Column {
-                    Text(
-                        state.desc,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = if (expanded) Int.MAX_VALUE else 3,
-                        overflow = TextOverflow.Ellipsis,
-                        onTextLayout = { if (!expanded) descriptionOverflows = it.hasVisualOverflow },
-                    )
-                    if (expanded || descriptionOverflows) {
-                        TextButton(onClick = { expanded = !expanded }) {
-                            Text(t(if (expanded) "playlist_show_less" else "playlist_show_more"))
-                        }
-                    }
-                }
-            }
+            PlaylistDescription(state.desc)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onPlayAll,

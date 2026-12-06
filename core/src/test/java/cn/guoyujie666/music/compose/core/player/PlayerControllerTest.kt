@@ -143,6 +143,7 @@ class PlayerControllerTest {
             detectedDuration = 0L
         }
         every { manager.seekTo(any()) } answers { position = firstArg() }
+        coEvery { manager.validateAudioCache(any()) } returns true
         every { manager.playUrl(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             val load = Load(
                 url = arg(0),
@@ -164,6 +165,56 @@ class PlayerControllerTest {
         // Each test destroys inside runTest so its progress ticker cannot keep runTest alive.
         Dispatchers.resetMain()
         unmockkAll()
+    }
+
+    @Test
+    fun completeAudioCacheReusesItsUrlWithoutResolvingAgain() = regression {
+        val prefsKey = "@url__${a.id}_${AppSetting().playQuality}"
+        val oldUrl = "https://audio.test/cached"
+        cachedState[prefsKey] = oldUrl
+        val checked = mutableListOf<String>()
+        coEvery { manager.validateAudioCache(any()) } coAnswers {
+            checked += firstArg<String>()
+            true
+        }
+        coEvery { source.getMusicUrl(any(), any()) } coAnswers { error("Should use the complete cache") }
+        createController()
+
+        controller.playInList("main", listOf(a), 0)
+        runCurrent()
+
+        assertEquals(oldUrl, loads.single().url)
+        assertEquals(listOf(oldUrl), checked)
+    }
+
+    @Test
+    fun incompleteAudioCacheWaitsForARefreshedUrlAndKeepsPendingSeek() = regression {
+        val prefsKey = "@url__${a.id}_${AppSetting().playQuality}"
+        val oldUrl = "https://audio.test/expired"
+        val newUrl = "https://audio.test/refreshed"
+        cachedState[prefsKey] = oldUrl
+        val checked = mutableListOf<String>()
+        coEvery { manager.validateAudioCache(any()) } coAnswers {
+            val url = firstArg<String>()
+            checked += url
+            url != oldUrl
+        }
+        val gate = urlGate()
+        coEvery { source.getMusicUrl(a, any()) } coAnswers { gate.await() }
+        createController()
+
+        controller.playInList("main", listOf(a), 0)
+        runCurrent()
+        assertTrue(loads.isEmpty())
+        assertNull(cachedState[prefsKey])
+        controller.seekTo(65_000)
+        gate.complete(Result.success(newUrl))
+        runCurrent()
+
+        assertEquals(newUrl, loads.single().url)
+        assertEquals(65_000L, loads.single().startPositionMs)
+        assertEquals(newUrl, cachedState[prefsKey])
+        assertEquals(listOf(oldUrl, newUrl), checked)
     }
 
     @Test

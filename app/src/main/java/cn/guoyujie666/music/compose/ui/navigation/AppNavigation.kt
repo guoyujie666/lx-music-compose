@@ -99,8 +99,8 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
                     SonglistDetailScreen(listId = key.listId, source = key.source, onBack = onBack)
                 }
 
-                entry<CommentRoute> {
-                    CommentScreen(musicInfo = null, onBack = { navigator.goBack() })
+                entry<CommentRoute>(metadata = mapOf(MIUIX_PAGE_SLIDE to true)) {
+                    CommentScreen(onBack = onBack)
                 }
 
                 entry<SettingsDetailRoute>(metadata = mapOf(MIUIX_PAGE_SLIDE to true)) { key ->
