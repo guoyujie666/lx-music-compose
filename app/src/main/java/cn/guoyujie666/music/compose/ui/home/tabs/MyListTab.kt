@@ -44,7 +44,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -58,7 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import cn.guoyujie666.music.compose.core.model.MusicInfo
-import cn.guoyujie666.music.compose.ui.common.MusicToggleDialog
+import cn.guoyujie666.music.compose.ui.common.MusicToggleSheet
 import cn.guoyujie666.music.compose.ui.common.PlaylistNameDialog
 import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
 import cn.guoyujie666.music.compose.ui.home.viewmodel.SettingsViewModel
@@ -692,11 +691,9 @@ fun MyListTab(modifier: Modifier = Modifier, isActivePage: Boolean = true) {
         )
     }
 
-    // ── Toggle source dialog ──────────────────────────────────────
     if (showToggleSourceDialog && pendingSong != null) {
         val song = pendingSong!!
-        val scope = rememberCoroutineScope()
-        MusicToggleDialog(
+        MusicToggleSheet(
             song = song,
             allSongs = allSongs,
             onDismiss = { showToggleSourceDialog = false; pendingSong = null },
@@ -715,14 +712,7 @@ fun MyListTab(modifier: Modifier = Modifier, isActivePage: Boolean = true) {
                 }
                 refreshTick++
             },
-            searchMusic = { name: String, singer: String, onResult: (List<Pair<String, List<MusicInfo>>>) -> Unit ->
-                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    val results = userListVM.searchForToggleSource(name, singer)
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        onResult(results)
-                    }
-                }
-            }
+            searchMusic = userListVM::searchForToggleSource,
         )
     }
 }

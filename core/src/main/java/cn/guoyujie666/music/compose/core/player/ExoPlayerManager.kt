@@ -29,7 +29,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 @Singleton
 class ExoPlayerManager @Inject constructor(
@@ -55,7 +57,13 @@ class ExoPlayerManager @Inject constructor(
             ))
         CacheDataSource.Factory()
             .setCache(cache)
-            .setUpstreamDataSourceFactory(httpFactory)
+            .setUpstreamDataSourceFactory { LengthCheckedAudioDataSource(httpFactory.createDataSource()) }
+    }
+
+    /** ProgressiveMediaSource uses the URI string as its cache key; no custom key is set. */
+    internal suspend fun validateAudioCache(url: String): Boolean {
+        if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) return true
+        return withContext(Dispatchers.IO) { validatePlaybackCache(cache, url) }
     }
 
     private val preparationLock = PlaybackPreparationLock {

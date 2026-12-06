@@ -855,8 +855,15 @@ class PlayerController @Inject constructor(
                         ?: aggregateSearch.getSource(musicInfo.source)
                 }
 
-                // Check music URL cache first
-                var url = getCachedUrl(musicInfo.id, s.playQuality)
+                // A saved URL may have expired. Reuse it only when its bytes can be read offline.
+                val cachedUrl = getCachedUrl(musicInfo.id, s.playQuality)
+                var url = cachedUrl
+                if (url.isNotEmpty() && !exoPlayerManager.validateAudioCache(url)) {
+                    currentCoroutineContext().ensureActive()
+                    if (requestId != playbackRequestId) return@launch
+                    cachePrefs.edit().remove(urlCacheKey(musicInfo.id, s.playQuality)).apply()
+                    url = ""
+                }
                 // Try the selected source if no cache
                 if (url.isEmpty()) url = selectedSource?.getMusicUrl(musicInfo, s.playQuality)?.getOrNull() ?: ""
 
@@ -879,6 +886,8 @@ class PlayerController @Inject constructor(
                     }
                 }
 
+                // A fresh link can point at a resource already cached by another playback.
+                if (url.isNotEmpty() && url != cachedUrl) exoPlayerManager.validateAudioCache(url)
                 currentCoroutineContext().ensureActive()
                 if (requestId != playbackRequestId) return@launch
                 if (url.isNotEmpty()) {
@@ -1274,12 +1283,14 @@ class PlayerController @Inject constructor(
     // ── Cache helpers ──────────────────────────────────────────
     private val cachePrefs = context.getSharedPreferences("lx_cache", android.content.Context.MODE_PRIVATE)
 
+    private fun urlCacheKey(songId: String, quality: String) = "@url__${songId}_$quality"
+
     private fun getCachedUrl(songId: String, quality: String): String {
-        return cachePrefs.getString("@url__${songId}_$quality", null) ?: ""
+        return cachePrefs.getString(urlCacheKey(songId, quality), null) ?: ""
     }
 
     private fun saveCachedUrl(songId: String, quality: String, url: String) {
-        cachePrefs.edit().putString("@url__${songId}_$quality", url).apply()
+        cachePrefs.edit().putString(urlCacheKey(songId, quality), url).apply()
     }
 
     private fun loadCachedLyric(songId: String): cn.guoyujie666.music.compose.core.model.LyricInfo? {
