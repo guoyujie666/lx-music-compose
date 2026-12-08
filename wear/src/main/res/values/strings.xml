@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LX Music Wear</string>
+    <string name="now_playing">Now playing</string>
+    <string name="nothing_playing">Nothing playing</string>
+    <string name="choose_local_music">Choose local music</string>
+    <string name="local_music">Local music</string>
+    <string name="local_music_permission">Allow access to music stored on this watch.</string>
+    <string name="local_music_loading">Reading music…</string>
+    <string name="local_music_unavailable">Could not read local music</string>
+    <string name="local_music_empty">Copy music to the watch, then refresh.</string>
+    <string name="allow_audio_access">Allow audio access</string>
+    <string name="refresh_library">Refresh</string>
+    <string name="player_not_ready">Player is not ready</string>
+    <string name="session_unavailable">Player unavailable</string>
+    <string name="playback_failed">Track unavailable</string>
+    <string name="connect_audio_output">Connect headphones</string>
+    <string name="queue_title">Play queue</string>
+    <string name="queue_empty">Your queue is empty</string>
+    <plurals name="queue_count">
+        <item quantity="one">%1$d track</item>
+        <item quantity="other">%1$d tracks</item>
+    </plurals>
+    <string name="current_track">Current track</string>
+    <string name="previous_track">Previous track</string>
+    <string name="next_track">Next track</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="volume">Volume</string>
+    <string name="more_options">More options</string>
+    <string name="repeat_mode_off">Repeat off</string>
+    <string name="repeat_mode_all">Repeat all</string>
+    <string name="repeat_mode_one">Repeat one</string>
+</resources>

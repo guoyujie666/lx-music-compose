@@ -1,0 +1,120 @@
+package cn.guoyujie666.music.compose.wear
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.CancellationSignal
+import android.util.LruCache
+import android.util.Size
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.wear.compose.material3.ColorScheme
+import androidx.wear.compose.material3.MaterialTheme
+import cn.guoyujie666.music.compose.playerappearance.LxFallbackThemeSeed
+import cn.guoyujie666.music.compose.playerappearance.PLAYER_ARTWORK_SIZE
+import cn.guoyujie666.music.compose.playerappearance.PlayerArtwork
+import cn.guoyujie666.music.compose.playerappearance.createPlayerArtwork
+import cn.guoyujie666.music.compose.playerappearance.lxMaterialScheme
+import cn.guoyujie666.music.compose.playerappearance.lxSystemThemeSeed
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+private val watchArtworkCache by lazy { LruCache<String, PlayerArtwork>(6) }
+
+@Composable
+internal fun rememberWearPlayerArtwork(mediaId: String?): PlayerArtwork? {
+    val context = LocalContext.current
+    var artwork by remember(context, mediaId) { mutableStateOf(mediaId?.let(watchArtworkCache::get)) }
+    LaunchedEffect(context, mediaId) {
+        if (mediaId == null || artwork != null) return@LaunchedEffect
+        val uri = Uri.parse(mediaId)
+        if (uri.scheme != "content" || uri.authority != "media") return@LaunchedEffect
+        artwork = withContext(Dispatchers.IO) {
+            val original = loadLocalCover(context, uri) ?: return@withContext null
+            try {
+                withContext(Dispatchers.Default) {
+                    val coroutine = currentCoroutineContext()
+                    createPlayerArtwork(original, blurSigma = 4f) { coroutine.ensureActive() }
+                }
+            } finally {
+                original.recycle()
+            }
+        }?.also { watchArtworkCache.put(mediaId, it) }
+    }
+    return artwork
+}
+
+private fun loadLocalCover(context: Context, uri: Uri): Bitmap? {
+    val embedded = runCatching {
+        MediaMetadataRetriever().use { retriever ->
+            retriever.setDataSource(context, uri)
+            retriever.embeddedPicture
+        }
+    }.getOrNull()
+    if (embedded != null) decodeSmallCover(embedded)?.let { return it }
+    return runCatching {
+        context.contentResolver.loadThumbnail(uri, Size(PLAYER_ARTWORK_SIZE, PLAYER_ARTWORK_SIZE), CancellationSignal())
+    }.getOrNull()?.let { bitmap ->
+        if (bitmap.config != Bitmap.Config.HARDWARE) bitmap
+        else try { bitmap.copy(Bitmap.Config.ARGB_8888, false) } finally { bitmap.recycle() }
+    }
+}
+
+private fun decodeSmallCover(bytes: ByteArray): Bitmap? {
+    if (bytes.isEmpty() || bytes.size > 8 * 1024 * 1024) return null
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    val width = options.outWidth
+    val height = options.outHeight
+    if (width <= 0 || height <= 0) return null
+    var sample = 1
+    while (maxOf(width, height) / sample > PLAYER_ARTWORK_SIZE * 2) sample *= 2
+    options.inJustDecodeBounds = false
+    options.inSampleSize = sample
+    options.inPreferredConfig = Bitmap.Config.ARGB_8888
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+}
+
+@Composable
+internal fun rememberWearPlayerColors(artworkSeed: Int?): ColorScheme {
+    val base = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val systemSeed = remember(context, configuration) {
+        runCatching { lxSystemThemeSeed(context) }.getOrDefault(LxFallbackThemeSeed)
+    }
+    val dark = LocalWatchWindow.current || isSystemInDarkTheme()
+    return remember(base, artworkSeed, systemSeed, dark) {
+        val colors = lxMaterialScheme(artworkSeed ?: systemSeed, dark)
+        base.copy(
+            primary = Color(colors.primary),
+            primaryDim = Color(colors.primaryFixedDim),
+            onPrimary = Color(colors.onPrimary),
+            primaryContainer = Color(colors.primaryContainer),
+            onPrimaryContainer = Color(colors.onPrimaryContainer),
+            secondary = Color(colors.secondary),
+            secondaryDim = Color(colors.secondaryFixedDim),
+            onSecondary = Color(colors.onSecondary),
+            secondaryContainer = Color(colors.secondaryContainer),
+            onSecondaryContainer = Color(colors.onSecondaryContainer),
+            surfaceContainer = Color(colors.surface),
+            surfaceContainerLow = Color(colors.surfaceContainerLow),
+            surfaceContainerHigh = Color(colors.surfaceContainerHigh),
+            onSurface = Color(colors.onSurface),
+            onSurfaceVariant = Color(colors.onSurfaceVariant),
+            outlineVariant = Color(colors.outlineVariant),
+        )
+    }
+}

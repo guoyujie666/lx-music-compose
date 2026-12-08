@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">洛雪音乐 Wear</string>
+    <string name="now_playing">正在播放</string>
+    <string name="nothing_playing">暂无播放</string>
+    <string name="choose_local_music">选择手表里的音乐</string>
+    <string name="local_music">本地音乐</string>
+    <string name="local_music_permission">请允许读取这块手表里的音乐。</string>
+    <string name="local_music_loading">正在读取音乐…</string>
+    <string name="local_music_unavailable">本地音乐读取失败</string>
+    <string name="local_music_empty">将音乐复制到手表后再刷新。</string>
+    <string name="allow_audio_access">允许读取音频</string>
+    <string name="refresh_library">刷新</string>
+    <string name="player_not_ready">播放器尚未就绪</string>
+    <string name="session_unavailable">播放器未连接</string>
+    <string name="playback_failed">曲目不可播放</string>
+    <string name="connect_audio_output">请连接耳机</string>
+    <string name="queue_title">播放队列</string>
+    <string name="queue_empty">播放队列为空</string>
+    <plurals name="queue_count">
+        <item quantity="other">%1$d 首</item>
+    </plurals>
+    <string name="current_track">当前曲目</string>
+    <string name="previous_track">上一首</string>
+    <string name="next_track">下一首</string>
+    <string name="play">播放</string>
+    <string name="pause">暂停</string>
+    <string name="volume">音量</string>
+    <string name="more_options">更多选项</string>
+    <string name="repeat_mode_off">不循环</string>
+    <string name="repeat_mode_all">列表循环</string>
+    <string name="repeat_mode_one">单曲循环</string>
+</resources>
