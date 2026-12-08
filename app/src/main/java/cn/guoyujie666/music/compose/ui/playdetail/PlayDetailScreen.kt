@@ -63,7 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.guoyujie666.music.compose.R
 import cn.guoyujie666.music.compose.core.model.MusicInfo
@@ -82,8 +82,9 @@ import cn.guoyujie666.music.compose.ui.playdetail.components.rememberPlayerArtwo
 import cn.guoyujie666.music.compose.ui.theme.LocalThemeColors
 import cn.guoyujie666.music.compose.ui.theme.LocalThemeIsDark
 import cn.guoyujie666.music.compose.ui.theme.materialColorScheme
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import kotlinx.coroutines.launch
 
 @Composable

@@ -1,6 +1,5 @@
 package cn.guoyujie666.music.compose.ui.comment
 
-import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
@@ -33,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -78,11 +78,13 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import cn.guoyujie666.music.compose.ui.common.AppLoadingIndicator
 import cn.guoyujie666.music.compose.ui.i18n.t
 import cn.guoyujie666.music.compose.ui.navigation.LocalBackGestures
-import coil.compose.AsyncImage
-import coil.compose.AsyncImagePainter
-import coil.compose.rememberAsyncImagePainter
-import coil.request.ImageRequest
-import coil.size.Scale
+import coil3.BitmapImage
+import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.compose.rememberAsyncImagePainter
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Scale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -148,11 +150,11 @@ private fun CommentImageThumbnail(
             contentScale = ContentScale.Fit,
             onSuccess = { state ->
                 failed = false
-                val drawable = state.result.drawable
-                if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
-                    origin.aspect = drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight
+                val image = state.result.image
+                if (image.width > 0 && image.height > 0) {
+                    origin.aspect = image.width.toFloat() / image.height
                 }
-                origin.thumbnail = (drawable as? BitmapDrawable)?.bitmap?.asImageBitmap()?.let { BitmapPainter(it) }
+                origin.thumbnail = (image as? BitmapImage)?.bitmap?.asImageBitmap()?.let { BitmapPainter(it) }
             },
             onError = { failed = true }
         )
@@ -177,6 +179,7 @@ internal fun CommentImagePreview(
         ImageRequest.Builder(context).data(origin.url).size(2048, 2048).scale(Scale.FIT).crossfade(false).build()
     }
     val painter = key(attempt) { rememberAsyncImagePainter(request, contentScale = ContentScale.Fit) }
+    val painterState by painter.state.collectAsState()
     val knownAspect = origin.aspect.takeIf { it > 0f }
         ?: painter.intrinsicSize.let { size ->
             if (size.isSpecified && size.width.isFinite() && size.height.isFinite() && size.width > 0f && size.height > 0f)
@@ -184,7 +187,7 @@ internal fun CommentImagePreview(
         }
     val aspect by rememberUpdatedState(knownAspect)
     val thumb = origin.thumbnail
-    val canDrawImage = thumb != null || painter.state is AsyncImagePainter.State.Success
+    val canDrawImage = thumb != null || painterState is AsyncImagePainter.State.Success
 
     fun settle(target: Float) {
         motion.animation?.cancel()
@@ -283,7 +286,7 @@ internal fun CommentImagePreview(
             val source = origin.bounds?.relativeTo(viewportOrigin)
             val opened = zoom.rect(fitted, size)
             val frame = commentImageFrame(source, viewport, opened, progress)
-            val displayPainter = if (painter.state is AsyncImagePainter.State.Success) painter else thumb
+            val displayPainter = if (painterState is AsyncImagePainter.State.Success) painter else thumb
             if (displayPainter != null && !frame.image.isEmpty && !frame.clip.isEmpty) {
                 clipRect(frame.clip.left, frame.clip.top, frame.clip.right, frame.clip.bottom) {
                     val radius = ThumbnailCorner.toPx() * (1f - progress)
@@ -300,7 +303,7 @@ internal fun CommentImagePreview(
             }
         }
         if (!canDrawImage && motion.reveal >= 0.98f) {
-            if (painter.state is AsyncImagePainter.State.Error) {
+            if (painterState is AsyncImagePainter.State.Error) {
                 TextButton(onClick = { attempt++ }, modifier = Modifier.align(Alignment.Center)) {
                     Text(t("retry"), color = Color.White)
                 }

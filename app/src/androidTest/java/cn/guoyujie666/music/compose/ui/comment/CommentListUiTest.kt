@@ -13,6 +13,7 @@ import cn.guoyujie666.music.compose.core.music.CommentItem
 import cn.guoyujie666.music.compose.core.music.CommentPageState
 import cn.guoyujie666.music.compose.ui.i18n.Strings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -21,7 +22,7 @@ class CommentListUiTest {
 
     @Test fun retryReplacesTheInitialErrorWithTheThreadAndItsReply() {
         val reply = CommentItem("r", "回复作者", content = "回复正文", time = "20:01")
-        val thread = CommentItem("c", "评论作者", content = "主评论正文", time = "20:00", replies = listOf(reply))
+        val thread = CommentItem("c", "评论作者", content = "主评论正文", time = "20:00", location = " 上海 ", replies = listOf(reply))
         var retries = 0
         compose.setContent {
             var page by remember { mutableStateOf(CommentPageState(error = "请求失败")) }
@@ -35,7 +36,9 @@ class CommentListUiTest {
         compose.onNodeWithText(Strings.get("retry")).performClick()
         compose.onNodeWithText("主评论正文").assertExists()
         compose.onNodeWithText("回复正文").assertExists()
-        compose.onNodeWithText("20:00").assertExists()
+        val time = compose.onNodeWithText("20:00").fetchSemanticsNode().boundsInRoot
+        val location = compose.onNodeWithText("上海").fetchSemanticsNode().boundsInRoot
+        assertTrue(location.left > time.right)
         compose.onNodeWithText("20:01").assertExists()
         compose.onNodeWithText("请求失败").assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, retries) }

@@ -1,5 +1,6 @@
 package cn.guoyujie666.music.compose.ui.playdetail.components
 
+import cn.guoyujie666.music.compose.playerappearance.gaussianBlurArgb
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

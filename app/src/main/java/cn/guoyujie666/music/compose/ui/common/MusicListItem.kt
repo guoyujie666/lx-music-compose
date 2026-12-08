@@ -234,8 +234,8 @@ internal fun MusicInfo.highestQualityType(): String = (meta as? MusicInfoMetaOnl
 // Labels ported from RN i18n: quality_lossless_24bit / quality_lossless / quality_high_quality
 
 @Composable
-fun QualityBadge(quality: String, modifier: Modifier = Modifier) {
-    val (label, color) = when (quality) {
+fun QualityBadge(quality: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified) {
+    val (label, badgeColor) = when (quality) {
         "flac24bit" -> "24bit" to Color(0xFFE91E63)   // pink — lossless 24bit
         "flac"      -> "SQ"    to Color(0xFFE91E63)   // pink — lossless
         "ape"       -> "SQ"    to Color(0xFFE91E63)
@@ -248,7 +248,7 @@ fun QualityBadge(quality: String, modifier: Modifier = Modifier) {
             text = label,
             modifier = modifier,
             style = MaterialTheme.typography.labelSmall,
-            color = color,
+            color = if (color == Color.Unspecified) badgeColor else color,
             fontWeight = FontWeight.Bold
         )
     }
