@@ -1,6 +1,5 @@
 package cn.guoyujie666.music.compose.ui.theme
 
-import android.os.Build
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
@@ -11,12 +10,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import cn.guoyujie666.music.compose.core.model.ThemeColorSettings
-
-private const val fallbackThemeSeed = 0xFF5266B3.toInt()
+import cn.guoyujie666.music.compose.playerappearance.LxFallbackThemeSeed
+import cn.guoyujie666.music.compose.playerappearance.lxSystemThemeSeed
 
 internal val LocalThemeColors = compositionLocalOf { ThemeColorSettings() }
 internal val LocalThemeIsDark = compositionLocalOf { false }
-internal val LocalSystemThemeSeed = compositionLocalOf { fallbackThemeSeed }
+internal val LocalSystemThemeSeed = compositionLocalOf { LxFallbackThemeSeed }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -27,13 +26,7 @@ fun LxMusicTheme(
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val systemSeed = remember(context, configuration) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            context.getColor(android.R.color.system_accent1_500)
-        } else {
-            fallbackThemeSeed
-        }
-    }
+    val systemSeed = remember(context, configuration) { lxSystemThemeSeed(context) }
     val seed = colorSettings.source.seedArgb ?: systemSeed
     val style = colorSettings.style
     val spec = colorSettings.effectiveSpec

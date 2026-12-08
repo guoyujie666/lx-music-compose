@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -28,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.semantics.semantics
@@ -57,33 +58,43 @@ internal fun OnlineSongRow(
     val details = listOfNotNull(song.singer.takeIf(String::isNotBlank), album).joinToString(" · ")
     val quality = song.highestQualityType()
     val currentLabel = t("library_current_song")
+    val currentContentColor = if (current) scheme.onPrimaryContainer else Color.Unspecified
     SegmentedListItem(
         onClick = onPlay,
         modifier = Modifier.fillMaxWidth().semantics { if (current) stateDescription = currentLabel },
         shapes = ListItemDefaults.segmentedShapes(index, count),
         colors = ListItemDefaults.segmentedColors(
-            containerColor = if (current) scheme.secondaryContainer else scheme.surfaceContainer,
+            containerColor = if (current) scheme.primaryContainer else scheme.surfaceContainer,
         ),
         verticalAlignment = Alignment.CenterVertically,
-        leadingContent = leading,
+        leadingContent = {
+            if (current) {
+                Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.PlayArrow, null, tint = currentContentColor)
+                }
+            } else {
+                leading()
+            }
+        },
         supportingContent = if (details.isNotEmpty() || quality.isNotEmpty()) ({
             // Different baselines in this slot are interpreted as multiple lines by Material3.
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (quality.isNotEmpty()) QualityBadge(quality, Modifier.alignByBaseline())
+                if (quality.isNotEmpty()) QualityBadge(quality, Modifier.alignByBaseline(), currentContentColor)
                 if (details.isNotEmpty()) {
-                    Text(details, Modifier.alignByBaseline(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(details, Modifier.alignByBaseline(), color = currentContentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }) else null,
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (current) Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp), tint = scheme.primary)
-                if (showDuration) song.interval?.let { Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                if (showDuration) song.interval?.let {
+                    Text(it, color = currentContentColor, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
                 OnlineSongActions(song, onPlay, onPlayLater, onAdd)
             }
         },
     ) {
-        Text(song.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (current) FontWeight.SemiBold else null)
+        Text(song.name, color = currentContentColor, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (current) FontWeight.SemiBold else null)
     }
 }
 

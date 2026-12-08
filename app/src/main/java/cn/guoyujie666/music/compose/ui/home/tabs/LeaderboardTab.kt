@@ -49,7 +49,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.music.LeaderboardItem
@@ -66,7 +66,7 @@ import cn.guoyujie666.music.compose.ui.home.viewmodel.UserListViewModel
 import cn.guoyujie666.music.compose.ui.home.viewmodel.leaderboardSources
 import cn.guoyujie666.music.compose.ui.home.LocalMiniPlayerBottomPadding
 import cn.guoyujie666.music.compose.ui.i18n.t
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.flow.first
 
 @Composable

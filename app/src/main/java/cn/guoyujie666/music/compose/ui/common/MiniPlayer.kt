@@ -51,7 +51,7 @@ import cn.guoyujie666.music.compose.ui.playdetail.components.formatSeekTime
 import cn.guoyujie666.music.compose.ui.playdetail.components.playbackSeekThumbSize
 import cn.guoyujie666.music.compose.ui.playdetail.components.playerButton
 import cn.guoyujie666.music.compose.ui.playdetail.components.seekPositionMs
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable

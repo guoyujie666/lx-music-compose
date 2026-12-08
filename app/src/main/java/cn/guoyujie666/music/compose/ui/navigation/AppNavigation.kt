@@ -73,14 +73,15 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
                 rememberViewModelStoreNavEntryDecorator(),
             ),
             entryProvider = entryProvider {
-                entry<HomeRoute>(metadata = mapOf(PLAYER_TRANSITION_ROLE to PlayerTransitionRoute.HOME)) {
+                // Keep the keys used by Navigation3 1.1 when restoring saved page state.
+                entry<HomeRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(PLAYER_TRANSITION_ROLE to PlayerTransitionRoute.HOME)) {
                     HomeScreen(navigator = navigator, onOpenPlayer = {
                         coverSettled.value = true
                         navigator.push(PlayDetailRoute(fromMiniPlayer = true))
                     })
                 }
 
-                entry<PlayDetailRoute>(metadata = { key ->
+                entry<PlayDetailRoute>(clazzContentKey = { it.toString() }, metadata = { key ->
                     mapOf(
                         PLAYER_TRANSITION_ROLE to PlayerTransitionRoute.PLAYER,
                         PLAYER_FROM_MINI to key.fromMiniPlayer
@@ -95,15 +96,15 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
                     )
                 }
 
-                entry<SonglistDetailRoute>(metadata = mapOf(MIUIX_PAGE_SLIDE to true)) { key ->
+                entry<SonglistDetailRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true)) { key ->
                     SonglistDetailScreen(listId = key.listId, source = key.source, onBack = onBack)
                 }
 
-                entry<CommentRoute>(metadata = mapOf(MIUIX_PAGE_SLIDE to true)) {
+                entry<CommentRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true)) {
                     CommentScreen(onBack = onBack)
                 }
 
-                entry<SettingsDetailRoute>(metadata = mapOf(MIUIX_PAGE_SLIDE to true)) { key ->
+                entry<SettingsDetailRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true)) { key ->
                     SettingsCategoryDetail(category = key.category, onBack = onBack)
                 }
             }

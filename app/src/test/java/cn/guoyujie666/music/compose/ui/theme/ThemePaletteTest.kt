@@ -6,7 +6,7 @@ import cn.guoyujie666.music.compose.core.model.ThemeColorSource
 import cn.guoyujie666.music.compose.core.model.ThemeColorSpec
 import cn.guoyujie666.music.compose.core.model.ThemeColorStyle
 import cn.guoyujie666.music.compose.ui.common.readableSwitchIcon
-import cn.guoyujie666.music.compose.ui.playdetail.components.artworkSeed
+import cn.guoyujie666.music.compose.playerappearance.artworkSeed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull

@@ -26,7 +26,7 @@ import cn.guoyujie666.music.compose.core.music.CommentItem
 import cn.guoyujie666.music.compose.core.music.CommentPageState
 import cn.guoyujie666.music.compose.ui.common.AppLoadingIndicator
 import cn.guoyujie666.music.compose.ui.i18n.t
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 
 @Composable
 internal fun CommentList(
@@ -139,8 +139,18 @@ private fun CommentAuthor(item: CommentItem, reply: Boolean) {
         }
         Column(Modifier.weight(1f)) {
             Text(item.userName, style = if (reply) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
-            val details = listOfNotNull(item.time.takeIf(String::isNotBlank), item.location?.takeIf(String::isNotBlank)).joinToString(" · ")
-            if (details.isNotEmpty()) Text(details, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            val location = item.location?.trim()?.takeIf(String::isNotEmpty)
+            if (item.time.isNotBlank() || location != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val style = MaterialTheme.typography.bodySmall
+                    if (item.time.isNotBlank()) {
+                        Text(item.time, Modifier.alignByBaseline(), style = style, color = scheme.onSurfaceVariant)
+                    }
+                    if (location != null) {
+                        Text(location, Modifier.alignByBaseline(), style = style, color = scheme.onSurfaceVariant)
+                    }
+                }
+            }
         }
     }
 }

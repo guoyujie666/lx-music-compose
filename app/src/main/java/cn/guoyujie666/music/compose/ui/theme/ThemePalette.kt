@@ -6,17 +6,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import cn.guoyujie666.music.compose.core.model.ThemeColorSpec
 import cn.guoyujie666.music.compose.core.model.ThemeColorStyle
-import com.materialkolor.dynamiccolor.ColorSpec
-import com.materialkolor.hct.Hct
-import com.materialkolor.scheme.SchemeContent
-import com.materialkolor.scheme.SchemeExpressive
-import com.materialkolor.scheme.SchemeFidelity
-import com.materialkolor.scheme.SchemeFruitSalad
-import com.materialkolor.scheme.SchemeMonochrome
-import com.materialkolor.scheme.SchemeNeutral
-import com.materialkolor.scheme.SchemeRainbow
-import com.materialkolor.scheme.SchemeTonalSpot
-import com.materialkolor.scheme.SchemeVibrant
+import cn.guoyujie666.music.compose.playerappearance.LxColorVariant
+import cn.guoyujie666.music.compose.playerappearance.lxMaterialScheme
 
 internal fun materialColorScheme(
     seed: Int,
@@ -24,23 +15,10 @@ internal fun materialColorScheme(
     style: ThemeColorStyle,
     spec: ThemeColorSpec,
 ): ColorScheme {
-    val source = Hct.fromInt(seed)
-    val standard = if (spec == ThemeColorSpec.SPEC_2025 && style.supportsSpec2025) {
-        ColorSpec.SpecVersion.SPEC_2025
-    } else {
-        ColorSpec.SpecVersion.SPEC_2021
-    }
-    val scheme = when (style) {
-        ThemeColorStyle.TonalSpot -> SchemeTonalSpot(source, darkTheme, 0.0, standard)
-        ThemeColorStyle.Neutral -> SchemeNeutral(source, darkTheme, 0.0, standard)
-        ThemeColorStyle.Vibrant -> SchemeVibrant(source, darkTheme, 0.0, standard)
-        ThemeColorStyle.Expressive -> SchemeExpressive(source, darkTheme, 0.0, standard)
-        ThemeColorStyle.Rainbow -> SchemeRainbow(source, darkTheme, 0.0)
-        ThemeColorStyle.FruitSalad -> SchemeFruitSalad(source, darkTheme, 0.0)
-        ThemeColorStyle.Monochrome -> SchemeMonochrome(source, darkTheme, 0.0)
-        ThemeColorStyle.Fidelity -> SchemeFidelity(source, darkTheme, 0.0)
-        ThemeColorStyle.Content -> SchemeContent(source, darkTheme, 0.0)
-    }
+    val scheme = lxMaterialScheme(
+        seed, darkTheme, LxColorVariant.valueOf(style.name),
+        useSpec2025 = spec == ThemeColorSpec.SPEC_2025 && style.supportsSpec2025,
+    )
     val base = if (darkTheme) darkColorScheme() else lightColorScheme()
     return base.copy(
         primary = Color(scheme.primary),
