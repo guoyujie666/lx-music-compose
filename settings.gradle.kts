@@ -38,3 +38,5 @@ rootProject.name = "lx-music-mobile"
 include(":app")
 include(":core")
 include(":nativelib")
+include(":wear")
+include(":playerappearance")
