@@ -1,6 +1,5 @@
 package cn.guoyujie666.music.compose.ui.comment
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -124,14 +123,10 @@ private fun CommentSortTab(selected: Boolean, label: String, total: Int, enabled
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Text(label, style = MaterialTheme.typography.titleSmall)
-            Text(
-                total.toString(),
-                modifier = Modifier.background(
-                    if (selected) colors.secondaryContainer else colors.surfaceContainerHigh, MaterialTheme.shapes.small,
-                ).padding(horizontal = 6.dp, vertical = 2.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
-            )
+            Badge(
+                containerColor = if (selected) colors.secondaryContainer else colors.surfaceContainerHigh,
+                contentColor = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+            ) { Text(total.toString()) }
         }
     }
 }

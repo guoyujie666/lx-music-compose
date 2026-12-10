@@ -7,7 +7,6 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,7 +26,6 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -55,26 +53,22 @@ import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedListItem
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -89,7 +83,6 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -98,6 +91,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.ui.common.ChoiceGroup
+import cn.guoyujie666.music.compose.ui.common.ChoiceOption
+import cn.guoyujie666.music.compose.ui.common.ChoiceSheet
+import cn.guoyujie666.music.compose.ui.common.CollectionPickerCard
 import cn.guoyujie666.music.compose.ui.common.ExpressiveActionMenu
 import cn.guoyujie666.music.compose.ui.common.MusicActionMenu
 import cn.guoyujie666.music.compose.ui.common.SettingsGroup
@@ -113,40 +110,13 @@ private fun playlistIcon(id: String): ImageVector = when (id) {
 
 @Composable
 internal fun LibraryPlaylistCard(list: ListTabData, count: Int, syncing: Boolean, onClick: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Surface(
+    CollectionPickerCard(
+        title = list.name,
+        icon = playlistIcon(list.id),
+        supporting = t("songs_count", "n" to "$count"),
+        busy = syncing,
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = scheme.primaryContainer,
-        contentColor = scheme.onPrimaryContainer,
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Surface(
-                modifier = Modifier.size(52.dp),
-                shape = MaterialTheme.shapes.large,
-                color = scheme.primary,
-                contentColor = scheme.onPrimary,
-            ) {
-                Box(contentAlignment = Alignment.Center) { Icon(playlistIcon(list.id), null) }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(list.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(t("songs_count", "n" to "$count"), style = MaterialTheme.typography.bodyMedium)
-            }
-            if (syncing) {
-                val loading = t("loading")
-                LoadingIndicator(Modifier.size(32.dp).semantics { stateDescription = loading }, color = scheme.onPrimaryContainer)
-            } else {
-                Icon(Icons.Rounded.ArrowDropDown, t("library_choose_playlist"))
-            }
-        }
-    }
+    )
 }
 
 @Composable
@@ -157,35 +127,10 @@ internal fun LibraryPlaylistSheet(
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit,
 ) {
-    val sheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Text(
-            t("library_choose_playlist"), style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp).semantics { heading() },
-        )
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).selectableGroup(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
-        ) {
-            itemsIndexed(lists, key = { _, list -> list.id }) { index, list ->
-                val selected = list.id == activeId
-                SegmentedListItem(
-                    selected = selected,
-                    onClick = { onSelect(list.id) },
-                    modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton },
-                    shapes = ListItemDefaults.segmentedShapes(index, lists.size),
-                    colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                    leadingContent = { Icon(playlistIcon(list.id), null) },
-                    supportingContent = { Text(t("songs_count", "n" to "${count(list.id)}")) },
-                    trailingContent = if (selected) ({ Icon(Icons.Rounded.Check, null) }) else null,
-                ) { Text(list.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-            }
-        }
+    val options = lists.map { list ->
+        ChoiceOption(list.id, list.name, t("songs_count", "n" to "${count(list.id)}"), playlistIcon(list.id))
     }
+    ChoiceSheet(t("library_choose_playlist"), listOf(ChoiceGroup(null, options)), activeId, onDismiss, onSelect)
 }
 
 @Composable
@@ -325,10 +270,13 @@ internal fun LibrarySelectionToolbar(
             IconButton(onClick = { expanded = true }, enabled = count > 0) {
                 Icon(Icons.Rounded.MoreVert, t("library_selected_actions"))
             }
-            ExpressiveActionMenu(expanded && count > 0, onDismiss = { expanded = false }) {
+            ExpressiveActionMenu(
+                expanded && count > 0,
+                onDismiss = { expanded = false },
+                secondary = { LibraryMenuItem("delete", Icons.Rounded.DeleteOutline, destructive = true) { expanded = false; onDelete() } },
+            ) {
                 LibraryMenuItem("add_to_playlist", Icons.AutoMirrored.Rounded.PlaylistAdd) { expanded = false; onAdd() }
                 LibraryMenuItem("move_to_playlist", Icons.AutoMirrored.Rounded.DriveFileMove) { expanded = false; onMove() }
-                LibraryMenuItem("delete", Icons.Rounded.DeleteOutline, destructive = true) { expanded = false; onDelete() }
             }
         }
     }
@@ -468,7 +416,13 @@ internal fun LibraryPlaylistMenu(
     onExport: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    ExpressiveActionMenu(expanded, onDismiss) {
+    ExpressiveActionMenu(
+        expanded,
+        onDismiss,
+        secondary = if (canRenameOrRemove) ({
+            LibraryMenuItem("list_remove", Icons.Rounded.DeleteOutline, destructive = true) { onDismiss(); onRemove() }
+        }) else null,
+    ) {
         if (canRenameOrRemove) {
             LibraryMenuItem("list_rename", Icons.Filled.Edit) { onDismiss(); onRename() }
         }
@@ -479,9 +433,6 @@ internal fun LibraryPlaylistMenu(
         }
         LibraryMenuItem("list_import", Icons.Rounded.FileDownload) { onDismiss(); onImport() }
         LibraryMenuItem("list_export", Icons.Rounded.FileUpload) { onDismiss(); onExport() }
-        if (canRenameOrRemove) {
-            LibraryMenuItem("list_remove", Icons.Rounded.DeleteOutline, destructive = true) { onDismiss(); onRemove() }
-        }
     }
 }
 

@@ -26,7 +26,7 @@ fun rememberWindowLayoutInfo(): WindowLayoutInfo {
     return WindowLayoutInfo(
         type = type,
         isLandscape = landscape,
-        showNavigationRail = type == WindowLayoutType.EXPANDED ||
-            (type == WindowLayoutType.MEDIUM && landscape)
+        // M3 window classes: medium (600dp+) and expanded windows navigate with a rail.
+        showNavigationRail = type != WindowLayoutType.COMPACT
     )
 }

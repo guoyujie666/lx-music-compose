@@ -2,8 +2,6 @@ package cn.guoyujie666.music.compose.ui.playdetail
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
@@ -11,7 +9,12 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ToggleButton
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -36,7 +39,7 @@ import cn.guoyujie666.music.compose.ui.i18n.t
 
 private val timerPresets = listOf(5, 10, 15, 30, 45, 60)
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SleepTimerDialog(viewModel: PlayerViewModel, onDismiss: () -> Unit) {
     val timer by viewModel.sleepTimer.collectAsState()
@@ -60,13 +63,24 @@ internal fun SleepTimerDialog(viewModel: PlayerViewModel, onDismiss: () -> Unit)
                     sleepTimerStatus(timer),
                     color = if (timer.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    timerPresets.forEach { preset ->
-                        FilterChip(
-                            selected = minutes == preset,
-                            onClick = { input = preset.toString() },
-                            label = { Text(t("sleep_timer_minutes", "n" to preset.toString())) }
-                        )
+                // Presets are single-choice: connected toggle buttons, three per row.
+                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+                    timerPresets.chunked(3).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+                            row.forEachIndexed { index, preset ->
+                                ToggleButton(
+                                    checked = minutes == preset,
+                                    onCheckedChange = { input = preset.toString() },
+                                    shapes = when (index) {
+                                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                        row.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                    },
+                                    modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                ) { Text(t("sleep_timer_minutes", "n" to preset.toString()), maxLines = 1) }
+                            }
+                        }
                     }
                 }
                 OutlinedTextField(

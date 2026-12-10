@@ -1,11 +1,10 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package cn.guoyujie666.music.compose.ui.home.tabs
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -27,45 +26,47 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Category
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
-import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.guoyujie666.music.compose.core.music.SongListItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import cn.guoyujie666.music.compose.ui.common.ChoiceGroup
+import cn.guoyujie666.music.compose.ui.common.ChoiceOption
+import cn.guoyujie666.music.compose.ui.common.ChoiceSheet
+import cn.guoyujie666.music.compose.ui.common.HomeTopAppBar
+import cn.guoyujie666.music.compose.ui.common.SourceMenuButton
+import cn.guoyujie666.music.compose.ui.common.swapEntrance
 import cn.guoyujie666.music.compose.ui.common.AppLoadingIndicator
-import cn.guoyujie666.music.compose.ui.common.ExpressiveActionMenu
 import cn.guoyujie666.music.compose.ui.common.ExpressiveFormField
 import cn.guoyujie666.music.compose.ui.common.ExpressivePullToRefreshBox
 import cn.guoyujie666.music.compose.ui.common.PlaylistArtwork
@@ -88,19 +89,29 @@ fun SongListTab(
     val settingsViewModel: SettingsViewModel = hiltViewModel()
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     var showImport by rememberSaveable { mutableStateOf(false) }
+    var choosingTag by remember { mutableStateOf(false) }
+    val useAlias = settings.sourceNameType == "alias"
+    val topBarScroll = TopAppBarDefaults.pinnedScrollBehavior()
 
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Column(modifier.fillMaxSize().nestedScroll(topBarScroll.nestedScrollConnection), horizontalAlignment = Alignment.CenterHorizontally) {
+        HomeTopAppBar(
+            title = t("tab_songlist"),
+            actions = {
+                SourceMenuButton(
+                    sources = songListSourceIds,
+                    selected = state.selectedSource,
+                    label = { id -> t(if (useAlias) "source_alias_$id" else "src_$id") },
+                    onSelect = viewModel::selectSource,
+                )
+                IconButton(onClick = { showImport = true }) { Icon(Icons.Rounded.Link, t("playlist_import")) }
+            },
+            scrollBehavior = topBarScroll,
+        )
         Column(Modifier.widthIn(max = 1000.dp).fillMaxSize()) {
-            SongListHeader(
-                state = state,
-                useAlias = settings.sourceNameType == "alias",
-                onSource = viewModel::selectSource,
-                onTag = viewModel::selectTag,
-                onOpenImport = { showImport = true },
-            )
             key(state.selectedSource, state.selectedTagId) {
                 SongListGrid(
                     state = state,
+                    filter = { SongListTagFilter(state, onClick = { choosingTag = true }) },
                     onOpen = onSongListClick,
                     onRefresh = viewModel::refresh,
                     onLoadMore = viewModel::loadNextPage,
@@ -109,6 +120,20 @@ fun SongListTab(
                 )
             }
         }
+    }
+    if (choosingTag) {
+        val allTags = t("default_tag")
+        val groups = listOf(ChoiceGroup(null, listOf(ChoiceOption("", allTags)))) + state.tags.map { group ->
+            val options = group.children.ifEmpty { listOf(group) }.filter { it.id.isNotBlank() }.map { ChoiceOption(it.id, it.name) }
+            ChoiceGroup(group.name.takeIf { group.children.isNotEmpty() && it.isNotBlank() }, options)
+        }.filter { it.options.isNotEmpty() }
+        ChoiceSheet(
+            title = t("choose_genre"),
+            groups = groups,
+            selectedId = state.selectedTagId,
+            onDismiss = { choosingTag = false },
+            onSelect = { id -> choosingTag = false; viewModel.selectTag(id) },
+        )
     }
     if (showImport) {
         ImportSongListDialog(
@@ -121,121 +146,28 @@ fun SongListTab(
     }
 }
 
+/** Category filter: a filter chip that opens the full category sheet (sources can have 100+ tags). */
 @Composable
-private fun SongListHeader(
-    state: SongListUiState,
-    useAlias: Boolean,
-    onSource: (String) -> Unit,
-    onTag: (String) -> Unit,
-    onOpenImport: () -> Unit,
-) {
+private fun SongListTagFilter(state: SongListUiState, onClick: () -> Unit) {
     val allTags = t("default_tag")
     val selectedTag = state.tags.asSequence().flatMap { it.children.ifEmpty { listOf(it) }.asSequence() }
-        .firstOrNull { it.id.isNotBlank() && it.id == state.selectedTagId }?.name ?: allTags
-    val sourceLabel: @Composable (String) -> String = { id -> t(if (useAlias) "source_alias_$id" else "src_$id") }
-
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                t("tab_songlist"),
-                modifier = Modifier.weight(1f).semantics { heading() },
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            FilledTonalIconButton(onClick = onOpenImport) {
-                Icon(Icons.Rounded.Link, t("playlist_import"))
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SongListFilter(
-                label = t("source"), value = sourceLabel(state.selectedSource), icon = Icons.Rounded.CloudQueue,
-                modifier = Modifier.weight(1f),
-            ) { close ->
-                songListSourceIds.forEach { id ->
-                    SongListFilterChoice(sourceLabel(id), id == state.selectedSource) { close(); onSource(id) }
-                }
-            }
-            key(state.selectedSource) {
-                SongListFilter(
-                    label = t("genre"), value = selectedTag, icon = Icons.Rounded.Category,
-                    modifier = Modifier.weight(1f), enabled = !state.isLoadingTags || state.tags.isNotEmpty(),
-                ) { close ->
-                    SongListFilterChoice(allTags, state.selectedTagId.isEmpty()) { close(); onTag("") }
-                    state.tags.forEach { group ->
-                        if (group.children.isNotEmpty() && group.name.isNotBlank()) {
-                            Text(
-                                group.name,
-                                modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp).semantics { heading() },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        group.children.ifEmpty { listOf(group) }.filter { it.id.isNotBlank() }.forEach { tag ->
-                            SongListFilterChoice(tag.name, tag.id == state.selectedTagId) { close(); onTag(tag.id) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SongListFilter(
-    label: String,
-    value: String,
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    content: @Composable ColumnScope.(() -> Unit) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val scheme = MaterialTheme.colorScheme
-    Box(modifier) {
-        Surface(
-            onClick = { expanded = true },
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth().semantics { stateDescription = label },
-            shape = MaterialTheme.shapes.large,
-            color = scheme.secondaryContainer,
-            contentColor = scheme.onSecondaryContainer,
-        ) {
-            Row(
-                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(icon, null, Modifier.size(20.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(label, style = MaterialTheme.typography.labelSmall)
-                    Text(value, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Icon(Icons.Rounded.ArrowDropDown, null, Modifier.size(18.dp))
-            }
-        }
-        val close = { expanded = false }
-        ExpressiveActionMenu(expanded, close, contentPadding = PaddingValues(vertical = 4.dp)) { content(close) }
-    }
-}
-
-@Composable
-private fun SongListFilterChoice(label: String, selected: Boolean, onSelect: () -> Unit) {
-    SelectableDropdownMenuItem(
-        selected = selected,
-        onClick = onSelect,
-        text = { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        shapes = MenuDefaults.itemShapes(selectedShape = MaterialTheme.shapes.large),
-        leadingIcon = { Box(Modifier.size(MenuDefaults.LeadingIconSize)) },
-        selectedLeadingIcon = { Icon(Icons.Rounded.Check, null) },
+        .firstOrNull { it.id.isNotBlank() && it.id == state.selectedTagId }?.name
+    val genre = t("genre")
+    FilterChip(
+        selected = selectedTag != null,
+        onClick = onClick,
+        enabled = !state.isLoadingTags || state.tags.isNotEmpty(),
+        label = { Text(selectedTag ?: allTags, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(Icons.Rounded.Category, null, Modifier.size(FilterChipDefaults.IconSize)) },
+        trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, null, Modifier.size(FilterChipDefaults.IconSize)) },
+        modifier = Modifier.semantics { stateDescription = genre },
     )
 }
 
 @Composable
 private fun SongListGrid(
     state: SongListUiState,
+    filter: @Composable () -> Unit,
     onOpen: (String, String) -> Unit,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
@@ -246,11 +178,11 @@ private fun SongListGrid(
     LaunchedEffect(state.items.size, state.hasMore, state.isLoading, state.isRefreshing, state.error) {
         if (state.items.isNotEmpty() && state.hasMore && !state.isLoading && !state.isRefreshing && state.error == null) {
             snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
-                .first { it >= (state.items.lastIndex - 3).coerceAtLeast(0) }
+                .first { it - 1 >= (state.items.lastIndex - 3).coerceAtLeast(0) }
             onLoadMore()
         }
     }
-    ExpressivePullToRefreshBox(state.isRefreshing, onRefresh, modifier.fillMaxWidth()) {
+    ExpressivePullToRefreshBox(state.isRefreshing, onRefresh, modifier.fillMaxWidth().swapEntrance(state.selectedSource to state.selectedTagId)) {
         if (state.items.isEmpty()) {
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
                 when {
@@ -263,15 +195,17 @@ private fun SongListGrid(
                     }
                 }
             }
+            Box(Modifier.padding(horizontal = 16.dp)) { filter() }
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 130.dp),
                 state = gridState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp + LocalMiniPlayerBottomPadding.current),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 12.dp + LocalMiniPlayerBottomPadding.current),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                item(key = "filter", span = { GridItemSpan(maxLineSpan) }) { Box(Modifier.fillMaxWidth()) { filter() } }
                 items(state.items, key = { "${it.source}:${it.id}" }) { item ->
                     SongListCardExpressive(
                         data = item,

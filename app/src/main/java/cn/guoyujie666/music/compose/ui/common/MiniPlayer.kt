@@ -35,6 +35,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -76,7 +79,9 @@ internal fun MiniPlayer(
     val openLabel = t("play_detail")
     // Draw the floating background without adding the pointer-blocking layer of a Surface.
     Column(
-        modifier.fillMaxWidth().background(colors.surfaceContainerHigh, shapes.largeIncreased)
+        modifier.fillMaxWidth()
+            .shadow(3.dp, shapes.largeIncreased, clip = false)
+            .background(colors.surfaceContainerHigh, shapes.largeIncreased)
             .padding(vertical = 4.dp),
     ) {
         Row(
@@ -152,6 +157,7 @@ private fun MiniPlayerTimeline(progress: PlaybackProgress, allowSeek: Boolean, i
     ) {
         val timeline = Modifier.weight(1f).height(24.dp).semantics { contentDescription = label }
         if (allowSeek) {
+            // Keep the 24dp visual row but give the draggable slider a 48dp touch target.
             Slider(
                 state = sliderState,
                 onValueChange = { value ->
@@ -162,7 +168,8 @@ private fun MiniPlayerTimeline(progress: PlaybackProgress, allowSeek: Boolean, i
                     pending?.let { onSeek(seekPositionMs(it, progress.maxPlayTime)) }
                     pending = null
                 },
-                modifier = timeline,
+                modifier = Modifier.weight(1f).expandedTouchHeight(visual = 24.dp, touch = 48.dp)
+                    .semantics { contentDescription = label },
                 thumb = { Spacer(Modifier.size(playbackSeekThumbSize)) },
                 track = { state ->
                     PlaybackSeekTrack({ state.coercedValueAsFraction }, isPlaying, colors.primary, colors.outlineVariant)
@@ -188,4 +195,12 @@ private fun MiniPlayerTimeline(progress: PlaybackProgress, allowSeek: Boolean, i
             modifier = Modifier.widthIn(max = 116.dp),
         )
     }
+}
+
+/** Lays the child out at [touch] height for hit testing while occupying only [visual] height. */
+private fun Modifier.expandedTouchHeight(visual: Dp, touch: Dp) = layout { measurable, constraints ->
+    val touchPx = touch.roundToPx()
+    val visualPx = visual.roundToPx()
+    val placeable = measurable.measure(constraints.copy(minHeight = touchPx, maxHeight = touchPx))
+    layout(placeable.width, visualPx) { placeable.place(0, (visualPx - touchPx) / 2) }
 }

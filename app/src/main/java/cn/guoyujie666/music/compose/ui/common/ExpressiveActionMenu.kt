@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
@@ -28,6 +30,7 @@ internal fun ExpressiveActionMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     contentPadding: PaddingValues = PaddingValues(4.dp),
+    secondary: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val density = LocalDensity.current
@@ -46,16 +49,23 @@ internal fun ExpressiveActionMenu(
         modifier = Modifier.widthIn(min = 120.dp, max = 280.dp),
         popupPositionProvider = position,
     ) {
-        DropdownMenuGroup(
-            shapes = MenuDefaults.groupShapes(shape = shape, inactiveShape = shape),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            contentPadding = contentPadding,
-        ) {
-            Column(
-                Modifier.heightIn(max = maxContentHeight)
-                    .verticalScroll(rememberScrollState()),
+        Column(Modifier.heightIn(max = maxContentHeight).verticalScroll(rememberScrollState())) {
+            DropdownMenuGroup(
+                shapes = MenuDefaults.groupShapes(shape = shape, inactiveShape = shape),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                contentPadding = contentPadding,
                 content = content,
             )
+            // Destructive or less related actions sit in their own group, M3E's replacement for dividers.
+            if (secondary != null) {
+                Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+                DropdownMenuGroup(
+                    shapes = MenuDefaults.groupShapes(shape = shape, inactiveShape = shape),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentPadding = contentPadding,
+                    content = secondary,
+                )
+            }
         }
     }
 }

@@ -2,7 +2,6 @@ package cn.guoyujie666.music.compose.ui.playdetail.components
 
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -228,7 +227,7 @@ fun LyricView(
                 val color by animateColorAsState(
                     targetValue = if (isActive) activeColor
                                   else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(300)
+                    animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()
                 )
                 val fontSize = if (isPlaybackLine) lyricFontSize * 1.2f else lyricFontSize
                 val fontWeight = if (isPlaybackLine) FontWeight.Bold else FontWeight.Normal
@@ -248,7 +247,7 @@ fun LyricView(
                     else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                 val transColor by animateColorAsState(
                     targetValue = transTarget,
-                    animationSpec = tween(500)
+                    animationSpec = MaterialTheme.motionScheme.slowEffectsSpec()
                 )
                 val romaColor = when {
                     isActive -> activeColor

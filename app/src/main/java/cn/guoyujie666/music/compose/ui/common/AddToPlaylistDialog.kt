@@ -1,31 +1,24 @@
-@file:OptIn(ExperimentalLayoutApi::class)
 package cn.guoyujie666.music.compose.ui.common
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,17 +30,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.songlist.UserSongList
 import cn.guoyujie666.music.compose.ui.i18n.t
 
+
 /**
- * Shared "Add to playlist" dialog used by Search, SongList, Leaderboard, and MyList tabs.
- *
- * Shows the user's song lists as fixed-width buttons in a scrollable column,
- * with a "+" button at the bottom to create a new list.
+ * Shared "Add to playlist" dialog used by Search, Leaderboard and playlist detail.
+ * Destinations are segmented list items, matching the library's move/add dialog.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AddToPlaylistDialog(
     song: MusicInfo,
@@ -73,47 +67,37 @@ fun AddToPlaylistDialog(
         return
     }
 
+    val destinations = (listOf(
+        UserSongList("default", t("trial_list")),
+        UserSongList("love", t("my_favorites")),
+    ) + userLists).filter { it.id != excludeListId }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(t("add_to_playlist")) },
         text = {
-            // Built-in lists (exclude current list)
-            val defaultLists = listOf(
-                UserSongList("default", t("trial_list")),
-                UserSongList("love", t("my_favorites"))
-            ).filter { it.id != excludeListId }
-            // Scrollable list with item borders + scroll indicator
+            val rowCount = destinations.size + 1
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().height(280.dp),
-                contentPadding = PaddingValues(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
-                items(defaultLists) { list ->
-                    val count = songCounts[list.id] ?: 0
-                    PlaylistItemButton(
-                        name = list.name, count = count,
-                        onClick = { onAddToList(list.id) }
-                    )
+                itemsIndexed(destinations, key = { _, list -> list.id }) { index, list ->
+                    SegmentedListItem(
+                        onClick = { onAddToList(list.id) },
+                        shapes = ListItemDefaults.segmentedShapes(index, rowCount),
+                        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+                        leadingContent = {
+                            Icon(if (list.id == "love") Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.QueueMusic, null)
+                        },
+                        supportingContent = { Text(t("songs_count", "n" to "${songCounts[list.id] ?: 0}")) },
+                    ) { Text(list.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 }
-
-                items(userLists.filter { it.id != excludeListId }) { list ->
-                    val count = songCounts[list.id] ?: 0
-                    PlaylistItemButton(
-                        name = list.name, count = count,
-                        onClick = { onAddToList(list.id) }
-                    )
-                }
-
-                item {
-                    FilledTonalButton(
+                item(key = "create-playlist") {
+                    SegmentedListItem(
                         onClick = { showCreateDialog = true },
-                        modifier = Modifier.fillMaxWidth().height(40.dp),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(t("new_playlist"), style = MaterialTheme.typography.bodyMedium)
-                    }
+                        shapes = ListItemDefaults.segmentedShapes(destinations.size, rowCount),
+                        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                        leadingContent = { Icon(Icons.Rounded.Add, null) },
+                    ) { Text(t("new_playlist")) }
                 }
             }
         },
@@ -121,30 +105,6 @@ fun AddToPlaylistDialog(
             TextButton(onClick = onDismiss) { Text(t("cancel")) }
         }
     )
-}
-
-@Composable
-private fun PlaylistItemButton(
-    name: String,
-    count: Int,
-    onClick: () -> Unit
-) {
-    FilledTonalButton(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(40.dp)
-            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
-        shape = RoundedCornerShape(10.dp),
-        colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        )
-    ) {
-        Text(
-            text = "$name ($count)",
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            modifier = Modifier.weight(1f)
-        )
-    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

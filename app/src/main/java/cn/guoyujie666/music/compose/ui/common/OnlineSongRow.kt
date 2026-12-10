@@ -119,7 +119,6 @@ private fun OnlineSongActions(song: MusicInfo, onPlay: () -> Unit, onPlayLater: 
             },
             onSourceDetail = null,
             onDislike = null,
-            expressive = true,
         )
     }
 }

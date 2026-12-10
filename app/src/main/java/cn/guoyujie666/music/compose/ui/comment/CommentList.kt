@@ -13,6 +13,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -53,11 +56,12 @@ internal fun CommentList(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = gutter, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         userScrollEnabled = activeImage == null,
     ) {
-        items(items = state.items, key = { it.id.ifBlank { "${it.userId}:${it.userName}:${it.timestamp}:${it.content}" } }, contentType = { "comment" }) { comment ->
-            CommentThread(comment, activeImage, onImageOpen, onImageSave)
+        itemsIndexed(items = state.items, key = { _, it -> it.id.ifBlank { "${it.userId}:${it.userName}:${it.timestamp}:${it.content}" } }, contentType = { _, _ -> "comment" }) { index, comment ->
+            // Threads form one segmented group, like every other list in the app.
+            CommentThread(comment, ListItemDefaults.segmentedShapes(index, state.items.size).shape, activeImage, onImageOpen, onImageSave)
         }
         if (state.isLoading || state.error != null || state.items.isEmpty() || state.hasMore) {
             item(contentType = "status") {
@@ -77,7 +81,8 @@ internal fun CommentList(
                             FilledTonalButton(onClick = onRetry) { Text(t("retry")) }
                         }
                         state.items.isEmpty() -> CommentStatus(t("no_comments"), Icons.Rounded.ChatBubbleOutline)
-                        state.hasMore -> TextButton(onClick = onLoadMore) { Text(t("load_more_comments")) }
+                        // With prefetch on, reaching the end loads the next page by itself.
+                        state.hasMore && !prefetch -> TextButton(onClick = onLoadMore) { Text(t("load_more_comments")) }
                     }
                 }
             }
@@ -94,9 +99,9 @@ internal fun CommentStatus(label: String, icon: ImageVector, modifier: Modifier 
 }
 
 @Composable
-private fun CommentThread(comment: CommentItem, activeImage: CommentImageOrigin?, onOpen: (CommentImageOrigin) -> Unit, onSave: (String) -> Unit) {
+private fun CommentThread(comment: CommentItem, shape: Shape, activeImage: CommentImageOrigin?, onOpen: (CommentImageOrigin) -> Unit, onSave: (String) -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = scheme.surfaceContainer) {
+    Surface(modifier = Modifier.fillMaxWidth(), shape = shape, color = scheme.surfaceContainer) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CommentAuthor(comment, reply = false)
             if (comment.content.isNotBlank()) Text(comment.content, style = MaterialTheme.typography.bodyLarge)

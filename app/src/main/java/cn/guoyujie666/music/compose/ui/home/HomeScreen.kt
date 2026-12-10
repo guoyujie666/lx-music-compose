@@ -1,7 +1,15 @@
 package cn.guoyujie666.music.compose.ui.home
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.material.icons.automirrored.rounded.MenuOpen
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.WideNavigationRailValue
+import androidx.compose.material3.rememberWideNavigationRailState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -9,7 +17,6 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
@@ -98,7 +105,20 @@ fun HomeScreen(navigator: Navigator, onOpenPlayer: () -> Unit) {
     val pager = rememberPagerState(pageCount = { labels.size }, initialPage = selectedTab)
     val searchPageActive = selectedTab == 0 && pager.currentPage == 0 && navigator.current() == HomeRoute
 
-    LaunchedEffect(selectedTab) { pager.animateScrollToPage(selectedTab) }
+    // Navigation-bar destinations switch with a fade-through, not the pager's lateral slide.
+    val pageFade = remember { Animatable(1f) }
+    val motion = MaterialTheme.motionScheme
+    val fadeOutSpec = motion.fastEffectsSpec<Float>()
+    val fadeInSpec = motion.defaultEffectsSpec<Float>()
+    LaunchedEffect(selectedTab) {
+        if (pager.currentPage != selectedTab) {
+            pageFade.animateTo(0f, fadeOutSpec)
+            pager.scrollToPage(selectedTab)
+            pageFade.animateTo(1f, fadeInSpec)
+        } else if (pageFade.value != 1f) {
+            pageFade.snapTo(1f)
+        }
+    }
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { selectedTab = it }
     }
@@ -110,11 +130,28 @@ fun HomeScreen(navigator: Navigator, onOpenPlayer: () -> Unit) {
 
     Row(Modifier.fillMaxSize()) {
         if (isWide) {
-            WideNavigationRail(Modifier.fillMaxHeight()) {
+            val railState = rememberWideNavigationRailState()
+            val railScope = rememberCoroutineScope()
+            val railExpanded = railState.targetValue == WideNavigationRailValue.Expanded
+            WideNavigationRail(
+                modifier = Modifier.fillMaxHeight(),
+                state = railState,
+                header = {
+                    IconButton(
+                        onClick = { railScope.launch { railState.toggle() } },
+                        modifier = Modifier.padding(start = 24.dp),
+                    ) {
+                        Icon(
+                            if (railExpanded) Icons.AutoMirrored.Rounded.MenuOpen else Icons.Rounded.Menu,
+                            t(if (railExpanded) "nav_collapse" else "nav_expand"),
+                        )
+                    }
+                },
+            ) {
                 labels.forEachIndexed { index, label ->
                     val selected = selectedTab == index
                     WideNavigationRailItem(
-                        railExpanded = false,
+                        railExpanded = railExpanded,
                         selected = selected,
                         onClick = { selectedTab = index },
                         icon = { HomeTabIcon(index, selected) },
@@ -133,7 +170,16 @@ fun HomeScreen(navigator: Navigator, onOpenPlayer: () -> Unit) {
             val playerPadding = if (hideDock) 0.dp else with(LocalDensity.current) { playerHeight.toDp() }
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 CompositionLocalProvider(LocalMiniPlayerBottomPadding provides playerPadding) {
-                    HorizontalPager(state = pager, userScrollEnabled = settings.homePageScroll, modifier = Modifier.fillMaxSize()) { page ->
+                    HorizontalPager(
+                        state = pager,
+                        userScrollEnabled = settings.homePageScroll,
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            alpha = pageFade.value
+                            val scale = 0.96f + 0.04f * pageFade.value
+                            scaleX = scale
+                            scaleY = scale
+                        },
+                    ) { page ->
                         when (page) {
                             0 -> SearchTab(
                                 onSongListClick = openList,

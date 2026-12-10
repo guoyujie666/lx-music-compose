@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Delete
@@ -29,7 +30,6 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ListItemDefaults
@@ -402,19 +402,30 @@ private fun SyncSettings(viewModel: SettingsViewModel) {
             viewModel.update { copy(syncIpAddress = host, syncPort = newPort) }
         }
     }
-    SettingsHeading("信息")
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("当前设备地址：192.168.31.188", style = MaterialTheme.typography.bodyLarge)
-            Text("状态：未连接", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = {
+    val deviceAddress = remember { localIpv4Address() }
+    SettingsGroup("信息") {
+        action(
+            title = "当前设备地址",
+            description = "${deviceAddress ?: "未连接到局域网"} · 状态：未连接",
+            leadingIcon = Icons.Rounded.ContentCopy,
+        ) {
+            if (deviceAddress != null) {
                 context.getSystemService(android.content.ClipboardManager::class.java)
-                    .setPrimaryClip(android.content.ClipData.newPlainText("同步地址", "http://192.168.31.188:$port"))
+                    .setPrimaryClip(android.content.ClipData.newPlainText("同步地址", "http://$deviceAddress:$port"))
                 Toast.makeText(context, "已复制当前设备地址", Toast.LENGTH_SHORT).show()
-            }) { Text("复制地址") }
+            }
         }
     }
 }
+
+/** First site-local IPv4 address of an active interface, e.g. the Wi-Fi LAN address. */
+private fun localIpv4Address(): String? = runCatching {
+    java.net.NetworkInterface.getNetworkInterfaces().toList()
+        .filter { it.isUp && !it.isLoopback }
+        .flatMap { it.inetAddresses.toList() }
+        .firstOrNull { it is java.net.Inet4Address && it.isSiteLocalAddress }
+        ?.hostAddress
+}.getOrNull()
 
 private fun isSyncAddressValid(address: String): Boolean =
     address.isBlank() || android.util.Patterns.IP_ADDRESS.matcher(address.trim()).matches()

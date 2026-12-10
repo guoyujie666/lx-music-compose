@@ -6,7 +6,6 @@
 
 package cn.guoyujie666.music.compose.ui.home.tabs
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -17,8 +16,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ManageSearch
@@ -28,18 +25,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -50,6 +40,10 @@ import cn.guoyujie666.music.compose.ui.home.LocalMiniPlayerBottomPadding
 import cn.guoyujie666.music.compose.ui.home.viewmodel.*
 import cn.guoyujie666.music.compose.ui.i18n.t
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.ui.unit.Dp
 
 @Composable
 fun SearchTab(
@@ -68,83 +62,96 @@ fun SearchTab(
     val library: UserListViewModel = hiltViewModel()
     val lists by library.userLists.collectAsStateWithLifecycle()
     var pendingSong by remember { mutableStateOf<MusicInfo?>(null) }
-    var focused by remember { mutableStateOf(false) }
-    val focus = LocalFocusManager.current
-    val playerPadding = LocalMiniPlayerBottomPadding.current
-    val editingSearch = isActivePage && focused
-    LaunchedEffect(isActivePage, focused) {
-        // The pager can keep this tab composed after navigating away.
-        if (!isActivePage && focused) focus.clearFocus(force = true)
-    }
+    val scope = rememberCoroutineScope()
+    val searchBar = rememberSearchBarState()
+    val text = rememberTextFieldState(state.query)
+    val expanded = searchBar.targetValue == SearchBarValue.Expanded
+
+    // The field and the view model own the same query; mirror edits in both directions.
+    LaunchedEffect(text) { snapshotFlow { text.text.toString() }.collect(viewModel::onQueryChange) }
+    LaunchedEffect(state.query) { if (text.text.toString() != state.query) text.setTextAndPlaceCursorAtEnd(state.query) }
+    // The pager can keep this tab composed after navigating away.
+    LaunchedEffect(isActivePage) { if (!isActivePage) searchBar.animateToCollapsed() }
+
     val submit: (String) -> Unit = { word ->
         if (word.isNotBlank()) {
             viewModel.search(word)
-            focus.clearFocus()
+            scope.launch { searchBar.animateToCollapsed() }
         }
     }
-    BackHandler(enabled = editingSearch) { focus.clearFocus() }
+    val inputField = @Composable {
+        SearchBarDefaults.InputField(
+            textFieldState = text,
+            searchBarState = searchBar,
+            onSearch = submit,
+            placeholder = { Text(t("search_placeholder"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = {
+                if (expanded) {
+                    IconButton(onClick = { scope.launch { searchBar.animateToCollapsed() } }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("back"))
+                    }
+                } else {
+                    Icon(Icons.Rounded.Search, null)
+                }
+            },
+            trailingIcon = if (text.text.isNotEmpty()) ({
+                IconButton(onClick = viewModel::clearResults) { Icon(Icons.Rounded.Close, t("library_clear_search")) }
+            }) else null,
+        )
+    }
 
     Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.widthIn(max = 900.dp).fillMaxSize()) {
-            var inputHeight by remember { mutableIntStateOf(0) }
-            Column(Modifier.fillMaxSize()) {
-                SearchInput(
-                    query = state.query,
-                    onQueryChange = viewModel::onQueryChange,
-                    onSearch = { submit(state.query) },
-                    onClear = viewModel::clearResults,
-                    focused = editingSearch,
-                    onFocusChanged = { focused = it },
-                    onBack = { focus.clearFocus() },
-                    modifier = Modifier.onSizeChanged { inputHeight = it.height },
+        AppBarWithSearch(state = searchBar, inputField = inputField, windowInsets = WindowInsets(0, 0, 0, 0))
+        Column(Modifier.widthIn(max = 900.dp).fillMaxSize()) {
+            SearchFilters(
+                type = state.searchType,
+                source = state.selectedSource,
+                useAlias = settings.sourceNameType == "alias",
+                onTypeChange = viewModel::setSearchType,
+                onSourceChange = viewModel::selectSource,
+            )
+            if (!state.hasSearched) {
+                SearchDiscovery(
+                    state = state,
+                    showHot = settings.searchIsShowHotSearch,
+                    showHistory = settings.searchIsShowHistorySearch,
+                    bottomPadding = LocalMiniPlayerBottomPadding.current,
+                    onSearch = submit,
+                    onRemoveHistory = viewModel::removeHistory,
+                    onClearHistory = viewModel::clearHistory,
                 )
-                SearchFilters(
-                    type = state.searchType,
-                    source = state.selectedSource,
-                    useAlias = settings.sourceNameType == "alias",
-                    onTypeChange = viewModel::setSearchType,
-                    onSourceChange = viewModel::selectSource,
+            } else {
+                SearchResults(
+                    state = state,
+                    current = current?.musicInfo,
+                    showAlbum = settings.listIsShowAlbumName,
+                    showDuration = settings.listIsShowInterval,
+                    showSource = settings.listIsShowSource,
+                    onPlay = onPlay,
+                    onPlayLater = onPlayLater,
+                    onAdd = { pendingSong = it },
+                    onOpenList = onSongListClick,
+                    onRefresh = viewModel::refresh,
+                    onLoadMore = viewModel::loadMore,
+                    onRetry = viewModel::retry,
+                    modifier = Modifier.weight(1f),
                 )
-                if (editingSearch || !state.hasSearched) {
-                    SearchDiscovery(
-                        state = state,
-                        showHot = settings.searchIsShowHotSearch,
-                        showHistory = settings.searchIsShowHistorySearch,
-                        onSearch = submit,
-                        onRemoveHistory = viewModel::removeHistory,
-                        onClearHistory = viewModel::clearHistory,
-                    )
-                } else {
-                    SearchResults(
-                        state = state,
-                        current = current?.musicInfo,
-                        showAlbum = settings.listIsShowAlbumName,
-                        showDuration = settings.listIsShowInterval,
-                        showSource = settings.listIsShowSource,
-                        onPlay = onPlay,
-                        onPlayLater = onPlayLater,
-                        onAdd = { pendingSong = it },
-                        onOpenList = onSongListClick,
-                        onRefresh = viewModel::refresh,
-                        onLoadMore = viewModel::loadMore,
-                        onRetry = viewModel::retry,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
             }
-            if (editingSearch && state.query.isNotBlank() && inputHeight > 0) {
-                val anchor = with(LocalDensity.current) { inputHeight.toDp() }
-                Box(
-                    Modifier.matchParentSize().imePadding()
-                        .padding(start = 16.dp, end = 16.dp, top = anchor - 4.dp, bottom = maxOf(8.dp, playerPadding)),
-                ) {
-                    SearchSuggestionsDropdown(
-                        query = state.query,
-                        suggestions = state.suggestions,
-                        onSearch = submit,
-                    )
-                }
-            }
+        }
+    }
+    ExpandedFullScreenSearchBar(state = searchBar, inputField = inputField) {
+        if (state.query.isBlank()) {
+            SearchDiscovery(
+                state = state,
+                showHot = settings.searchIsShowHotSearch,
+                showHistory = settings.searchIsShowHistorySearch,
+                bottomPadding = 0.dp,
+                onSearch = submit,
+                onRemoveHistory = viewModel::removeHistory,
+                onClearHistory = viewModel::clearHistory,
+            )
+        } else {
+            SearchSuggestionList(state.query, state.suggestions, submit)
         }
     }
     pendingSong?.let { song ->
@@ -165,60 +172,10 @@ fun SearchTab(
     }
 }
 
-@Composable
-internal fun SearchInput(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    onSearch: () -> Unit,
-    onClear: () -> Unit,
-    focused: Boolean,
-    onFocusChanged: (Boolean) -> Unit,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scheme = MaterialTheme.colorScheme
-    TextField(
-        value = query,
-        onValueChange = onQueryChange,
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-            .onFocusChanged { onFocusChanged(it.isFocused) },
-        singleLine = true,
-        label = { Text(t("tab_search")) },
-        placeholder = { Text(t("search_placeholder"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = {
-            IconButton(onClick = if (focused) onBack else onSearch) {
-                Icon(if (focused) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Search,
-                    t(if (focused) "back" else "tab_search"))
-            }
-        },
-        trailingIcon = {
-            Row {
-                if (query.isNotEmpty()) IconButton(onClick = onClear) {
-                    Icon(Icons.Rounded.Close, t("library_clear_search"))
-                }
-                if (focused && query.isNotBlank()) FilledIconButton(onClick = onSearch) {
-                    Icon(Icons.Rounded.Search, t("tab_search"))
-                }
-            }
-        },
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = scheme.primaryContainer.copy(alpha = 0.65f),
-            unfocusedContainerColor = scheme.surfaceContainerHigh,
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent,
-        ),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-    )
-}
+private val searchSources = listOf("all", "kw", "kg", "tx", "wy", "mg")
 
 @Composable
 private fun SearchFilters(type: Int, source: String, useAlias: Boolean, onTypeChange: (Int) -> Unit, onSourceChange: (String) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    val sourceName: @Composable (String) -> String = { id ->
-        if (id == "all") t("src_all") else t(if (useAlias) "source_alias_$id" else "src_$id")
-    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -229,66 +186,40 @@ private fun SearchFilters(type: Int, source: String, useAlias: Boolean, onTypeCh
                 checked = type == 0, onCheckedChange = { if (it) onTypeChange(0) },
                 shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
                 modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
-                contentPadding = PaddingValues(horizontal = 8.dp),
             ) { Text(t("music"), maxLines = 1) }
             FilledTonalToggleButton(
                 checked = type == 1, onCheckedChange = { if (it) onTypeChange(1) },
                 shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
                 modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
-                contentPadding = PaddingValues(horizontal = 8.dp),
             ) { Text(t("songlist"), maxLines = 1) }
         }
-        Box(Modifier.weight(0.9f)) {
-            FilledTonalButton(
-                onClick = { expanded = true }, modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-            ) {
-                Icon(Icons.Rounded.CloudQueue, null, Modifier.size(18.dp))
-                Text(sourceName(source), Modifier.padding(start = 6.dp).weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Icon(Icons.Rounded.ArrowDropDown, null)
-            }
-            ExpressiveActionMenu(expanded, { expanded = false }, contentPadding = PaddingValues(vertical = 4.dp)) {
-                listOf("all", "kw", "kg", "tx", "wy", "mg").forEach { id ->
-                    SelectableDropdownMenuItem(
-                        selected = source == id,
-                        onClick = { expanded = false; onSourceChange(id) },
-                        text = { Text(sourceName(id)) },
-                        shapes = MenuDefaults.itemShapes(selectedShape = MaterialTheme.shapes.large),
-                        leadingIcon = { Box(Modifier.size(MenuDefaults.LeadingIconSize)) },
-                        selectedLeadingIcon = { Icon(Icons.Rounded.Check, null) },
-                    )
-                }
-            }
-        }
+        SourceMenuButton(
+            sources = searchSources,
+            selected = source,
+            label = { id -> if (id == "all") t("src_all") else t(if (useAlias) "source_alias_$id" else "src_$id") },
+            onSelect = onSourceChange,
+        )
     }
 }
 
 @Composable
-private fun SearchSuggestionsDropdown(query: String, suggestions: List<String>, onSearch: (String) -> Unit) {
+private fun SearchSuggestionList(query: String, suggestions: List<String>, onSearch: (String) -> Unit) {
     val words = remember(query, suggestions) { (listOf(query.trim()) + suggestions).distinct() }
     val title = t("search_suggestions")
-    Surface(
-        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).semantics { paneTitle = title },
-        shape = MaterialTheme.shapes.largeIncreased,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shadowElevation = 8.dp,
+    LazyColumn(
+        Modifier.fillMaxSize().semantics { paneTitle = title },
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
     ) {
-        LazyColumn(
-            contentPadding = PaddingValues(4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            itemsIndexed(words, key = { _, word -> word }) { index, word ->
-                SegmentedListItem(
-                    onClick = { onSearch(word) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shapes = ListItemDefaults.segmentedShapes(index, words.size),
-                    leadingContent = { Icon(Icons.Rounded.Search, null) },
-                    colors = ListItemDefaults.segmentedColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ),
-                ) {
-                    Text(word, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+        itemsIndexed(words, key = { _, word -> word }) { index, word ->
+            SegmentedListItem(
+                onClick = { onSearch(word) },
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ListItemDefaults.segmentedShapes(index, words.size),
+                leadingContent = { Icon(Icons.Rounded.Search, null) },
+                colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            ) {
+                Text(word, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -299,6 +230,7 @@ private fun SearchDiscovery(
     state: SearchUiState,
     showHot: Boolean,
     showHistory: Boolean,
+    bottomPadding: Dp,
     onSearch: (String) -> Unit,
     onRemoveHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
@@ -308,15 +240,15 @@ private fun SearchDiscovery(
     val scheme = MaterialTheme.colorScheme
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp + LocalMiniPlayerBottomPadding.current),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp + bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
     ) {
         if (showHistory && state.searchHistory.isNotEmpty()) {
             item {
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.History, null, Modifier.size(20.dp), tint = scheme.primary)
                     Text(t("recent"), Modifier.weight(1f).padding(start = 8.dp).semantics { heading() },
-                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        style = MaterialTheme.typography.titleMediumEmphasized)
                     TextButton(onClick = { editingHistory = !editingHistory }) { Text(t(if (editingHistory) "done" else "search_manage_history")) }
                     IconButton(onClick = { confirmClear = true }) { Icon(Icons.Rounded.DeleteSweep, t("search_clear_history")) }
                 }
@@ -385,7 +317,7 @@ private fun SearchDiscovery(
 private fun SearchSectionTitle(text: String, hot: Boolean = false) {
     Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(if (hot) Icons.Rounded.LocalFireDepartment else Icons.Rounded.Search, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-        Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMediumEmphasized)
     }
 }
 
@@ -459,7 +391,7 @@ private fun SearchResults(
                     LazyColumn(
                         Modifier.fillMaxSize(), state = list,
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
                     ) {
                         itemsIndexed(state.results, key = { _, song -> "${song.source}:${song.id}" }) { index, song ->
                             OnlineSongRow(

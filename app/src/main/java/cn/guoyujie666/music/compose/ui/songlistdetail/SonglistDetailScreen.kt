@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -40,22 +42,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.MediumFlexibleTopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -67,7 +68,6 @@ import cn.guoyujie666.music.compose.ui.common.AppLoadingIndicator
 import cn.guoyujie666.music.compose.ui.common.ExpressivePullToRefreshBox
 import cn.guoyujie666.music.compose.ui.common.OnlineSongRow
 import cn.guoyujie666.music.compose.ui.common.PlaylistArtwork
-import cn.guoyujie666.music.compose.ui.common.appBarSurfaceColors
 import cn.guoyujie666.music.compose.ui.common.playlistPlayCount
 import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
 import cn.guoyujie666.music.compose.ui.home.viewmodel.SettingsViewModel
@@ -102,12 +102,18 @@ fun SonglistDetailScreen(
     val playbackId = "songlist:${state.source}:${state.listId}"
     LaunchedEffect(listId, source) { viewModel.load(listId, source) }
 
-    Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Surface(modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxSize()) {
-            TopAppBar(
-                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            MediumFlexibleTopAppBar(
+                title = { Text(state.name.ifBlank { title }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                subtitle = if (state.author.isNotBlank()) ({ Text(state.author, maxLines = 1, overflow = TextOverflow.Ellipsis) }) else null,
                 navigationIcon = { AppBarBackButton(onBack) },
-                colors = appBarSurfaceColors(),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
+                scrollBehavior = scrollBehavior,
             )
             Box(
                 Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
@@ -155,7 +161,9 @@ fun SonglistDetailScreen(
                 title = { Text(t("playlist_uncollect")) },
                 text = { Text(t("playlist_uncollect_message", "name" to saved.name)) },
                 confirmButton = {
-                    Button(onClick = { library.deleteList(id); removeCollectionId = null }) { Text(t("confirm")) }
+                    TextButton(onClick = { library.deleteList(id); removeCollectionId = null }) {
+                        Text(t("playlist_uncollect"), color = MaterialTheme.colorScheme.error)
+                    }
                 },
                 dismissButton = { TextButton(onClick = { removeCollectionId = null }) { Text(t("cancel")) } },
             )
@@ -222,14 +230,7 @@ private fun SongListDetailContent(
                 item(key = "playlist-header") {
                     PlaylistHeader(state, useAlias, collected, onPlayAll, onCollect)
                 }
-                item(key = "tracks-heading") {
-                    Text(
-                        t("songs_count", "n" to maxOf(state.songs.size, state.total).toString()),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 6.dp).semantics { heading() },
-                    )
-                }
+                item(key = "tracks-gap") { Spacer(Modifier.height(4.dp)) }
             }
             itemsIndexed(state.songs, key = { index, _ -> index }) { index, song ->
                 OnlineSongRow(
@@ -288,28 +289,21 @@ private fun PlaylistHeader(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
-        color = colors.primaryContainer,
-        contentColor = colors.onPrimaryContainer,
+        color = colors.secondaryContainer,
+        contentColor = colors.onSecondaryContainer,
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 PlaylistArtwork(state.pic, Modifier.size(88.dp).clip(MaterialTheme.shapes.large))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        state.name.ifBlank { t("songlist") },
-                        modifier = Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (state.author.isNotBlank()) {
-                        Text(state.author, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
                     val platform = state.source.takeIf { it.isNotBlank() }?.let { t(if (useAlias) "source_alias_$it" else "src_$it") }
                     val plays = state.playCount.takeIf { it > 0 }?.let { t("play_count", "n" to playlistPlayCount(it)) }
                     val metadata = listOfNotNull(platform, plays).joinToString(" · ")
-                    if (metadata.isNotEmpty()) Text(metadata, style = MaterialTheme.typography.labelMedium)
+                    if (metadata.isNotEmpty()) Text(metadata, style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        t("songs_count", "n" to maxOf(state.songs.size, state.total).toString()),
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                    )
                 }
             }
             PlaylistDescription(state.desc)

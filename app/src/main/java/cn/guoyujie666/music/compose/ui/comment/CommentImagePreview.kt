@@ -1,8 +1,6 @@
 package cn.guoyujie666.music.compose.ui.comment
 
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -87,7 +85,6 @@ import coil3.request.crossfade
 import coil3.size.Scale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 private val ThumbnailCorner = 8.dp
 
@@ -189,14 +186,13 @@ internal fun CommentImagePreview(
     val thumb = origin.thumbnail
     val canDrawImage = thumb != null || painterState is AsyncImagePainter.State.Success
 
+    val settleSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     fun settle(target: Float) {
         motion.animation?.cancel()
         motion.animation = scope.launch {
-            val duration = if (target == 0f) 240 else 280
-            animate(
-                initialValue = motion.reveal, targetValue = target,
-                animationSpec = tween((duration * kotlin.math.abs(target - motion.reveal)).roundToInt(), easing = FastOutSlowInEasing)
-            ) { value, _ -> motion.reveal = value }
+            animate(initialValue = motion.reveal, targetValue = target, animationSpec = settleSpec) { value, _ ->
+                motion.reveal = value.coerceIn(0f, 1f)
+            }
             if (target == 0f) closeCallback()
         }
     }

@@ -338,10 +338,23 @@ object Strings {
         "word_highlight_style" to "逐字歌词样式",
         "word_highlight_style_fade" to "逐字渐变",
         "word_highlight_style_sweep" to "从左到右覆盖",
+        "choose_board" to "选择榜单",
+        "nav_expand" to "展开导航", "nav_collapse" to "收起导航",
+        "theme_style_TonalSpot" to "柔和色调", "theme_style_Neutral" to "中性", "theme_style_Vibrant" to "鲜明",
+        "theme_style_Expressive" to "表现力", "theme_style_Rainbow" to "彩虹", "theme_style_FruitSalad" to "缤纷",
+        "theme_style_Monochrome" to "单色", "theme_style_Fidelity" to "保真", "theme_style_Content" to "内容",
+        "theme_spec_SPEC_2021" to "2021 规范", "theme_spec_SPEC_2025" to "2025 规范",
+        "choose_genre" to "选择分类",
     )
 
     private val en = mapOf(
         "tab_search" to "Search", "tab_songlist" to "Discover",
+        "choose_board" to "Choose chart", "choose_genre" to "Choose category",
+        "nav_expand" to "Expand navigation", "nav_collapse" to "Collapse navigation",
+        "theme_style_TonalSpot" to "Tonal spot", "theme_style_Neutral" to "Neutral", "theme_style_Vibrant" to "Vibrant",
+        "theme_style_Expressive" to "Expressive", "theme_style_Rainbow" to "Rainbow", "theme_style_FruitSalad" to "Fruit salad",
+        "theme_style_Monochrome" to "Monochrome", "theme_style_Fidelity" to "Fidelity", "theme_style_Content" to "Content",
+        "theme_spec_SPEC_2021" to "2021 spec", "theme_spec_SPEC_2025" to "2025 spec",
         "search_placeholder" to "Search songs, artists or playlists",
         "search_suggestions" to "Suggestions",
         "search_start" to "Find your next favourite",

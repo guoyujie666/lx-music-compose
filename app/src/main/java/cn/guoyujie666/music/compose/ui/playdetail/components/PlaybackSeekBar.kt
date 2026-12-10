@@ -1,7 +1,6 @@
 package cn.guoyujie666.music.compose.ui.playdetail.components
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -105,7 +104,7 @@ internal fun PlaybackSeekTrack(
     waveMotionEnabled: Boolean = true,
 ) {
     // A newly composed track starts at the amplitude for its current playback state.
-    val amplitude by animateFloatAsState(if (isPlaying) 1f else 0f, tween(220), label = "seekWaveAmplitude")
+    val amplitude by animateFloatAsState(if (isPlaying) 1f else 0f, MaterialTheme.motionScheme.fastEffectsSpec(), label = "seekWaveAmplitude")
     var phase by remember { mutableFloatStateOf(0f) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val moveWave = isPlaying && waveMotionEnabled

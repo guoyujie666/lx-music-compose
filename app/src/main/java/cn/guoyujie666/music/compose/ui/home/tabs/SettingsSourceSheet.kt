@@ -11,6 +11,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -44,6 +56,7 @@ internal fun SettingsSourceSheet(onDismiss: () -> Unit) {
     val activeId by viewModel.activeId.collectAsStateWithLifecycle()
     val initResults by viewModel.initResults.collectAsStateWithLifecycle()
     var showUrlImport by rememberSaveable { mutableStateOf(false) }
+    var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -60,7 +73,14 @@ internal fun SettingsSourceSheet(onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("自定义音源脚本可从以下地址获取：")
-            Text("https://lyswhut.github.io/lx-music-doc/mobile/custom-source", color = MaterialTheme.colorScheme.primary)
+            val docUrl = "https://lyswhut.github.io/lx-music-doc/mobile/custom-source"
+            Text(
+                buildAnnotatedString {
+                    withLink(LinkAnnotation.Url(docUrl, TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)))) {
+                        append(docUrl)
+                    }
+                },
+            )
             if (sources.isEmpty()) {
                 Text("暂无自定义音源，点击下方按钮导入。")
             } else {
@@ -85,7 +105,7 @@ internal fun SettingsSourceSheet(onDismiss: () -> Unit) {
                             leadingContent = { RadioButton(selected = isSelected, onClick = null) },
                             supportingContent = supporting,
                             trailingContent = {
-                                IconButton(onClick = { viewModel.removeApi(source.id) }) {
+                                IconButton(onClick = { pendingDeleteId = source.id }) {
                                     Icon(
                                         Icons.Rounded.Delete,
                                         contentDescription = "删除 ${source.name}",
@@ -102,16 +122,33 @@ internal fun SettingsSourceSheet(onDismiss: () -> Unit) {
                     viewModel.importFromUrl(url)
                     showUrlImport = false
                 }
-            } else {
-                FilledTonalButton(onClick = { showUrlImport = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("从网址导入")
-                }
             }
-            FilledTonalButton(
-                onClick = { filePicker.launch(arrayOf("application/javascript", "text/javascript", "*/*")) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("从文件导入") }
+            ButtonGroup(overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) }, modifier = Modifier.fillMaxWidth()) {
+                if (!showUrlImport) {
+                    clickableItem(onClick = { showUrlImport = true }, label = "从网址导入", icon = { Icon(Icons.Rounded.Link, null) }, weight = 1f)
+                }
+                clickableItem(
+                    onClick = { filePicker.launch(arrayOf("application/javascript", "text/javascript", "*/*")) },
+                    label = "从文件导入", icon = { Icon(Icons.Rounded.FileOpen, null) }, weight = 1f,
+                )
+            }
         }
+    }
+
+    val deleting = sources.firstOrNull { it.id == pendingDeleteId }
+    if (deleting != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteId = null },
+            icon = { Icon(Icons.Rounded.Delete, null) },
+            title = { Text("删除自定义音源") },
+            text = { Text("确定删除「${deleting.name}」吗？删除后需要重新导入。") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.removeApi(deleting.id); pendingDeleteId = null }) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingDeleteId = null }) { Text("取消") } },
+        )
     }
 }
 

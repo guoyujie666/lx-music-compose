@@ -58,6 +58,7 @@ import cn.guoyujie666.music.compose.core.model.ThemeColorSpec
 import cn.guoyujie666.music.compose.core.model.ThemeColorStyle
 import cn.guoyujie666.music.compose.ui.common.SettingsGroup
 import cn.guoyujie666.music.compose.ui.home.viewmodel.SettingsViewModel
+import cn.guoyujie666.music.compose.ui.i18n.Strings
 import cn.guoyujie666.music.compose.ui.i18n.t
 import cn.guoyujie666.music.compose.ui.navigation.LocalBackGestures
 import cn.guoyujie666.music.compose.ui.theme.LocalSystemThemeSeed
@@ -113,10 +114,10 @@ internal fun ThemeSettings(viewModel: SettingsViewModel) {
     val coverLabel = t("theme_cover_colors")
     val coverDescription = t("theme_cover_colors_desc")
     SettingsGroup {
-        choice(styleLabel, ThemeColorStyle.entries.map { it to it.name }, themeColors.style,
+        choice(styleLabel, ThemeColorStyle.entries.map { it to Strings.get("theme_style_${it.name}") }, themeColors.style,
             leadingIcon = Icons.Rounded.Palette,
         ) { style -> viewModel.updateThemeColors { copy(style = style) } }
-        choice(specLabel, ThemeColorSpec.entries.map { it to it.name }, themeColors.effectiveSpec,
+        choice(specLabel, ThemeColorSpec.entries.map { it to Strings.get("theme_spec_${it.name}") }, themeColors.effectiveSpec,
             enabled = themeColors.style.supportsSpec2025,
             leadingIcon = Icons.Rounded.Tune,
         ) { spec -> viewModel.updateThemeColors { copy(spec = spec) } }

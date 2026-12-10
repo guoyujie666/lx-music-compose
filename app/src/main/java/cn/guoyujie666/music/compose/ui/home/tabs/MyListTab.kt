@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -34,22 +33,22 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.ui.common.HomeTopAppBar
+import cn.guoyujie666.music.compose.ui.common.swapEntrance
 import cn.guoyujie666.music.compose.ui.common.MusicToggleSheet
 import cn.guoyujie666.music.compose.ui.common.PlaylistNameDialog
 import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
@@ -371,18 +372,17 @@ fun MyListTab(modifier: Modifier = Modifier, isActivePage: Boolean = true) {
     val visibleSongs = if (isReorderMode) reorderSongs else songs
     val songIndices = remember(allSongs) { allSongs.mapIndexed { index, song -> song.id to index }.toMap() }
     val scheme = MaterialTheme.colorScheme
-    Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+    val topBarScroll = TopAppBarDefaults.pinnedScrollBehavior()
+    Column(modifier.fillMaxSize().nestedScroll(topBarScroll.nestedScrollConnection), horizontalAlignment = Alignment.CenterHorizontally) {
         if (isSearching) {
             LibrarySearchBar(searchQuery, { searchQuery = it }, ::closeSearch)
         } else {
-            TopAppBar(
-                title = {
-                    Text(t(when {
-                        isMultiSelect -> "select"
-                        isReorderMode -> "change_position"
-                        else -> "tab_library"
-                    }), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                },
+            HomeTopAppBar(
+                title = t(when {
+                    isMultiSelect -> "select"
+                    isReorderMode -> "change_position"
+                    else -> "tab_library"
+                }),
                 navigationIcon = {
                     if (isMultiSelect) {
                         IconButton(onClick = ::closeSelection) { Icon(Icons.Rounded.Close, t("cancel")) }
@@ -420,8 +420,7 @@ fun MyListTab(modifier: Modifier = Modifier, isActivePage: Boolean = true) {
                         }
                     }
                 },
-                windowInsets = WindowInsets(0, 0, 0, 0),
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = scheme.surface),
+                scrollBehavior = topBarScroll,
             )
         }
 
@@ -443,7 +442,7 @@ fun MyListTab(modifier: Modifier = Modifier, isActivePage: Boolean = true) {
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
 
-            Box(Modifier.fillMaxWidth().weight(1f)) {
+            Box(Modifier.fillMaxWidth().weight(1f).swapEntrance(activeListId)) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     state = listState,
