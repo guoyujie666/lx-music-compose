@@ -40,6 +40,15 @@ jobs:
         with:
           fetch-depth: 1
 
+      # 本工作流同时发布在默认分支上用于让 Actions 页面列出它，
+      # 真正的 Compose 工程在 dev 分支，这里先挡住误在 master 上触发的情况。
+      - name: Check project layout
+        run: |
+          if [ ! -f gradlew ]; then
+            echo "::error::${{ github.ref_name }} 分支没有根目录 gradlew，本工作流面向 dev 分支。请在 Run workflow 里选择 dev，或推送 v* 标签触发。"
+            exit 1
+          fi
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
