@@ -5,7 +5,7 @@
     <string name="nothing_playing">Nothing playing</string>
     <string name="choose_local_music">Choose local music</string>
     <string name="local_music">Local music</string>
-    <string name="local_music_permission">Allow access to music stored on this watch.</string>
+    <string name="local_music_permission">Allow access to local music on this watch.</string>
     <string name="local_music_loading">Reading music…</string>
     <string name="local_music_unavailable">Could not read local music</string>
     <string name="local_music_empty">Copy music to the watch, then refresh.</string>
@@ -22,13 +22,362 @@
         <item quantity="other">%1$d tracks</item>
     </plurals>
     <string name="current_track">Current track</string>
+    <string name="track_status_playing">Playing</string>
+    <string name="track_status_paused">Paused</string>
     <string name="previous_track">Previous track</string>
     <string name="next_track">Next track</string>
     <string name="play">Play</string>
     <string name="pause">Pause</string>
     <string name="volume">Volume</string>
     <string name="more_options">More options</string>
-    <string name="repeat_mode_off">Repeat off</string>
-    <string name="repeat_mode_all">Repeat all</string>
-    <string name="repeat_mode_one">Repeat one</string>
+    <string name="repeat_mode_off">List order</string>
+    <string name="repeat_mode_all">List loop</string>
+    <string name="repeat_mode_one">Single loop</string>
+    <string name="play_mode_random">Shuffle</string>
+    <string name="play_mode_stop_after">Stop after track</string>
+    <string name="play_mode_label">Play mode</string>
+
+    <!-- Top-level Browse & Lyrics -->
+    <string name="browse_title">Library &amp; Menu</string>
+    <string name="mode_watch_local">Watch mode</string>
+    <string name="mode_watch_local_sub">Playing on watch</string>
+    <string name="menu_files">File picker</string>
+    <string name="menu_sleep_timer">Sleep timer</string>
+    <string name="menu_seek_speed">Seek &amp; speed</string>
+    <string name="menu_playlists_soon">My playlists</string>
+    <string name="menu_discover_soon">Discover &amp; search</string>
+    <string name="phase_coming_soon">Coming in next phase</string>
+    <string name="lyrics_title">Lyrics</string>
+    <string name="lyrics_no_track">Play a track to view lyrics</string>
+    <string name="lyrics_ready_phase3">Synced lyrics coming in Phase 3</string>
+
+    <!-- Playback Seek, Speed & Offload -->
+    <string name="seek_speed_title">Seek &amp; speed</string>
+    <string name="seek_position">Position</string>
+    <string name="seek_back_15">-10s</string>
+    <string name="seek_forward_15">+10s</string>
+    <string name="playback_speed">Speed</string>
+    <string name="audio_offload">Audio offload</string>
+    <string name="audio_offload_sub">Save battery on watch</string>
+
+    <!-- Sleep Timer -->
+    <string name="sleep_timer_title">Sleep timer</string>
+    <string name="sleep_timer_off">Off</string>
+    <string name="sleep_timer_remaining">Remaining %1$s</string>
+    <string name="sleep_timer_waiting_track">Stopping after current track</string>
+    <string name="sleep_timer_minutes">%1$d min</string>
+    <string name="sleep_timer_finish_track">Finish current track</string>
+    <string name="sleep_timer_custom">Custom (%1$d min)</string>
+    <string name="sleep_timer_start">Start timer</string>
+    <string name="sleep_timer_cancel">Cancel timer</string>
+
+    <!-- Queue & Local Grouping -->
+    <string name="remove_from_queue">Remove</string>
+    <string name="play_next">Play next</string>
+    <string name="shuffle_all">Shuffle all</string>
+    <string name="group_all">All</string>
+    <string name="group_folder">Folder</string>
+    <string name="group_artist">Artist</string>
+    <string name="group_album">Album</string>
+    <string name="unknown_group">Unknown</string>
+    <string name="back_to_groups">All groups</string>
+
+    <!-- Custom File Picker -->
+    <string name="file_picker_title">Files</string>
+    <string name="file_picker_roots">Storage</string>
+    <string name="file_picker_up">Parent folder</string>
+    <string name="file_picker_empty">Empty folder</string>
+    <string name="file_picker_all_files_needed">All-files access required</string>
+    <string name="file_picker_grant_access">Grant storage access</string>
+    <string name="file_picker_select_dir">Use this folder</string>
+    <string name="file_picker_selected">Selected: %1$s</string>
+    <string name="file_root_app_music">App Music</string>
+    <string name="file_root_app_scripts">App Scripts (.js)</string>
+    <string name="file_root_app_backups">App Backups (.lxmc)</string>
+    <string name="file_root_shared_download">Download</string>
+    <string name="file_root_shared_music">Shared Music</string>
+    <string name="file_root_shared_storage">Internal Storage</string>
+
+    <!-- Phase 2: Playlists, Editing, Sorting & Backup -->
+    <string name="playlists_title">My playlists</string>
+    <string name="playlist_default_name">Default list</string>
+    <string name="playlist_love_name">Favorites</string>
+    <string name="playlist_custom_section">Custom playlists</string>
+    <string name="playlist_new">New playlist</string>
+    <string name="playlist_rename">Rename playlist</string>
+    <string name="playlist_delete">Delete playlist</string>
+    <string name="playlist_delete_confirm">Delete "%1$s"? Songs inside will be removed from this list.</string>
+    <string name="playlist_name_hint">Playlist name</string>
+    <string name="playlist_empty">No songs in this playlist yet</string>
+    <string name="playlist_play_all">Play all</string>
+    <string name="playlist_manage">Manage</string>
+    <string name="playlist_search">Filter</string>
+    <string name="playlist_search_hint">Search title or artist</string>
+    <string name="playlist_filter_active">Filter: %1$s</string>
+    <string name="playlist_clear_filter">Clear</string>
+    <string name="playlist_no_matches">No matching songs</string>
+    <string name="playlist_online_source_hint">Import a custom JS source in Phase 3 to play online songs</string>
+    <string name="playlist_remove_song">Remove</string>
+
+    <string name="playlist_sort_title">Sort songs</string>
+    <string name="sort_field_section">Sort by</string>
+    <string name="sort_order_section">Order</string>
+    <string name="sort_by_title">Title</string>
+    <string name="sort_by_artist">Artist</string>
+    <string name="sort_by_album">Album</string>
+    <string name="sort_by_duration">Duration</string>
+    <string name="sort_by_source">Source</string>
+    <string name="sort_ascending">Ascending</string>
+    <string name="sort_descending">Descending</string>
+    <string name="sort_shuffle">Shuffle</string>
+    <string name="sort_apply">Apply sort</string>
+
+    <string name="playlist_reorder_title">Reorder</string>
+    <string name="playlist_reorder_hint">Tap a song, then use buttons or crown</string>
+    <string name="reorder_top">Move to top</string>
+    <string name="reorder_up">Move up</string>
+    <string name="reorder_down">Move down</string>
+    <string name="reorder_bottom">Move to bottom</string>
+    <string name="reorder_save">Save order</string>
+
+    <string name="playlist_multiselect_title">Multi-select</string>
+    <string name="select_all">Select all</string>
+    <string name="deselect_all">Clear</string>
+    <string name="invert_selection">Invert</string>
+    <string name="multiselect_action">Actions (%1$d)</string>
+    <string name="batch_add_to">Add to playlist</string>
+    <string name="batch_move_to">Move to playlist</string>
+    <string name="batch_remove">Remove selected</string>
+    <string name="batch_remove_confirm">Remove %1$d selected songs from this playlist?</string>
+
+    <string name="playlist_duplicates_title">Duplicates</string>
+    <string name="duplicates_none">No duplicate songs found</string>
+    <string name="duplicates_found">%1$d duplicate songs found</string>
+    <string name="duplicates_clean">Clean %1$d</string>
+    <string name="duplicates_keep">Keep</string>
+
+    <string name="song_detail_title">Song details</string>
+    <string name="song_like">Favorite</string>
+    <string name="song_unlike">Unfavorite</string>
+    <string name="song_add_to_playlist">Add to playlist</string>
+    <string name="song_meta_artist">Artist: %1$s</string>
+    <string name="song_meta_album">Album: %1$s</string>
+    <string name="song_meta_duration">Duration: %1$s</string>
+    <string name="song_meta_source">Source: %1$s</string>
+    <string name="source_local">Local</string>
+    <string name="source_kw">KW</string>
+    <string name="source_kg">KG</string>
+    <string name="source_tx">TX</string>
+    <string name="source_wy">WY</string>
+    <string name="source_mg">MG</string>
+    <string name="source_other">Online</string>
+
+    <string name="backup_title">Backup &amp; restore</string>
+    <string name="backup_export_section">Export .lxmc</string>
+    <string name="backup_export_all_data">Export all data</string>
+    <string name="backup_export_all_data_sub">Playlists &amp; settings</string>
+    <string name="backup_export_all_lists">Export all playlists</string>
+    <string name="backup_export_single_list">Export this playlist</string>
+    <string name="backup_export_settings">Export settings only</string>
+    <string name="backup_import_section">Import .lxmc</string>
+    <string name="backup_import_file">Import .lxmc backup</string>
+    <string name="backup_import_short">Import</string>
+    <plurals name="playlist_count">
+        <item quantity="one">%1$d playlist</item>
+        <item quantity="other">%1$d playlists</item>
+    </plurals>
+    <string name="backup_import_confirm_title">Import backup?</string>
+    <string name="backup_import_confirm_body">Restore playlists or settings from "%1$s"? Existing playlists will be merged.</string>
+    <string name="backup_export_success">Saved: %1$s</string>
+    <string name="backup_import_success">Imported %1$d lists</string>
+    <string name="backup_import_settings_success">Settings restored</string>
+    <string name="backup_failed">Operation failed</string>
+
+    <string name="action_confirm">Confirm</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_done">Done</string>
+
+    <!-- Phase 3: Custom JS Sources, Discover, Lyrics & Comments -->
+    <string name="discover_title">Discover &amp; search</string>
+    <string name="discover_search">Search music</string>
+    <string name="discover_plaza">Songlist plaza</string>
+    <string name="discover_leaderboards">Leaderboards</string>
+    <string name="discover_user_api">Custom sources</string>
+
+    <string name="user_api_title">Custom sources</string>
+    <string name="user_api_import_file">Import .js</string>
+    <string name="user_api_import_url">Import URL</string>
+    <string name="user_api_url_hint">https://.../source.js</string>
+    <string name="user_api_empty">No custom source imported yet</string>
+    <string name="user_api_no_builtin_note">Built-in playable sources are disabled. Import a .js source script to play online tracks.</string>
+    <string name="user_api_status_ready">Ready · %1$s</string>
+    <string name="user_api_status_idle">On-demand standby</string>
+    <string name="user_api_status_loading">Initializing…</string>
+    <string name="user_api_status_failed">Init failed: %1$s</string>
+    <string name="user_api_delete_confirm">Delete custom source "%1$s"?</string>
+    <string name="user_api_update_title">Source notice: %1$s</string>
+    <string name="user_api_imported">Imported: %1$s</string>
+    <string name="user_api_import_failed">Import failed</string>
+    <string name="user_api_release_memory">Release JS engine</string>
+
+    <string name="source_switch_title">Switch source</string>
+    <string name="source_switch_searching">Matching other sources…</string>
+    <string name="source_switch_empty">No matching songs on other sources</string>
+    <string name="source_all">All</string>
+
+    <string name="search_title">Search</string>
+    <string name="search_hint">Tap to enter keyword</string>
+    <string name="search_tab_songs">Songs</string>
+    <string name="search_tab_lists">Playlists</string>
+    <string name="search_hot">Hot search</string>
+    <string name="search_history">History</string>
+    <string name="search_clear_history">Clear history</string>
+    <string name="search_suggestions">Suggestions</string>
+    <string name="search_loading">Searching…</string>
+    <string name="search_empty">No results found</string>
+    <string name="load_more">Load more</string>
+    <string name="loading">Loading…</string>
+    <string name="retry">Retry</string>
+
+    <string name="plaza_title">Songlist plaza</string>
+    <string name="plaza_tag_all">All tags</string>
+    <string name="plaza_sort_hot">Hot</string>
+    <string name="plaza_sort_new">New</string>
+    <string name="plaza_open_id">Open by ID / link</string>
+    <string name="plaza_open_id_hint">Playlist ID or share URL</string>
+    <string name="plaza_collect">Collect</string>
+    <string name="plaza_collected">Collected</string>
+    <string name="plaza_sync">Sync</string>
+    <string name="plaza_empty">No playlists available</string>
+
+    <string name="leaderboard_title">Leaderboards</string>
+    <string name="leaderboard_empty">No leaderboards available</string>
+
+    <string name="lyrics_loading">Loading lyrics…</string>
+    <string name="lyrics_empty">No lyrics available</string>
+    <string name="lyrics_settings_title">Lyrics settings</string>
+    <string name="lyrics_word_highlight">Word-by-word</string>
+    <string name="lyrics_translation">Translation</string>
+    <string name="lyrics_romaji">Romaji</string>
+    <string name="lyrics_tap_seek">Tap line to seek</string>
+    <string name="lyrics_font_size">Font size</string>
+    <string name="font_small">Small</string>
+    <string name="font_medium">Medium</string>
+    <string name="font_large">Large</string>
+
+    <string name="comments_title">Comments</string>
+    <string name="comments_hot">Hot</string>
+    <string name="comments_new">Latest</string>
+    <string name="comments_empty">No comments yet</string>
+    <string name="comments_no_track">Play a song to view comments</string>
+    <string name="comments_replies_expand">View %1$d replies</string>
+    <string name="comments_replies_collapse">Hide replies</string>
+    <string name="comment_image_preview">Image preview</string>
+    <string name="comment_image_zoom_hint">Crown / double-tap zoom</string>
+
+    <!-- Phase 4: Offline Downloads, Cache, Settings & Wear System Entry -->
+    <string name="downloads_title">Offline downloads</string>
+    <string name="download_song">Download offline</string>
+    <string name="download_all">Download all</string>
+    <string name="download_queue_section">Queue</string>
+    <string name="download_files_section">Downloaded</string>
+    <string name="download_empty">No downloads yet</string>
+    <string name="download_empty_hint">Download online songs with a custom source for offline listening.</string>
+    <string name="download_status_waiting">Waiting…</string>
+    <string name="download_status_running">Downloading %1$d%%</string>
+    <string name="download_status_paused">Paused</string>
+    <string name="download_status_completed">Completed</string>
+    <string name="download_status_error">Failed</string>
+    <string name="download_clear_done">Clear finished</string>
+    <string name="download_policy_title">Download policy</string>
+    <string name="download_quality">Download quality</string>
+    <string name="download_wifi_only">Wi-Fi only</string>
+    <string name="download_charging_only">Charging only</string>
+    <string name="download_delete_confirm">Delete offline file "%1$s"?</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="settings_playback">Playback</string>
+    <string name="settings_sources">Sources &amp; platforms</string>
+    <string name="settings_appearance">Display &amp; language</string>
+    <string name="settings_storage">Storage &amp; cache</string>
+    <string name="settings_about">About</string>
+
+    <string name="setting_play_quality">Default quality</string>
+    <string name="setting_audio_offload">Audio offload</string>
+    <string name="setting_audio_offload_sub">Lower watch battery use</string>
+    <string name="setting_startup_autoplay">Auto-play on launch</string>
+    <string name="setting_save_play_time">Resume last position</string>
+    <string name="setting_auto_skip_failed">Skip failed tracks</string>
+
+    <string name="setting_source_name_style">Platform names</string>
+    <string name="setting_source_name_alias">Friendly alias</string>
+    <string name="setting_source_name_real">Official name</string>
+
+    <string name="setting_cover_colors">Dynamic cover tint</string>
+    <string name="setting_theme_mode">Theme mode</string>
+    <string name="theme_mode_dark">Dark</string>
+    <string name="theme_mode_system">System</string>
+    <string name="theme_mode_light">Light</string>
+    <string name="setting_language">Language</string>
+    <string name="lang_system">Follow system</string>
+    <string name="lang_zh_cn">简体中文</string>
+    <string name="lang_en">English</string>
+
+    <string name="setting_cache_usage">Playback cache</string>
+    <string name="setting_cache_limit">Cache limit</string>
+    <string name="setting_cache_off">Off</string>
+    <string name="setting_cache_clear">Clear cache</string>
+    <string name="setting_cache_clear_confirm">Clear %1$s of playback cache?</string>
+    <string name="setting_downloads_usage">Offline audio</string>
+    <string name="setting_storage_permission">All-files access</string>
+    <string name="setting_permission_granted">Granted</string>
+    <string name="setting_permission_limited">App folder only</string>
+
+    <string name="quality_128k">128k Standard</string>
+    <string name="quality_192k">192k High</string>
+    <string name="quality_320k">320k HQ</string>
+    <string name="quality_flac">FLAC Lossless</string>
+    <string name="quality_flac24bit">FLAC Hi-Res</string>
+
+    <string name="about_version">Version %1$s</string>
+    <string name="about_desc">Wear Material 3 watch edition\nNo built-in playable sources</string>
+
+    <string name="tile_label">LX Music</string>
+    <string name="tile_description">Resume playback or jump to Favorites, Local Music, and Playlists</string>
+    <string name="tile_resume">Resume</string>
+    <string name="tile_open_player">Open player</string>
+    <string name="tile_favorites">Favorites</string>
+    <string name="tile_local">Local</string>
+    <string name="tile_playlists">Playlists</string>
+    <string name="ongoing_playing">Playing · %1$s</string>
+
+    <!-- Phase 5: Dual-Mode & Dual-Channel Companion Sync -->
+    <string name="sync_title">Phone companion</string>
+    <string name="mode_phone_remote">Phone remote</string>
+    <string name="mode_phone_remote_sub">Controlling phone playback</string>
+    <string name="mode_switch_title">Playback mode</string>
+    <string name="sync_status_connected">Connected · %1$s</string>
+    <string name="sync_status_disconnected">Not connected</string>
+    <string name="sync_channel_title">Channel</string>
+    <string name="sync_channel_auto">Auto</string>
+    <string name="sync_channel_datalayer">Data Layer</string>
+    <string name="sync_channel_lan">LAN Wi-Fi</string>
+    <string name="sync_lan_discover">Scan LAN phones</string>
+    <string name="sync_lan_scanning">Scanning LAN…</string>
+    <string name="sync_lan_manual">Manual IP:Port</string>
+    <string name="sync_lan_host_hint">192.168.x.x:18426</string>
+    <string name="sync_lan_code">Enter 6-digit code</string>
+    <string name="sync_lan_code_hint">6-digit code</string>
+    <string name="sync_lan_pair_btn">Connect &amp; verify</string>
+    <string name="sync_pull_data">Pull playlists &amp; sources</string>
+    <string name="sync_push_data">Push watch playlists</string>
+    <string name="sync_pull_offline">Receive offline songs</string>
+    <string name="sync_strategy_title">Sync mode</string>
+    <string name="sync_strategy_merge">Merge</string>
+    <string name="sync_strategy_overwrite">Overwrite</string>
+    <string name="sync_transferring">Syncing…</string>
+    <string name="sync_done_summary">Synced %1$d lists, %2$d sources</string>
+    <string name="sync_offline_empty">No offline tracks on phone</string>
+    <string name="sync_offline_saved">Saved: %1$s</string>
+    <string name="sync_remote_volume">Phone volume %1$d%%</string>
 </resources>

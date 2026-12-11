@@ -1,0 +1,520 @@
+package cn.guoyujie666.music.compose.wear.sync
+
+import android.content.Context
+import android.util.Log
+import cn.guoyujie666.music.compose.core.model.ListIds
+import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.Quality
+import cn.guoyujie666.music.compose.core.songlist.SongListManager
+import cn.guoyujie666.music.compose.core.userapi.UserApiManager
+import cn.guoyujie666.music.compose.wear.WearPlayMode
+import cn.guoyujie666.music.compose.wear.WearPlaybackAction
+import cn.guoyujie666.music.compose.wear.WearPlaybackState
+import cn.guoyujie666.music.compose.wear.WearTrack
+import cn.guoyujie666.music.compose.wear.download.WearDownloadController
+import cn.guoyujie666.music.compose.wear.filepicker.WearFileRepository
+import cn.guoyujie666.music.compose.wearsync.BluetoothRfcommTransport
+import cn.guoyujie666.music.compose.wearsync.DiscoveredLanPeer
+import cn.guoyujie666.music.compose.wearsync.LanNsdDiscovery
+import cn.guoyujie666.music.compose.wearsync.LanSyncClient
+import cn.guoyujie666.music.compose.wearsync.OfflineTrackDescriptor
+import cn.guoyujie666.music.compose.wearsync.PlaybackTarget
+import cn.guoyujie666.music.compose.wearsync.ProxyUrlRequest
+import cn.guoyujie666.music.compose.wearsync.ProxyUrlResponse
+import cn.guoyujie666.music.compose.wearsync.RemoteControlCommand
+import cn.guoyujie666.music.compose.wearsync.RemotePlaybackState
+import cn.guoyujie666.music.compose.wearsync.SyncBundlePayload
+import cn.guoyujie666.music.compose.wearsync.SyncMergeStrategy
+import cn.guoyujie666.music.compose.wearsync.SyncPlaylistMeta
+import cn.guoyujie666.music.compose.wearsync.UserApiSyncScript
+import cn.guoyujie666.music.compose.wearsync.WearDataLayerTransport
+import cn.guoyujie666.music.compose.wearsync.WearPeerTransport
+import cn.guoyujie666.music.compose.wearsync.WearSyncCodec
+import cn.guoyujie666.music.compose.wearsync.WearTransportKind
+import cn.guoyujie666.music.compose.wearsync.selectActiveTransport
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+internal data class WearSyncUiState(
+    val target: PlaybackTarget = PlaybackTarget.Watch,
+    val preferredChannel: WearTransportKind = WearTransportKind.Auto,
+    val activeChannel: WearTransportKind? = null,
+    val connectedDeviceName: String? = null,
+    val lanHost: String = "",
+    val lanPort: Int = WearSyncCodec.DEFAULT_LAN_PORT,
+    val pairingCode: String = "",
+    val discoveredPeers: List<DiscoveredLanPeer> = emptyList(),
+    val isScanningLan: Boolean = false,
+    val syncStrategy: SyncMergeStrategy = SyncMergeStrategy.Merge,
+    val isSyncing: Boolean = false,
+    val transferProgress: Float? = null,
+    val statusMessage: String? = null,
+    val remotePlayback: RemotePlaybackState = RemotePlaybackState(),
+    val phoneOfflineCatalog: List<OfflineTrackDescriptor> = emptyList(),
+    val isLoadingOfflineCatalog: Boolean = false,
+) {
+    val isConnected: Boolean
+        get() = connectedDeviceName != null
+}
+
+internal fun parseHostPort(raw: String, defaultPort: Int = WearSyncCodec.DEFAULT_LAN_PORT): Pair<String, Int>? {
+    val cleaned = raw.trim().removePrefix("http://").removePrefix("https://").substringBefore('/')
+    if (cleaned.isBlank()) return null
+    val colon = cleaned.lastIndexOf(':')
+    return if (colon > 0) {
+        val host = cleaned.substring(0, colon).trim()
+        val port = cleaned.substring(colon + 1).trim().toIntOrNull()
+        if (host.isNotEmpty() && port != null && port in 1..65535) host to port else null
+    } else {
+        cleaned to defaultPort
+    }
+}
+
+internal fun RemotePlaybackState.toWearPlaybackState(): WearPlaybackState {
+    val track = currentTrack?.let {
+        WearTrack(
+            title = it.title,
+            artist = it.artist,
+            artworkUri = it.artworkUri,
+            mediaId = it.mediaId,
+        )
+    }
+    return WearPlaybackState(
+        currentTrack = track,
+        queue = queuePreview.map {
+            WearTrack(title = it.title, artist = it.artist, artworkUri = it.artworkUri, mediaId = it.mediaId)
+        },
+        currentQueueIndex = if (track != null) 0 else null,
+        isPlaying = isPlaying,
+        positionMs = positionMs,
+        durationMs = durationMs,
+        canSkipPrevious = track != null,
+        canSkipNext = track != null,
+        isReady = true,
+        currentMediaId = track?.mediaId,
+        playMode = when (playMode) {
+            "singleLoop" -> WearPlayMode.SingleLoop
+            "random" -> WearPlayMode.Random
+            "list" -> WearPlayMode.ListOrder
+            "none" -> WearPlayMode.StopAfterTrack
+            else -> WearPlayMode.ListLoop
+        },
+    )
+}
+
+@Singleton
+internal class WearSyncController @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val songListManager: SongListManager,
+    private val userApiManager: UserApiManager,
+    private val downloadController: WearDownloadController,
+) {
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val scriptsPrefs = context.getSharedPreferences("lx_user_api_scripts", Context.MODE_PRIVATE)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val dataLayerTransport = WearDataLayerTransport(context)
+    private val bluetoothTransport = BluetoothRfcommTransport()
+    private val nsdDiscovery = LanNsdDiscovery(context)
+
+    private val _uiState = MutableStateFlow(loadInitialState())
+    val uiState: StateFlow<WearSyncUiState> = _uiState.asStateFlow()
+
+    private val lanClient = LanSyncClient(
+        hostProvider = { _uiState.value.lanHost },
+        portProvider = { _uiState.value.lanPort },
+        pairingCodeProvider = { _uiState.value.pairingCode },
+    )
+
+    private var remotePollJob: Job? = null
+
+    init {
+        scope.launch {
+            nsdDiscovery.peers.collect { peers ->
+                _uiState.update { it.copy(discoveredPeers = peers) }
+            }
+        }
+    }
+
+    private fun loadInitialState(): WearSyncUiState {
+        val target = runCatching {
+            PlaybackTarget.valueOf(prefs.getString(KEY_TARGET, PlaybackTarget.Watch.name)!!)
+        }.getOrDefault(PlaybackTarget.Watch)
+        val channel = runCatching {
+            WearTransportKind.valueOf(prefs.getString(KEY_CHANNEL, WearTransportKind.Auto.name)!!)
+        }.getOrDefault(WearTransportKind.Auto)
+        val strategy = runCatching {
+            SyncMergeStrategy.valueOf(prefs.getString(KEY_STRATEGY, SyncMergeStrategy.Merge.name)!!)
+        }.getOrDefault(SyncMergeStrategy.Merge)
+        return WearSyncUiState(
+            target = target,
+            preferredChannel = channel,
+            syncStrategy = strategy,
+            lanHost = prefs.getString(KEY_LAN_HOST, "").orEmpty(),
+            lanPort = prefs.getInt(KEY_LAN_PORT, WearSyncCodec.DEFAULT_LAN_PORT),
+            pairingCode = prefs.getString(KEY_PAIR_CODE, "").orEmpty(),
+        )
+    }
+
+    fun setTarget(target: PlaybackTarget) {
+        prefs.edit().putString(KEY_TARGET, target.name).apply()
+        _uiState.update { it.copy(target = target) }
+        if (target == PlaybackTarget.Phone) {
+            startRemotePolling()
+        } else {
+            stopRemotePolling()
+        }
+    }
+
+    fun setPreferredChannel(channel: WearTransportKind) {
+        prefs.edit().putString(KEY_CHANNEL, channel.name).apply()
+        _uiState.update { it.copy(preferredChannel = channel) }
+    }
+
+    fun cycleChannel() {
+        val order = listOf(WearTransportKind.Auto, WearTransportKind.DataLayer, WearTransportKind.Lan)
+        val next = order[(order.indexOf(_uiState.value.preferredChannel) + 1) % order.size]
+        setPreferredChannel(next)
+    }
+
+    fun setSyncStrategy(strategy: SyncMergeStrategy) {
+        prefs.edit().putString(KEY_STRATEGY, strategy.name).apply()
+        _uiState.update { it.copy(syncStrategy = strategy) }
+    }
+
+    fun toggleSyncStrategy() {
+        val next = if (_uiState.value.syncStrategy == SyncMergeStrategy.Merge) {
+            SyncMergeStrategy.Overwrite
+        } else {
+            SyncMergeStrategy.Merge
+        }
+        setSyncStrategy(next)
+    }
+
+    fun updateLanEndpoint(host: String, port: Int) {
+        val cleanHost = host.trim()
+        val safePort = port.coerceIn(1, 65535)
+        prefs.edit().putString(KEY_LAN_HOST, cleanHost).putInt(KEY_LAN_PORT, safePort).apply()
+        _uiState.update { it.copy(lanHost = cleanHost, lanPort = safePort) }
+    }
+
+    fun updatePairingCode(code: String) {
+        val digits = code.filter { it.isDigit() }.take(6)
+        prefs.edit().putString(KEY_PAIR_CODE, digits).apply()
+        _uiState.update { it.copy(pairingCode = digits) }
+    }
+
+    fun startLanScan() {
+        _uiState.update { it.copy(isScanningLan = true) }
+        nsdDiscovery.startDiscovery()
+    }
+
+    fun stopLanScan() {
+        nsdDiscovery.stopDiscovery()
+        _uiState.update { it.copy(isScanningLan = false) }
+    }
+
+    fun selectDiscoveredPeer(peer: DiscoveredLanPeer) {
+        updateLanEndpoint(peer.host, peer.port)
+        stopLanScan()
+    }
+
+    fun connectAndVerify() {
+        scope.launch {
+            _uiState.update { it.copy(isSyncing = true, statusMessage = null) }
+            val transport = resolveTransport()
+            if (transport == null) {
+                _uiState.update {
+                    it.copy(
+                        isSyncing = false,
+                        activeChannel = null,
+                        connectedDeviceName = null,
+                        statusMessage = "未找到可用通道",
+                    )
+                }
+                return@launch
+            }
+            transport.ping().fold(
+                onSuccess = { ping ->
+                    _uiState.update {
+                        it.copy(
+                            isSyncing = false,
+                            activeChannel = transport.kind,
+                            connectedDeviceName = ping.deviceName.ifBlank { "Phone" },
+                            statusMessage = "已连接 ${ping.deviceName}",
+                        )
+                    }
+                    refreshRemoteStateNow()
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSyncing = false,
+                            activeChannel = null,
+                            connectedDeviceName = null,
+                            statusMessage = err.message?.take(64) ?: "连接失败",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun dispatchRemoteAction(action: WearPlaybackAction) {
+        val command = when (action) {
+            WearPlaybackAction.TogglePlaying -> RemoteControlCommand(RemoteControlCommand.ACTION_TOGGLE_PLAY)
+            WearPlaybackAction.Previous -> RemoteControlCommand(RemoteControlCommand.ACTION_PREVIOUS)
+            WearPlaybackAction.Next -> RemoteControlCommand(RemoteControlCommand.ACTION_NEXT)
+            WearPlaybackAction.CyclePlayMode -> RemoteControlCommand(RemoteControlCommand.ACTION_CYCLE_PLAY_MODE)
+            is WearPlaybackAction.SeekTo -> RemoteControlCommand(RemoteControlCommand.ACTION_SEEK_TO, longArg = action.positionMs)
+            is WearPlaybackAction.SeekBy -> {
+                val targetPos = (_uiState.value.remotePlayback.positionMs + action.deltaMs).coerceAtLeast(0L)
+                RemoteControlCommand(RemoteControlCommand.ACTION_SEEK_TO, longArg = targetPos)
+            }
+            else -> return
+        }
+        scope.launch {
+            val transport = resolveTransport() ?: return@launch
+            transport.sendCommand(command).onSuccess { remote ->
+                _uiState.update { it.copy(remotePlayback = remote, activeChannel = transport.kind) }
+            }
+        }
+    }
+
+    fun setRemoteVolume(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        scope.launch {
+            val transport = resolveTransport() ?: return@launch
+            transport.sendCommand(
+                RemoteControlCommand(RemoteControlCommand.ACTION_SET_VOLUME, intArg = clamped),
+            ).onSuccess { remote ->
+                _uiState.update { it.copy(remotePlayback = remote) }
+            }
+        }
+    }
+
+    fun pullFromPhone() {
+        scope.launch {
+            _uiState.update { it.copy(isSyncing = true, transferProgress = null, statusMessage = null) }
+            val transport = resolveTransport()
+            if (transport == null) {
+                _uiState.update { it.copy(isSyncing = false, statusMessage = "请先连接手机") }
+                return@launch
+            }
+            val strategy = _uiState.value.syncStrategy
+            transport.pullSyncBundle(strategy).fold(
+                onSuccess = { bundle ->
+                    applySyncBundleLocally(bundle)
+                    val listCount = bundle.userLists.size + 2
+                    _uiState.update {
+                        it.copy(
+                            isSyncing = false,
+                            activeChannel = transport.kind,
+                            statusMessage = "已同步 $listCount 个歌单 · ${bundle.customScripts.size} 个音源",
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isSyncing = false, statusMessage = err.message?.take(64) ?: "同步失败")
+                    }
+                },
+            )
+        }
+    }
+
+    fun pushToPhone() {
+        scope.launch {
+            _uiState.update { it.copy(isSyncing = true, statusMessage = null) }
+            val transport = resolveTransport()
+            if (transport == null) {
+                _uiState.update { it.copy(isSyncing = false, statusMessage = "请先连接手机") }
+                return@launch
+            }
+            val bundle = buildLocalSyncBundle(_uiState.value.syncStrategy)
+            transport.pushSyncBundle(bundle).fold(
+                onSuccess = { ok ->
+                    _uiState.update {
+                        it.copy(
+                            isSyncing = false,
+                            activeChannel = transport.kind,
+                            statusMessage = if (ok) "已推送至手机" else "手机端拒绝写入",
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isSyncing = false, statusMessage = err.message?.take(64) ?: "推送失败")
+                    }
+                },
+            )
+        }
+    }
+
+    /**
+     * When connected to the phone, allows resolving online `musicUrl` through the phone's
+     * user-imported custom JS source without loading QuickJS on the watch.
+     */
+    suspend fun tryProxyResolveUrl(song: MusicInfo, quality: Quality): ProxyUrlResponse? {
+        if (!_uiState.value.isConnected) return null
+        val transport = resolveTransport() ?: return null
+        return transport.requestProxyUrl(ProxyUrlRequest(song, quality)).getOrNull()
+    }
+
+    fun fetchPhoneOfflineCatalog() {
+        scope.launch {
+            _uiState.update { it.copy(isLoadingOfflineCatalog = true) }
+            val transport = resolveTransport()
+            if (transport == null) {
+                _uiState.update { it.copy(isLoadingOfflineCatalog = false, phoneOfflineCatalog = emptyList()) }
+                return@launch
+            }
+            transport.fetchOfflineCatalog().fold(
+                onSuccess = { catalog ->
+                    _uiState.update {
+                        it.copy(isLoadingOfflineCatalog = false, phoneOfflineCatalog = catalog.items)
+                    }
+                },
+                onFailure = {
+                    _uiState.update { it.copy(isLoadingOfflineCatalog = false) }
+                },
+            )
+        }
+    }
+
+    fun pullOfflineTrack(desc: OfflineTrackDescriptor) {
+        scope.launch {
+            _uiState.update { it.copy(isSyncing = true, transferProgress = 0.05f, statusMessage = desc.title) }
+            val transport = resolveTransport()
+            if (transport == null) {
+                _uiState.update { it.copy(isSyncing = false, transferProgress = null, statusMessage = "未连接手机") }
+                return@launch
+            }
+            transport.fetchOfflineAudioChunks(desc.id) { progress ->
+                _uiState.update { it.copy(transferProgress = progress) }
+            }.fold(
+                onSuccess = { bytes ->
+                    val destDir = File(WearFileRepository(context).ensureAppSubdir("Music"), "Downloads").apply { mkdirs() }
+                    val dest = File(destDir, desc.fileName)
+                    dest.writeBytes(bytes)
+                    downloadController.refreshDownloadedFiles()
+                    _uiState.update {
+                        it.copy(isSyncing = false, transferProgress = null, statusMessage = "已接收 ${desc.title}")
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSyncing = false,
+                            transferProgress = null,
+                            statusMessage = err.message?.take(64) ?: "传输失败",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun startRemotePolling() {
+        if (remotePollJob?.isActive == true) return
+        remotePollJob = scope.launch {
+            while (isActive && _uiState.value.target == PlaybackTarget.Phone) {
+                refreshRemoteStateNow()
+                delay(2_000L)
+            }
+        }
+    }
+
+    fun stopRemotePolling() {
+        remotePollJob?.cancel()
+        remotePollJob = null
+    }
+
+    private suspend fun refreshRemoteStateNow() {
+        val transport = resolveTransport() ?: return
+        transport.fetchRemoteState().onSuccess { remote ->
+            _uiState.update { it.copy(remotePlayback = remote, activeChannel = transport.kind) }
+        }.onFailure {
+            Log.d(TAG, "Remote state poll failed: ${it.message}")
+        }
+    }
+
+    private suspend fun resolveTransport(): WearPeerTransport? =
+        selectActiveTransport(
+            preferred = _uiState.value.preferredChannel,
+            dataLayer = dataLayerTransport,
+            lan = lanClient,
+            bluetooth = bluetoothTransport,
+        )
+
+    private fun buildLocalSyncBundle(strategy: SyncMergeStrategy): SyncBundlePayload {
+        val userLists = songListManager.lists.value.map {
+            SyncPlaylistMeta(it.id, it.name, it.source, it.sourceListId)
+        }
+        val userSongs = userLists.associate { it.id to songListManager.getSongs(it.id) }
+        val scripts = userApiManager.apiList.value.mapNotNull { info ->
+            val raw = scriptsPrefs.getString(info.id, null)?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            UserApiSyncScript(info, raw)
+        }
+        return SyncBundlePayload(
+            strategy = strategy,
+            defaultList = songListManager.getSongs(ListIds.DEFAULT),
+            loveList = songListManager.getSongs(ListIds.LOVE),
+            userLists = userLists,
+            userListSongs = userSongs,
+            customScripts = scripts,
+            generatedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    private fun applySyncBundleLocally(bundle: SyncBundlePayload) {
+        val overwrite = bundle.strategy == SyncMergeStrategy.Overwrite
+        if (overwrite) {
+            songListManager.setSongs(ListIds.DEFAULT, bundle.defaultList)
+            songListManager.setSongs(ListIds.LOVE, bundle.loveList)
+        } else {
+            bundle.defaultList.forEach { songListManager.addSong(ListIds.DEFAULT, it) }
+            bundle.loveList.forEach { songListManager.addSong(ListIds.LOVE, it) }
+        }
+        bundle.userLists.forEach { meta ->
+            val songs = bundle.userListSongs[meta.id].orEmpty()
+            val exists = songListManager.lists.value.any { it.id == meta.id }
+            if (!exists) {
+                songListManager.importList(meta.id, meta.name, songs)
+            } else if (overwrite) {
+                songListManager.setSongs(meta.id, songs)
+            } else {
+                songs.forEach { songListManager.addSong(meta.id, it) }
+            }
+        }
+        bundle.customScripts.forEach { script ->
+            if (userApiManager.apiList.value.none { it.id == script.info.id }) {
+                userApiManager.importApi(script.scriptContent, script.info)
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "WearSync"
+        private const val PREFS_NAME = "wear_companion_sync_prefs"
+        private const val KEY_TARGET = "playback_target"
+        private const val KEY_CHANNEL = "preferred_channel"
+        private const val KEY_STRATEGY = "sync_strategy"
+        private const val KEY_LAN_HOST = "lan_host"
+        private const val KEY_LAN_PORT = "lan_port"
+        private const val KEY_PAIR_CODE = "pairing_code"
+    }
+}

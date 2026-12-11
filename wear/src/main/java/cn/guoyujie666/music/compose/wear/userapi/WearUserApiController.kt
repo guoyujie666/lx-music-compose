@@ -1,0 +1,377 @@
+package cn.guoyujie666.music.compose.wear.userapi
+
+import android.net.Uri
+import android.util.Log
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import cn.guoyujie666.music.compose.core.model.KnownQualities
+import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.Quality
+import cn.guoyujie666.music.compose.core.model.UserApiInfo
+import cn.guoyujie666.music.compose.core.model.UserApiStatus
+import cn.guoyujie666.music.compose.core.model.UserApiUpdateAlert
+import cn.guoyujie666.music.compose.core.music.AggregateSearch
+import cn.guoyujie666.music.compose.core.music.SourceRegistry
+import cn.guoyujie666.music.compose.core.userapi.UserApiManager
+import cn.guoyujie666.music.compose.core.userapi.UserApiSourceBridge
+import cn.guoyujie666.music.compose.wear.library.artworkUriOrNull
+import cn.guoyujie666.music.compose.wear.library.toPlayableMediaItem
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal data class WearUserApiUiState(
+    val apis: List<UserApiInfo> = emptyList(),
+    val activeId: String? = null,
+    val status: UserApiStatus = UserApiStatus(status = false),
+    val isEngineLoaded: Boolean = false,
+    val updateAlert: UserApiUpdateAlert? = null,
+    val isImporting: Boolean = false,
+    val feedbackMessage: String? = null,
+)
+
+internal sealed interface WearResolveUrlResult {
+    data class Resolved(val mediaItem: MediaItem, val resolvedSong: MusicInfo, val switchedSource: Boolean = false) : WearResolveUrlResult
+    data object NoCustomSource : WearResolveUrlResult
+    data class Failed(val reason: String) : WearResolveUrlResult
+}
+
+internal fun parseUserApiScriptHeader(script: String, fallbackName: String = "Custom Source"): UserApiInfo {
+    val headerRegex = Regex("""/\*[*\s]*?([^*]+|\*+[^/])*?\*/""")
+    val match = headerRegex.find(script.trimStart())
+    val meta = mutableMapOf<String, String>()
+    if (match != null) {
+        Regex("""\*\s*@(\w+)\s+(.+)""").findAll(match.value).forEach { m ->
+            meta[m.groupValues[1].lowercase()] = m.groupValues[2].trim()
+        }
+    }
+    val id = "user_api_${(100..999).random()}_${System.currentTimeMillis()}"
+    val resolvedName = meta["name"]?.takeIf(String::isNotBlank)?.take(28)
+        ?: fallbackName.removeSuffix(".js").ifBlank { "Custom Source" }.take(28)
+    return UserApiInfo(
+        id = id,
+        name = resolvedName,
+        description = meta["description"]?.take(48).orEmpty(),
+        version = meta["version"]?.take(16).orEmpty().ifBlank { "1.0.0" },
+        author = meta["author"]?.take(24).orEmpty(),
+        homepage = meta["homepage"].orEmpty(),
+        allowShowUpdateAlert = true,
+    )
+}
+
+internal fun scoreCrossSourceMatch(origin: MusicInfo, candidate: MusicInfo): Int {
+    if (candidate.source == origin.source && candidate.id == origin.id) return -1
+    val targetName = normalizeText(origin.name)
+    val candName = normalizeText(candidate.name)
+    val targetSinger = normalizeText(origin.singer)
+    val candSinger = normalizeText(candidate.singer)
+    var score = 0
+    when {
+        candName == targetName -> score += 60
+        candName.contains(targetName) || targetName.contains(candName) -> score += 35
+        else -> return 0
+    }
+    when {
+        targetSinger.isNotEmpty() && candSinger == targetSinger -> score += 40
+        targetSinger.isNotEmpty() && (candSinger.contains(targetSinger) || targetSinger.contains(candSinger)) -> score += 25
+    }
+    if (origin.meta.albumName.isNotBlank() &&
+        normalizeText(origin.meta.albumName) == normalizeText(candidate.meta.albumName)
+    ) {
+        score += 10
+    }
+    return score
+}
+
+private fun normalizeText(raw: String): String =
+    raw.trim().lowercase().replace(Regex("[\\s()（）\\[\\]【】\\-_·]+"), "")
+
+/**
+ * Manages user-imported custom JS audio sources on Wear OS.
+ *
+ * Strictly enforces the no-built-in-playable-source policy: online audio URLs are resolved
+ * exclusively through a user-imported [UserApiSourceBridge]. To keep watch RAM low, QuickJS is
+ * initialized on demand and automatically released after [IDLE_ENGINE_RELEASE_MS] of inactivity.
+ */
+@Singleton
+internal class WearUserApiController @Inject constructor(
+    private val userApiManager: UserApiManager,
+    private val sourceRegistry: SourceRegistry,
+    private val aggregateSearch: AggregateSearch,
+    private val httpClient: HttpClient,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val activeIdFlow = MutableStateFlow(userApiManager.getActiveId())
+    private val importingFlow = MutableStateFlow(false)
+    private val feedbackFlow = MutableStateFlow<String?>(null)
+    private var idleReleaseJob: Job? = null
+
+    private val _uiState = MutableStateFlow(snapshot())
+    val uiState: StateFlow<WearUserApiUiState> = _uiState.asStateFlow()
+
+    init {
+        scope.launch {
+            combine(
+                userApiManager.apiList,
+                userApiManager.status,
+                userApiManager.updateAlert,
+                activeIdFlow,
+                importingFlow,
+            ) { apis, status, alert, activeId, importing ->
+                WearUserApiUiState(
+                    apis = apis,
+                    activeId = activeId,
+                    status = status,
+                    isEngineLoaded = userApiManager.getActiveSourceIds().isNotEmpty(),
+                    updateAlert = alert,
+                    isImporting = importing,
+                    feedbackMessage = feedbackFlow.value,
+                )
+            }.collect { _uiState.value = it }
+        }
+    }
+
+    private fun snapshot(): WearUserApiUiState = WearUserApiUiState(
+        apis = userApiManager.apiList.value,
+        activeId = activeIdFlow.value,
+        status = userApiManager.status.value,
+        isEngineLoaded = userApiManager.getActiveSourceIds().isNotEmpty(),
+        updateAlert = userApiManager.updateAlert.value,
+        isImporting = importingFlow.value,
+        feedbackMessage = feedbackFlow.value,
+    )
+
+    fun selectSource(apiId: String) {
+        activeIdFlow.value = apiId
+        userApiManager.setActiveId(apiId)
+        scope.launch {
+            userApiManager.switchToSource(apiId)
+            scheduleIdleRelease()
+            _uiState.update { it.copy(isEngineLoaded = userApiManager.getActiveSourceIds().isNotEmpty()) }
+        }
+    }
+
+    fun removeSource(apiId: String) {
+        if (activeIdFlow.value == apiId) {
+            activeIdFlow.value = null
+            idleReleaseJob?.cancel()
+        }
+        userApiManager.removeApi(apiId)
+        _uiState.value = snapshot()
+    }
+
+    fun releaseIdleEngineNow() {
+        idleReleaseJob?.cancel()
+        val activeId = activeIdFlow.value ?: return
+        userApiManager.unloadApi(activeId)
+        _uiState.update { it.copy(isEngineLoaded = false) }
+    }
+
+    fun dismissUpdateAlert() {
+        userApiManager.dismissUpdateAlert()
+    }
+
+    suspend fun importFromFile(file: File): Result<UserApiInfo> = withContext(Dispatchers.IO) {
+        importingFlow.value = true
+        try {
+            if (!file.exists() || !file.isFile) {
+                return@withContext Result.failure<UserApiInfo>(IllegalArgumentException("File not found"))
+            }
+            if (file.length() > MAX_SCRIPT_BYTES) {
+                return@withContext Result.failure<UserApiInfo>(IllegalArgumentException("Script too large"))
+            }
+            val script = file.readText(Charsets.UTF_8)
+            if (script.isBlank()) {
+                return@withContext Result.failure<UserApiInfo>(IllegalArgumentException("Empty script"))
+            }
+            importScriptContent(script, file.name)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            importingFlow.value = false
+            _uiState.value = snapshot()
+        }
+    }
+
+    suspend fun importFromUrl(rawUrl: String): Result<UserApiInfo> = withContext(Dispatchers.IO) {
+        val url = rawUrl.trim()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid URL"))
+        }
+        importingFlow.value = true
+        try {
+            val script = httpClient.get(url).bodyAsText()
+            if (script.isBlank() || script.length > MAX_SCRIPT_BYTES) {
+                return@withContext Result.failure(IllegalArgumentException("Invalid script content"))
+            }
+            val fallback = Uri.parse(url).lastPathSegment ?: "URL Source"
+            importScriptContent(script, fallback)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            importingFlow.value = false
+            _uiState.value = snapshot()
+        }
+    }
+
+    private fun importScriptContent(script: String, fallbackName: String): Result<UserApiInfo> {
+        val meta = parseUserApiScriptHeader(script, fallbackName)
+        val result = userApiManager.importApi(script, meta)
+        result.onSuccess { imported ->
+            feedbackFlow.value = imported.name
+            if (activeIdFlow.value == null) {
+                selectSource(imported.id)
+            }
+        }
+        return result
+    }
+
+    /**
+     * Resolves a playable [MediaItem] for a song.
+     * Local songs play directly; online songs strictly require a user-imported JS source, with
+     * silent cross-source fallback if the primary platform fails to resolve a URL.
+     */
+    suspend fun resolvePlayableItem(
+        song: MusicInfo,
+        quality: Quality = KnownQualities._128K,
+    ): WearResolveUrlResult = withContext(Dispatchers.IO) {
+        if (song.isLocal) {
+            val localItem = song.toPlayableMediaItem()
+            return@withContext if (localItem != null) {
+                WearResolveUrlResult.Resolved(localItem, song, switchedSource = false)
+            } else {
+                WearResolveUrlResult.Failed("Local file missing")
+            }
+        }
+
+        val bridge = ensureActiveBridgeReady() ?: return@withContext WearResolveUrlResult.NoCustomSource
+        scheduleIdleRelease()
+
+        val primaryUrl = tryResolveWithBridge(bridge, song, quality)
+        if (!primaryUrl.isNullOrBlank()) {
+            return@withContext WearResolveUrlResult.Resolved(
+                mediaItem = song.toOnlineMediaItem(primaryUrl),
+                resolvedSong = song,
+                switchedSource = false,
+            )
+        }
+
+        // Silent cross-source fallback via AggregateSearch metadata + active custom JS source.
+        val alternatives = findAlternativeSources(song, limitPerSource = 4).take(4)
+        for (alt in alternatives) {
+            val altUrl = tryResolveWithBridge(bridge, alt, quality)
+            if (!altUrl.isNullOrBlank()) {
+                return@withContext WearResolveUrlResult.Resolved(
+                    mediaItem = alt.toOnlineMediaItem(altUrl),
+                    resolvedSong = alt,
+                    switchedSource = true,
+                )
+            }
+        }
+
+        WearResolveUrlResult.Failed("Unable to resolve playable URL")
+    }
+
+    suspend fun findAlternativeSources(song: MusicInfo, limitPerSource: Int = 6): List<MusicInfo> =
+        withContext(Dispatchers.IO) {
+            val keyword = listOf(song.name, song.singer).filter { it.isNotBlank() }.joinToString(" ").trim()
+            if (keyword.isEmpty()) return@withContext emptyList()
+            val results = runCatching { aggregateSearch.searchAll(keyword, page = 1, limit = limitPerSource) }
+                .getOrDefault(emptyList())
+            results
+                .asSequence()
+                .flatMap { it.list.asSequence() }
+                .filter { it.source != song.source }
+                .map { candidate -> candidate to scoreCrossSourceMatch(song, candidate) }
+                .filter { (_, score) -> score >= 35 }
+                .sortedByDescending { (_, score) -> score }
+                .distinctBy { (candidate, _) -> "${candidate.source}:${candidate.id}" }
+                .map { (candidate, _) -> candidate }
+                .take(12)
+                .toList()
+        }
+
+    private suspend fun ensureActiveBridgeReady(): UserApiSourceBridge? {
+        val activeId = activeIdFlow.value ?: userApiManager.apiList.value.firstOrNull()?.id ?: return null
+        val sourceId = "user_api_$activeId"
+        (sourceRegistry.getSource(sourceId) as? UserApiSourceBridge)?.let { return it }
+
+        val apiInfo = userApiManager.apiList.value.firstOrNull { it.id == activeId } ?: return null
+        activeIdFlow.value = activeId
+        userApiManager.setActiveId(activeId)
+        userApiManager.loadApi(apiInfo)
+
+        withTimeoutOrNull(INIT_WAIT_MS) {
+            userApiManager.status.first { status ->
+                status.apiInfo?.id == activeId && (status.status || status.message != null)
+            }
+        }
+        return sourceRegistry.getSource(sourceId) as? UserApiSourceBridge
+    }
+
+    private suspend fun tryResolveWithBridge(
+        bridge: UserApiSourceBridge,
+        song: MusicInfo,
+        quality: Quality,
+    ): String? {
+        val candidates = listOf(quality, KnownQualities._128K, KnownQualities._320K).distinct()
+        for (q in candidates) {
+            val url = runCatching { bridge.getMusicUrl(song, q).getOrNull() }
+                .onFailure { Log.w("WearUserApi", "getMusicUrl failed for ${song.source}/${song.name}: ${it.message}") }
+                .getOrNull()
+            if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
+                return url
+            }
+        }
+        return null
+    }
+
+    private fun scheduleIdleRelease() {
+        idleReleaseJob?.cancel()
+        idleReleaseJob = scope.launch {
+            delay(IDLE_ENGINE_RELEASE_MS)
+            val id = activeIdFlow.value ?: return@launch
+            userApiManager.unloadApi(id)
+            _uiState.update { it.copy(isEngineLoaded = false) }
+        }
+    }
+
+    private fun MusicInfo.toOnlineMediaItem(resolvedUrl: String): MediaItem {
+        val artwork = artworkUriOrNull()?.let(Uri::parse)
+        return MediaItem.Builder()
+            .setMediaId(id)
+            .setUri(Uri.parse(resolvedUrl))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(name)
+                    .setArtist(singer)
+                    .setAlbumTitle(meta.albumName)
+                    .apply { if (artwork != null) setArtworkUri(artwork) }
+                    .build(),
+            )
+            .build()
+    }
+
+    companion object {
+        private const val MAX_SCRIPT_BYTES = 9 * 1024 * 1024
+        private const val INIT_WAIT_MS = 6_000L
+        private const val IDLE_ENGINE_RELEASE_MS = 90_000L
+    }
+}

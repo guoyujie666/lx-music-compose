@@ -1,0 +1,387 @@
+package cn.guoyujie666.music.compose.wear.download
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.itemsIndexed
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.Card
+import androidx.wear.compose.material3.CardDefaults
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.FilledTonalIconButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.LinearProgressIndicator
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
+import androidx.wear.compose.material3.ListSubHeader
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.RadioButton
+import androidx.wear.compose.material3.RevealValue
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.SwipeToReveal
+import androidx.wear.compose.material3.SwitchButton
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
+import androidx.wear.compose.material3.rememberRevealState
+import cn.guoyujie666.music.compose.core.model.DownloadTaskStatuses
+import cn.guoyujie666.music.compose.core.model.KnownQualities
+import cn.guoyujie666.music.compose.core.model.Quality
+import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
+import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.WearTrackRow
+import cn.guoyujie666.music.compose.wear.library.WearConfirmDialog
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+
+internal fun qualityLabelRes(quality: Quality): Int = when (quality) {
+    KnownQualities._128K -> R.string.quality_128k
+    KnownQualities._192K -> R.string.quality_192k
+    KnownQualities._320K -> R.string.quality_320k
+    KnownQualities.FLAC -> R.string.quality_flac
+    KnownQualities.FLAC_24BIT -> R.string.quality_flac24bit
+    else -> R.string.quality_128k
+}
+
+internal val wearDownloadQualityOptions: List<Quality> = listOf(
+    KnownQualities._128K,
+    KnownQualities._192K,
+    KnownQualities._320K,
+    KnownQualities.FLAC,
+    KnownQualities.FLAC_24BIT,
+)
+
+@Composable
+internal fun WearDownloadScreen(
+    uiState: WearDownloadUiState,
+    currentMediaId: String?,
+    isPlaying: Boolean,
+    onOpenPolicy: () -> Unit,
+    onCancelTask: (String) -> Unit,
+    onClearCompleted: () -> Unit,
+    onPlayDownloaded: (List<WearDownloadedFile>, Int) -> Unit,
+    onDeleteDownloaded: (String) -> Unit,
+) {
+    val state = rememberTransformingLazyColumnState()
+    val spec = rememberTransformationSpec()
+    val scope = rememberCoroutineScope()
+    var pendingDelete by remember { mutableStateOf<WearDownloadedFile?>(null) }
+
+    ScreenScaffold(
+        modifier = Modifier.testTag("wear-downloads"),
+        scrollState = state,
+        scrollIndicator = { CaptureAwareScrollIndicator(state) },
+    ) { padding ->
+        TransformingLazyColumn(
+            state = state,
+            contentPadding = padding,
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            item {
+                ListHeader(
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                ) { Text(stringResource(R.string.downloads_title)) }
+            }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = onOpenPolicy,
+                        modifier = Modifier.weight(1f),
+                        transformation = SurfaceTransformation(spec),
+                        icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                        label = { Text(stringResource(R.string.download_policy_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = {
+                            Text(
+                                buildString {
+                                    append(uiState.policy.quality)
+                                    if (uiState.policy.wifiOnly) append(" · Wi-Fi")
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                    if (uiState.tasks.any { it.status == DownloadTaskStatuses.COMPLETED || it.status == DownloadTaskStatuses.ERROR }) {
+                        FilledTonalIconButton(
+                            onClick = onClearCompleted,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(Icons.Rounded.DeleteSweep, contentDescription = stringResource(R.string.download_clear_done))
+                        }
+                    }
+                }
+            }
+            if (uiState.tasks.isEmpty() && uiState.downloadedFiles.isEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                            tint = MaterialTheme.colorScheme.primaryDim,
+                        )
+                        Text(
+                            text = stringResource(R.string.download_empty),
+                            style = MaterialTheme.typography.titleSmall,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = stringResource(R.string.download_empty_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+            if (uiState.tasks.isNotEmpty()) {
+                item {
+                    ListSubHeader(
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                    ) { Text(stringResource(R.string.download_queue_section)) }
+                }
+                items(uiState.tasks, key = { it.id }) { task ->
+                    val statusLabel = when (task.status) {
+                        DownloadTaskStatuses.RUN -> stringResource(
+                            R.string.download_status_running,
+                            (task.progress * 100f).roundToInt().coerceIn(0, 100),
+                        )
+                        DownloadTaskStatuses.PAUSE -> stringResource(R.string.download_status_paused)
+                        DownloadTaskStatuses.COMPLETED -> stringResource(R.string.download_status_completed)
+                        DownloadTaskStatuses.ERROR -> task.errorMessage?.takeIf(String::isNotBlank)
+                            ?: stringResource(R.string.download_status_error)
+                        else -> stringResource(R.string.download_status_waiting)
+                    }
+                    Card(
+                        onClick = { onCancelTask(task.id) },
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = task.song.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.action_cancel),
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                text = "$statusLabel · ${task.quality}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (task.status == DownloadTaskStatuses.ERROR) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (task.status == DownloadTaskStatuses.RUN || task.status == DownloadTaskStatuses.WAITING) {
+                                LinearProgressIndicator(
+                                    progress = { task.progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (uiState.downloadedFiles.isNotEmpty()) {
+                item {
+                    ListSubHeader(
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                    ) {
+                        Text(
+                            "${stringResource(R.string.download_files_section)} · ${formatStorageBytes(uiState.totalDownloadedBytes)}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                itemsIndexed(uiState.downloadedFiles, key = { _, file -> file.filePath }) { index, file ->
+                    val revealState = rememberRevealState()
+                    val isCurrent = currentMediaId == file.filePath
+                    val track = file.toWearTrack().copy(
+                        artist = listOf(file.artist, formatStorageBytes(file.sizeBytes))
+                            .filter { it.isNotBlank() }
+                            .joinToString(" · "),
+                    )
+                    SwipeToReveal(
+                        revealState = revealState,
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        primaryAction = {
+                            PrimaryActionButton(
+                                onClick = {
+                                    scope.launch { revealState.animateTo(RevealValue.Covered) }
+                                    pendingDelete = file
+                                },
+                                icon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                                text = { Text(stringResource(R.string.playlist_delete), maxLines = 1) },
+                            )
+                        },
+                        onSwipePrimaryAction = {
+                            scope.launch { revealState.animateTo(RevealValue.Covered) }
+                            pendingDelete = file
+                        },
+                    ) {
+                        WearTrackRow(
+                            track = track,
+                            isCurrent = isCurrent,
+                            isPlaying = isCurrent && isPlaying,
+                            onClick = { onPlayDownloaded(uiState.downloadedFiles, index) },
+                            transformation = SurfaceTransformation(spec),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    pendingDelete?.let { target ->
+        WearConfirmDialog(
+            visible = true,
+            title = stringResource(R.string.playlist_delete),
+            body = stringResource(R.string.download_delete_confirm, target.title),
+            onDismiss = { pendingDelete = null },
+            onConfirm = {
+                pendingDelete = null
+                onDeleteDownloaded(target.filePath)
+            },
+        )
+    }
+}
+
+@Composable
+internal fun WearDownloadPolicyScreen(
+    policy: WearDownloadPolicy,
+    onUpdatePolicy: ((WearDownloadPolicy) -> WearDownloadPolicy) -> Unit,
+) {
+    val state = rememberTransformingLazyColumnState()
+    val spec = rememberTransformationSpec()
+
+    ScreenScaffold(
+        modifier = Modifier.testTag("wear-download-policy"),
+        scrollState = state,
+        scrollIndicator = { CaptureAwareScrollIndicator(state) },
+    ) { padding ->
+        TransformingLazyColumn(
+            state = state,
+            contentPadding = padding,
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            item {
+                ListHeader(
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                ) { Text(stringResource(R.string.download_policy_title)) }
+            }
+            item {
+                SwitchButton(
+                    checked = policy.wifiOnly,
+                    onCheckedChange = { checked -> onUpdatePolicy { it.copy(wifiOnly = checked) } },
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = { Text(stringResource(R.string.download_wifi_only), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            item {
+                SwitchButton(
+                    checked = policy.chargingOnly,
+                    onCheckedChange = { checked -> onUpdatePolicy { it.copy(chargingOnly = checked) } },
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = { Text(stringResource(R.string.download_charging_only), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            item {
+                ListSubHeader(
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                ) { Text(stringResource(R.string.download_quality)) }
+            }
+            items(wearDownloadQualityOptions, key = { it }) { quality ->
+                RadioButton(
+                    selected = policy.quality == quality,
+                    onSelect = { onUpdatePolicy { it.copy(quality = quality) } },
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = { Text(stringResource(qualityLabelRes(quality)), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+        }
+    }
+}

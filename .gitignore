@@ -8,10 +8,12 @@
 /core/build
 /nativelib/build
 /wear/build
+/wearsync/build
 /playerappearance/build
 /captures
 .externalNativeBuild
 .cxx
+.kotlin
 local.properties
 /app/release
 *.keystore

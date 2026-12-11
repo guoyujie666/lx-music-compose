@@ -5,7 +5,7 @@
     <string name="nothing_playing">暂无播放</string>
     <string name="choose_local_music">选择手表里的音乐</string>
     <string name="local_music">本地音乐</string>
-    <string name="local_music_permission">请允许读取这块手表里的音乐。</string>
+    <string name="local_music_permission">请允许读取手表上的本地音乐</string>
     <string name="local_music_loading">正在读取音乐…</string>
     <string name="local_music_unavailable">本地音乐读取失败</string>
     <string name="local_music_empty">将音乐复制到手表后再刷新。</string>
@@ -21,13 +21,361 @@
         <item quantity="other">%1$d 首</item>
     </plurals>
     <string name="current_track">当前曲目</string>
+    <string name="track_status_playing">正在播放</string>
+    <string name="track_status_paused">已暂停</string>
     <string name="previous_track">上一首</string>
     <string name="next_track">下一首</string>
     <string name="play">播放</string>
     <string name="pause">暂停</string>
     <string name="volume">音量</string>
     <string name="more_options">更多选项</string>
-    <string name="repeat_mode_off">不循环</string>
+    <string name="repeat_mode_off">顺序播放</string>
     <string name="repeat_mode_all">列表循环</string>
     <string name="repeat_mode_one">单曲循环</string>
+    <string name="play_mode_random">随机播放</string>
+    <string name="play_mode_stop_after">播完即停</string>
+    <string name="play_mode_label">播放模式</string>
+
+    <!-- Top-level Browse & Lyrics -->
+    <string name="browse_title">曲库与菜单</string>
+    <string name="mode_watch_local">本机模式</string>
+    <string name="mode_watch_local_sub">手表独立播放中</string>
+    <string name="menu_files">文件选择器</string>
+    <string name="menu_sleep_timer">定时关闭</string>
+    <string name="menu_seek_speed">进度与倍速</string>
+    <string name="menu_playlists_soon">我的歌单</string>
+    <string name="menu_discover_soon">搜索与发现</string>
+    <string name="phase_coming_soon">后续阶段接入</string>
+    <string name="lyrics_title">歌词</string>
+    <string name="lyrics_no_track">播放歌曲后即可查看歌词</string>
+    <string name="lyrics_ready_phase3">完整歌词页将于阶段 3 接入</string>
+
+    <!-- Playback Seek, Speed & Offload -->
+    <string name="seek_speed_title">进度与倍速</string>
+    <string name="seek_position">播放进度</string>
+    <string name="seek_back_15">快退10秒</string>
+    <string name="seek_forward_15">快进10秒</string>
+    <string name="playback_speed">播放倍速</string>
+    <string name="audio_offload">音频硬件卸载</string>
+    <string name="audio_offload_sub">降低手表播放功耗</string>
+
+    <!-- Sleep Timer -->
+    <string name="sleep_timer_title">定时关闭</string>
+    <string name="sleep_timer_off">未开启</string>
+    <string name="sleep_timer_remaining">剩余 %1$s</string>
+    <string name="sleep_timer_waiting_track">播完当前歌曲后停止</string>
+    <string name="sleep_timer_minutes">%1$d 分钟</string>
+    <string name="sleep_timer_finish_track">播完当前歌曲</string>
+    <string name="sleep_timer_custom">自定义（%1$d 分钟）</string>
+    <string name="sleep_timer_start">开始倒计时</string>
+    <string name="sleep_timer_cancel">取消定时</string>
+
+    <!-- Queue & Local Grouping -->
+    <string name="remove_from_queue">移出队列</string>
+    <string name="play_next">稍后播放</string>
+    <string name="shuffle_all">随机播放全部</string>
+    <string name="group_all">全部</string>
+    <string name="group_folder">文件夹</string>
+    <string name="group_artist">歌手</string>
+    <string name="group_album">专辑</string>
+    <string name="unknown_group">未知</string>
+    <string name="back_to_groups">返回分组</string>
+
+    <!-- Custom File Picker -->
+    <string name="file_picker_title">文件选择器</string>
+    <string name="file_picker_roots">存储位置</string>
+    <string name="file_picker_up">返回上级</string>
+    <string name="file_picker_empty">当前目录为空</string>
+    <string name="file_picker_all_files_needed">需授权完整存储访问</string>
+    <string name="file_picker_grant_access">前往授权</string>
+    <string name="file_picker_select_dir">选择此目录</string>
+    <string name="file_picker_selected">已选：%1$s</string>
+    <string name="file_root_app_music">应用音乐目录</string>
+    <string name="file_root_app_scripts">应用脚本目录 (.js)</string>
+    <string name="file_root_app_backups">应用备份目录 (.lxmc)</string>
+    <string name="file_root_shared_download">下载目录 (Download)</string>
+    <string name="file_root_shared_music">共享音乐 (Music)</string>
+    <string name="file_root_shared_storage">手表内部存储</string>
+
+    <!-- Phase 2: 歌单、编辑排序与备份恢复 -->
+    <string name="playlists_title">我的歌单</string>
+    <string name="playlist_default_name">试听列表</string>
+    <string name="playlist_love_name">我的收藏</string>
+    <string name="playlist_custom_section">自建歌单</string>
+    <string name="playlist_new">新建歌单</string>
+    <string name="playlist_rename">重命名歌单</string>
+    <string name="playlist_delete">删除歌单</string>
+    <string name="playlist_delete_confirm">确定删除「%1$s」？歌单内曲目记录将被移除。</string>
+    <string name="playlist_name_hint">输入歌单名称</string>
+    <string name="playlist_empty">歌单暂无歌曲</string>
+    <string name="playlist_play_all">播放全部</string>
+    <string name="playlist_manage">管理</string>
+    <string name="playlist_search">筛选</string>
+    <string name="playlist_search_hint">输入歌名或歌手</string>
+    <string name="playlist_filter_active">筛选：%1$s</string>
+    <string name="playlist_clear_filter">清除</string>
+    <string name="playlist_no_matches">没有匹配的歌曲</string>
+    <string name="playlist_online_source_hint">在线歌曲需在阶段 3 导入自定义音源后播放</string>
+    <string name="playlist_remove_song">移出歌单</string>
+
+    <string name="playlist_sort_title">规则排序</string>
+    <string name="sort_field_section">排序依据</string>
+    <string name="sort_order_section">排序方式</string>
+    <string name="sort_by_title">按歌名</string>
+    <string name="sort_by_artist">按歌手</string>
+    <string name="sort_by_album">按专辑</string>
+    <string name="sort_by_duration">按时长</string>
+    <string name="sort_by_source">按音源</string>
+    <string name="sort_ascending">正序</string>
+    <string name="sort_descending">倒序</string>
+    <string name="sort_shuffle">随机打乱</string>
+    <string name="sort_apply">应用排序</string>
+
+    <string name="playlist_reorder_title">手动调序</string>
+    <string name="playlist_reorder_hint">点击选中曲目，再按方向键或旋钮调整</string>
+    <string name="reorder_top">置顶</string>
+    <string name="reorder_up">上移</string>
+    <string name="reorder_down">下移</string>
+    <string name="reorder_bottom">置底</string>
+    <string name="reorder_save">保存顺序</string>
+
+    <string name="playlist_multiselect_title">批量多选</string>
+    <string name="select_all">全选</string>
+    <string name="deselect_all">取消全选</string>
+    <string name="invert_selection">反选</string>
+    <string name="multiselect_action">操作（%1$d 首）</string>
+    <string name="batch_add_to">添加到歌单</string>
+    <string name="batch_move_to">移动到歌单</string>
+    <string name="batch_remove">批量移出</string>
+    <string name="batch_remove_confirm">确定将已选的 %1$d 首歌曲移出当前歌单？</string>
+
+    <string name="playlist_duplicates_title">重复歌曲查重</string>
+    <string name="duplicates_none">未发现重复歌曲</string>
+    <string name="duplicates_found">发现 %1$d 首重复歌曲</string>
+    <string name="duplicates_clean">清理 %1$d 首</string>
+    <string name="duplicates_keep">保留</string>
+
+    <string name="song_detail_title">歌曲详情</string>
+    <string name="song_like">收藏喜欢</string>
+    <string name="song_unlike">取消喜欢</string>
+    <string name="song_add_to_playlist">添加到歌单</string>
+    <string name="song_meta_artist">歌手：%1$s</string>
+    <string name="song_meta_album">专辑：%1$s</string>
+    <string name="song_meta_duration">时长：%1$s</string>
+    <string name="song_meta_source">来源：%1$s</string>
+    <string name="source_local">本地音乐</string>
+    <string name="source_kw">小蜗 (kw)</string>
+    <string name="source_kg">小枸 (kg)</string>
+    <string name="source_tx">小秋 (tx)</string>
+    <string name="source_wy">小芸 (wy)</string>
+    <string name="source_mg">小蜜 (mg)</string>
+    <string name="source_other">在线来源</string>
+
+    <string name="backup_title">备份与恢复</string>
+    <string name="backup_export_section">导出 .lxmc</string>
+    <string name="backup_export_all_data">导出全部数据</string>
+    <string name="backup_export_all_data_sub">含歌单与设置</string>
+    <string name="backup_export_all_lists">导出全部歌单</string>
+    <string name="backup_export_single_list">导出当前歌单</string>
+    <string name="backup_export_settings">仅导出设置</string>
+    <string name="backup_import_section">导入 .lxmc</string>
+    <string name="backup_import_file">导入 .lxmc 备份</string>
+    <string name="backup_import_short">导入备份</string>
+    <plurals name="playlist_count">
+        <item quantity="other">%1$d 个歌单</item>
+    </plurals>
+    <string name="backup_import_confirm_title">确认导入备份？</string>
+    <string name="backup_import_confirm_body">将从「%1$s」恢复歌单或设置，现有歌单曲目会自动合并。</string>
+    <string name="backup_export_success">已导出：%1$s</string>
+    <string name="backup_import_success">已导入 %1$d 个歌单</string>
+    <string name="backup_import_settings_success">设置已恢复</string>
+    <string name="backup_failed">操作失败</string>
+
+    <string name="action_confirm">确定</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_done">完成</string>
+
+    <!-- Phase 3: 自定义音源、在线发现、歌词与评论 -->
+    <string name="discover_title">搜索与发现</string>
+    <string name="discover_search">搜索音乐</string>
+    <string name="discover_plaza">歌单广场</string>
+    <string name="discover_leaderboards">排行榜</string>
+    <string name="discover_user_api">自定义音源</string>
+
+    <string name="user_api_title">自定义音源</string>
+    <string name="user_api_import_file">导入 .js</string>
+    <string name="user_api_import_url">URL 导入</string>
+    <string name="user_api_url_hint">输入 .js 脚本链接</string>
+    <string name="user_api_empty">暂未导入自定义音源</string>
+    <string name="user_api_no_builtin_note">本应用不内置在线播放音源，请先导入自定义 .js 音源脚本。</string>
+    <string name="user_api_status_ready">已就绪 · %1$s</string>
+    <string name="user_api_status_idle">按需加载待命</string>
+    <string name="user_api_status_loading">正在初始化…</string>
+    <string name="user_api_status_failed">初始化失败：%1$s</string>
+    <string name="user_api_delete_confirm">确定删除自定义音源「%1$s」？</string>
+    <string name="user_api_update_title">音源提示：%1$s</string>
+    <string name="user_api_imported">已导入：%1$s</string>
+    <string name="user_api_import_failed">导入失败</string>
+    <string name="user_api_release_memory">释放 JS 引擎内存</string>
+
+    <string name="source_switch_title">手动换源</string>
+    <string name="source_switch_searching">正在跨平台匹配…</string>
+    <string name="source_switch_empty">未找到其他平台匹配曲目</string>
+    <string name="source_all">聚合</string>
+
+    <string name="search_title">搜索</string>
+    <string name="search_hint">点击输入搜索词</string>
+    <string name="search_tab_songs">歌曲</string>
+    <string name="search_tab_lists">歌单</string>
+    <string name="search_hot">热门搜索</string>
+    <string name="search_history">搜索历史</string>
+    <string name="search_clear_history">清空历史</string>
+    <string name="search_suggestions">搜索联想</string>
+    <string name="search_loading">正在搜索…</string>
+    <string name="search_empty">未找到相关结果</string>
+    <string name="load_more">加载更多</string>
+    <string name="loading">加载中…</string>
+    <string name="retry">重试</string>
+
+    <string name="plaza_title">歌单广场</string>
+    <string name="plaza_tag_all">全部标签</string>
+    <string name="plaza_sort_hot">最热</string>
+    <string name="plaza_sort_new">最新</string>
+    <string name="plaza_open_id">ID / 链接打开</string>
+    <string name="plaza_open_id_hint">输入歌单 ID 或分享链接</string>
+    <string name="plaza_collect">收藏歌单</string>
+    <string name="plaza_collected">已收藏</string>
+    <string name="plaza_sync">同步更新</string>
+    <string name="plaza_empty">暂无歌单数据</string>
+
+    <string name="leaderboard_title">排行榜</string>
+    <string name="leaderboard_empty">暂无榜单数据</string>
+
+    <string name="lyrics_loading">正在加载歌词…</string>
+    <string name="lyrics_empty">暂无歌词</string>
+    <string name="lyrics_settings_title">歌词设置</string>
+    <string name="lyrics_word_highlight">逐字高亮</string>
+    <string name="lyrics_translation">显示译文</string>
+    <string name="lyrics_romaji">显示罗马音</string>
+    <string name="lyrics_tap_seek">点击歌词跳转</string>
+    <string name="lyrics_font_size">字号大小</string>
+    <string name="font_small">小</string>
+    <string name="font_medium">中</string>
+    <string name="font_large">大</string>
+
+    <string name="comments_title">评论区</string>
+    <string name="comments_hot">热门</string>
+    <string name="comments_new">最新</string>
+    <string name="comments_empty">暂无评论</string>
+    <string name="comments_no_track">播放歌曲后即可查看评论</string>
+    <string name="comments_replies_expand">展开 %1$d 条回复</string>
+    <string name="comments_replies_collapse">收起回复</string>
+    <string name="comment_image_preview">配图预览</string>
+    <string name="comment_image_zoom_hint">表冠或双击缩放</string>
+
+    <!-- Phase 4: Offline Downloads, Cache, Settings & Wear System Entry -->
+    <string name="downloads_title">离线下载</string>
+    <string name="download_song">下载离线</string>
+    <string name="download_all">下载全部</string>
+    <string name="download_queue_section">下载队列</string>
+    <string name="download_files_section">已下载</string>
+    <string name="download_empty">暂无离线下载</string>
+    <string name="download_empty_hint">导入自定义音源即可下载</string>
+    <string name="download_status_waiting">等待中…</string>
+    <string name="download_status_running">下载中 %1$d%%</string>
+    <string name="download_status_paused">已暂停</string>
+    <string name="download_status_completed">已完成</string>
+    <string name="download_status_error">下载失败</string>
+    <string name="download_clear_done">清除已完成</string>
+    <string name="download_policy_title">下载策略</string>
+    <string name="download_quality">下载音质</string>
+    <string name="download_wifi_only">仅 Wi-Fi 下载</string>
+    <string name="download_charging_only">仅充电时下载</string>
+    <string name="download_delete_confirm">删除离线文件“%1$s”？</string>
+
+    <string name="settings_title">设置</string>
+    <string name="settings_playback">播放设置</string>
+    <string name="settings_sources">音源与平台</string>
+    <string name="settings_appearance">外观与语言</string>
+    <string name="settings_storage">存储与缓存</string>
+    <string name="settings_about">关于</string>
+
+    <string name="setting_play_quality">默认播放音质</string>
+    <string name="setting_audio_offload">Audio Offload 省电</string>
+    <string name="setting_audio_offload_sub">手表硬件卸载降低功耗</string>
+    <string name="setting_startup_autoplay">启动自动播放</string>
+    <string name="setting_save_play_time">断点续播</string>
+    <string name="setting_auto_skip_failed">自动跳过失败曲目</string>
+
+    <string name="setting_source_name_style">平台名称显示</string>
+    <string name="setting_source_name_alias">别名（小芸/小秋）</string>
+    <string name="setting_source_name_real">真实平台名</string>
+
+    <string name="setting_cover_colors">封面动态取色</string>
+    <string name="setting_theme_mode">主题模式</string>
+    <string name="theme_mode_dark">深色</string>
+    <string name="theme_mode_system">跟随系统</string>
+    <string name="theme_mode_light">浅色</string>
+    <string name="setting_language">语言设置</string>
+    <string name="lang_system">跟随系统</string>
+    <string name="lang_zh_cn">简体中文</string>
+    <string name="lang_en">English</string>
+
+    <string name="setting_cache_usage">播放缓存占用</string>
+    <string name="setting_cache_limit">缓存上限</string>
+    <string name="setting_cache_off">关闭缓存</string>
+    <string name="setting_cache_clear">清理播放缓存</string>
+    <string name="setting_cache_clear_confirm">确认清理 %1$s 播放缓存？</string>
+    <string name="setting_downloads_usage">离线音频占用</string>
+    <string name="setting_storage_permission">共享存储权限</string>
+    <string name="setting_permission_granted">已授权</string>
+    <string name="setting_permission_limited">仅应用专属目录</string>
+
+    <string name="quality_128k">128k 标准</string>
+    <string name="quality_192k">192k 较高</string>
+    <string name="quality_320k">320k 高品</string>
+    <string name="quality_flac">FLAC 无损</string>
+    <string name="quality_flac24bit">FLAC Hi-Res</string>
+
+    <string name="about_version">版本 %1$s</string>
+    <string name="about_desc">Wear M3 独立手表版\n不内置可播放音源</string>
+
+    <string name="tile_label">洛雪音乐</string>
+    <string name="tile_description">一键继续播放或直达我的收藏、本地音乐与歌单</string>
+    <string name="tile_resume">继续播放</string>
+    <string name="tile_open_player">打开播放器</string>
+    <string name="tile_favorites">收藏</string>
+    <string name="tile_local">本地</string>
+    <string name="tile_playlists">歌单</string>
+    <string name="ongoing_playing">正在播放 · %1$s</string>
+
+    <!-- Phase 5: Dual-Mode & Dual-Channel Companion Sync -->
+    <string name="sync_title">手机协同</string>
+    <string name="mode_phone_remote">手机遥控</string>
+    <string name="mode_phone_remote_sub">正在遥控手机播放</string>
+    <string name="mode_switch_title">播放模式</string>
+    <string name="sync_status_connected">已连接 · %1$s</string>
+    <string name="sync_status_disconnected">未连接手机</string>
+    <string name="sync_channel_title">连接通道</string>
+    <string name="sync_channel_auto">自动</string>
+    <string name="sync_channel_datalayer">Data Layer</string>
+    <string name="sync_channel_lan">局域网 Wi-Fi</string>
+    <string name="sync_lan_discover">扫描局域网手机</string>
+    <string name="sync_lan_scanning">正在扫描局域网…</string>
+    <string name="sync_lan_manual">手动输入 IP:端口</string>
+    <string name="sync_lan_host_hint">192.168.x.x:18426</string>
+    <string name="sync_lan_code">输入 6 位配对码</string>
+    <string name="sync_lan_code_hint">6 位数字配对码</string>
+    <string name="sync_lan_pair_btn">连接验证</string>
+    <string name="sync_pull_data">同步手机歌单与音源</string>
+    <string name="sync_push_data">推送手表歌单至手机</string>
+    <string name="sync_pull_offline">接收手机离线歌曲</string>
+    <string name="sync_strategy_title">同步策略</string>
+    <string name="sync_strategy_merge">合并</string>
+    <string name="sync_strategy_overwrite">覆盖</string>
+    <string name="sync_transferring">正在同步…</string>
+    <string name="sync_done_summary">已同步 %1$d 歌单 · %2$d 音源</string>
+    <string name="sync_offline_empty">手机端暂无可传输离线曲目</string>
+    <string name="sync_offline_saved">已接收：%1$s</string>
+    <string name="sync_remote_volume">手机音量 %1$d%%</string>
 </resources>

@@ -18,6 +18,7 @@ private val previewPlayback = WearPlaybackState(
     positionMs = 87_000,
     durationMs = 210_000,
     canSkipNext = true,
+    isReady = true,
 )
 
 @WearPreviewDevices
@@ -55,4 +56,19 @@ private fun EmptyPlayerPreview() {
 @Composable
 private fun QueuePreview() {
     WearMusicScaffold { PlaybackQueueScreen(previewPlayback, onAction = {}, onOpenLibrary = {}) }
+}
+
+@WearPreviewDevices
+@Composable
+private fun BrowsePreview() {
+    WearMusicScaffold {
+        WearHomeBrowseScreen(
+            playback = previewPlayback,
+            onOpenLocalLibrary = {},
+            onOpenQueue = {},
+            onOpenFilePicker = {},
+            onOpenSleepTimer = {},
+            onOpenSeekSpeed = {},
+        )
+    }
 }

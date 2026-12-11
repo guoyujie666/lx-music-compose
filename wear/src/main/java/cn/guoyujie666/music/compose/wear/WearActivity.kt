@@ -1,48 +1,440 @@
 package cn.guoyujie666.music.compose.wear
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.wear.comment.WearCommentController
+import cn.guoyujie666.music.compose.wear.discover.WearDiscoverController
+import cn.guoyujie666.music.compose.wear.discover.parseSongListInput
+import cn.guoyujie666.music.compose.wear.download.WearDownloadController
+import cn.guoyujie666.music.compose.wear.download.WearEnqueueDownloadResult
+import cn.guoyujie666.music.compose.wear.filepicker.WearFileRepository
+import cn.guoyujie666.music.compose.wear.filepicker.WearStorageRoot
+import cn.guoyujie666.music.compose.wear.library.WearBackupActionResult
+import cn.guoyujie666.music.compose.wear.library.WearLibraryController
+import cn.guoyujie666.music.compose.wear.library.artworkUriOrNull
+import cn.guoyujie666.music.compose.wear.library.toLocalMusicInfoFallback
+import cn.guoyujie666.music.compose.wear.library.toMusicInfo
+import cn.guoyujie666.music.compose.wear.library.toPlayableMediaItem
+import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsController
+import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
+import cn.guoyujie666.music.compose.wear.sync.WearSyncController
+import cn.guoyujie666.music.compose.wear.system.LxWearTileService
+import cn.guoyujie666.music.compose.wear.userapi.WearResolveUrlResult
+import cn.guoyujie666.music.compose.wear.userapi.WearUserApiController
+import cn.guoyujie666.music.compose.wearsync.PlaybackTarget
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+@AndroidEntryPoint
 class WearActivity : ComponentActivity() {
+    @Inject internal lateinit var libraryController: WearLibraryController
+    @Inject internal lateinit var userApiController: WearUserApiController
+    @Inject internal lateinit var discoverController: WearDiscoverController
+    @Inject internal lateinit var lyricsController: WearLyricsController
+    @Inject internal lateinit var commentController: WearCommentController
+    @Inject internal lateinit var downloadController: WearDownloadController
+    @Inject internal lateinit var settingsController: WearSettingsController
+    @Inject internal lateinit var syncController: WearSyncController
+
     private lateinit var player: WearPlayerConnection
+    private lateinit var fileRepository: WearFileRepository
     private var library by mutableStateOf<WearLocalLibraryState>(WearLocalLibraryState.PermissionRequired)
+    private var storageRoots by mutableStateOf<List<WearStorageRoot>>(emptyList())
+    private var hasAllFilesAccess by mutableStateOf(false)
+    private var lastBackupResult by mutableStateOf<WearBackupActionResult?>(null)
+    private var knownOnlineSongs by mutableStateOf<Map<String, MusicInfo>>(emptyMap())
+    private var sourceSwitchOrigin by mutableStateOf<MusicInfo?>(null)
+    private var sourceSwitchAlternatives by mutableStateOf<List<MusicInfo>>(emptyList())
+    private var sourceSwitchLoading by mutableStateOf(false)
+    private var needsCustomSourcePrompt by mutableStateOf(false)
+    private var tileLaunchTarget by mutableStateOf<String?>(null)
     private var libraryLoad: Job? = null
+    private var onlinePlayJob: Job? = null
+    private var sourceSwitchJob: Job? = null
     private val audioPermission = wearAudioReadPermission(Build.VERSION.SDK_INT)
+
     private val requestAudio = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshLibrary()
+    }
+
+    private val requestAllFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        refreshStorageAccess()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        tileLaunchTarget = intent?.getStringExtra(LxWearTileService.EXTRA_TILE_TARGET)
         player = WearPlayerConnection(applicationContext)
+        fileRepository = WearFileRepository(applicationContext)
+        refreshStorageAccess()
+
         setContent {
             val playback by player.state.collectAsStateWithLifecycle()
+            val playlistState by libraryController.uiState.collectAsStateWithLifecycle()
+            val userApiState by userApiController.uiState.collectAsStateWithLifecycle()
+            val searchState by discoverController.searchState.collectAsStateWithLifecycle()
+            val plazaState by discoverController.plazaState.collectAsStateWithLifecycle()
+            val onlinePlaylistState by discoverController.onlinePlaylistState.collectAsStateWithLifecycle()
+            val leaderboardState by discoverController.leaderboardState.collectAsStateWithLifecycle()
+            val lyricsState by lyricsController.uiState.collectAsStateWithLifecycle()
+            val commentsState by commentController.state.collectAsStateWithLifecycle()
+            val downloadsState by downloadController.uiState.collectAsStateWithLifecycle()
+            val settingsState by settingsController.uiState.collectAsStateWithLifecycle()
+            val syncState by syncController.uiState.collectAsStateWithLifecycle()
+
+            LaunchedEffect(playback.currentMediaId, playback.currentTrack, knownOnlineSongs, playlistState, library) {
+                val current = playback.currentTrack
+                if (current == null) {
+                    lyricsController.loadForSong(null)
+                } else {
+                    val mediaId = playback.currentMediaId ?: current.mediaId
+                    val resolved = mediaId?.let { knownOnlineSongs[it] }
+                        ?: mediaId?.let { id ->
+                            playlistState.songsByListId.values.asSequence().flatten().firstOrNull { it.id == id }
+                        }
+                        ?: mediaId?.let { id ->
+                            (library as? WearLocalLibraryState.Loaded)?.tracks
+                                ?.firstOrNull { it.uri.toString() == id }
+                                ?.toMusicInfo()
+                        }
+                        ?: current.toLocalMusicInfoFallback(mediaId)
+                    lyricsController.loadForSong(resolved)
+                }
+            }
+
+            val playlistCallbacks = remember(libraryController, player) {
+                WearPlaylistCallbacks(
+                    onCreatePlaylist = { name -> libraryController.createPlaylist(name)?.id },
+                    onRenamePlaylist = { listId, newName -> libraryController.renamePlaylist(listId, newName) },
+                    onDeletePlaylist = { listId -> libraryController.deletePlaylist(listId) },
+                    onToggleLove = { song -> libraryController.toggleLove(song) },
+                    onAddSongsToPlaylist = { targetId, songs -> libraryController.addSongsToPlaylist(targetId, songs) },
+                    onMoveSongs = { fromId, toId, songs -> libraryController.moveSongs(fromId, toId, songs) },
+                    onRemoveSong = { listId, songId -> libraryController.removeSong(listId, songId) },
+                    onRemoveSongs = { listId, songIds -> libraryController.removeSongs(listId, songIds) },
+                    onSortPlaylist = { listId, field, order -> libraryController.sortPlaylist(listId, field, order) },
+                    onSaveReorder = { listId, reordered -> libraryController.saveReorderedSongs(listId, reordered) },
+                    onCleanDuplicates = { listId, indices -> libraryController.cleanDuplicates(listId, indices) },
+                    onPlayPlaylistSongs = ::playMusicInfoList,
+                    onAddMusicPlayNext = { song ->
+                        song.toPlayableMediaItem()?.let(player::addPlayNext) ?: false
+                    },
+                    onExportBackup = { kind, dir, singleListId ->
+                        lifecycleScope.launch {
+                            lastBackupResult = libraryController.exportBackup(kind, dir, singleListId)
+                        }
+                    },
+                    onImportBackup = { file ->
+                        lifecycleScope.launch {
+                            lastBackupResult = libraryController.importBackup(file)
+                        }
+                    },
+                )
+            }
+
+            val phase3State = WearPhase3State(
+                userApi = userApiState,
+                search = searchState,
+                plaza = plazaState,
+                onlinePlaylist = onlinePlaylistState,
+                leaderboard = leaderboardState,
+                lyrics = lyricsState,
+                comments = commentsState,
+                sourceSwitchOrigin = sourceSwitchOrigin,
+                sourceSwitchAlternatives = sourceSwitchAlternatives,
+                sourceSwitchLoading = sourceSwitchLoading,
+                knownOnlineSongs = knownOnlineSongs,
+                needsCustomSourcePrompt = needsCustomSourcePrompt,
+            )
+
+            val phase3Callbacks = remember(userApiController, discoverController, lyricsController, commentController, player) {
+                WearPhase3Callbacks(
+                    onImportScriptFile = { file ->
+                        lifecycleScope.launch { userApiController.importFromFile(file) }
+                    },
+                    onImportScriptUrl = { url ->
+                        lifecycleScope.launch { userApiController.importFromUrl(url) }
+                    },
+                    onSelectUserApi = userApiController::selectSource,
+                    onDeleteUserApi = userApiController::removeSource,
+                    onReleaseUserApiEngine = userApiController::releaseIdleEngineNow,
+                    onDismissUserApiUpdateAlert = userApiController::dismissUpdateAlert,
+                    onDismissNoCustomSourcePrompt = { needsCustomSourcePrompt = false },
+                    onEnsureHotSearch = discoverController::ensureHotSearchLoaded,
+                    onSearch = { query -> discoverController.search(query, reset = true) },
+                    onSearchLoadMore = { discoverController.search(discoverController.searchState.value.query, reset = false) },
+                    onSwitchSearchTab = discoverController::setSearchTab,
+                    onCycleSearchSource = discoverController::cycleSearchSource,
+                    onClearSearchHistory = discoverController::clearHistory,
+                    onLoadPlaza = { discoverController.loadPlaza(reset = true) },
+                    onPlazaLoadMore = { discoverController.loadPlaza(reset = false) },
+                    onCyclePlazaSource = discoverController::cyclePlazaSource,
+                    onTogglePlazaSort = discoverController::togglePlazaSort,
+                    onSelectPlazaTag = discoverController::selectPlazaTag,
+                    onOpenSongList = { source, id, title, pic ->
+                        discoverController.openOnlinePlaylist(source, id, title, pic)
+                    },
+                    onOpenSongListByInput = { raw ->
+                        val parsed = parseSongListInput(raw, discoverController.plazaState.value.source)
+                        if (parsed != null) {
+                            discoverController.openOnlinePlaylist(parsed.first, parsed.second)
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                    onToggleCollectOnlinePlaylist = { discoverController.toggleCollectOnlinePlaylist() },
+                    onSyncCollectedOnlinePlaylist = discoverController::syncCollectedOnlinePlaylist,
+                    onLoadMoreOnlinePlaylist = discoverController::loadMoreOnlinePlaylist,
+                    onLoadLeaderboards = { discoverController.loadLeaderboards() },
+                    onCycleLeaderboardSource = discoverController::cycleLeaderboardSource,
+                    onOpenLeaderboardBoard = discoverController::openLeaderboardDetail,
+                    onLoadMoreLeaderboardSongs = discoverController::loadMoreLeaderboardSongs,
+                    onUpdateLyricsSettings = lyricsController::updateSettings,
+                    onSelectCommentSong = commentController::selectSong,
+                    onRefreshComments = commentController::refresh,
+                    onLoadMoreComments = commentController::loadMore,
+                    onRetryComments = commentController::retry,
+                    onStartSourceSwitch = ::startSourceSwitch,
+                    onSelectAlternativeSource = { alt -> playOnlineSongsAsync(listOf(alt), 0) },
+                    onPlayOnlineSongs = ::playOnlineSongsAsync,
+                    onAddOnlinePlayNext = ::addOnlinePlayNextAsync,
+                )
+            }
+
+            val phase4State = WearPhase4State(
+                downloads = downloadsState,
+                settings = settingsState,
+                tileLaunchTarget = tileLaunchTarget,
+            )
+
+            val phase4Callbacks = remember(downloadController, settingsController, player) {
+                WearPhase4Callbacks(
+                    onDownloadSong = { song ->
+                        lifecycleScope.launch {
+                            if (downloadController.enqueueSong(song) == WearEnqueueDownloadResult.NoCustomSource) {
+                                needsCustomSourcePrompt = true
+                            }
+                        }
+                    },
+                    onDownloadSongs = { songs ->
+                        downloadController.enqueuePlaylist(songs) {
+                            needsCustomSourcePrompt = true
+                        }
+                    },
+                    onCancelDownloadTask = downloadController::cancelTask,
+                    onClearCompletedDownloads = downloadController::clearCompleted,
+                    onPlayDownloadedFiles = { files, index ->
+                        index in files.indices && player.playItems(files.map { it.toMediaItem() }, index, shuffle = false)
+                    },
+                    onDeleteDownloadedFile = downloadController::deleteDownloadedFile,
+                    onUpdateDownloadPolicy = downloadController::updatePolicy,
+                    onRefreshStorageStats = {
+                        downloadController.refreshDownloadedFiles()
+                        settingsController.refreshCacheUsage()
+                    },
+                    onSelectPlayQuality = settingsController::setPlayQuality,
+                    onToggleAudioOffload = { enabled ->
+                        settingsController.setAudioOffload(enabled)
+                        player.dispatch(WearPlaybackAction.SetAudioOffload(enabled))
+                    },
+                    onToggleStartupAutoPlay = settingsController::setStartupAutoPlay,
+                    onToggleSavePlayTime = settingsController::setSavePlayTime,
+                    onToggleAutoSkipFailed = settingsController::setAutoSkipFailedTrack,
+                    onSelectSourceNameType = settingsController::setSourceNameType,
+                    onToggleCoverColors = settingsController::setCoverColorsEnabled,
+                    onSelectAppearanceMode = settingsController::setAppearanceMode,
+                    onSelectLanguage = settingsController::setLanguage,
+                    onSelectCacheLimitMb = settingsController::setCacheLimitMb,
+                    onClearPlaybackCache = settingsController::clearPlaybackCache,
+                    onConsumeTileLaunchTarget = { tileLaunchTarget = null },
+                )
+            }
+
+            val phase5State = WearPhase5State(sync = syncState)
+            val phase5Callbacks = remember(syncController) {
+                WearPhase5Callbacks(
+                    onSelectTarget = syncController::setTarget,
+                    onCycleChannel = syncController::cycleChannel,
+                    onToggleStrategy = syncController::toggleSyncStrategy,
+                    onStartLanScan = syncController::startLanScan,
+                    onSelectPeer = syncController::selectDiscoveredPeer,
+                    onUpdateHostPort = syncController::updateLanEndpoint,
+                    onUpdatePairingCode = syncController::updatePairingCode,
+                    onConnectAndVerify = syncController::connectAndVerify,
+                    onPullSync = syncController::pullFromPhone,
+                    onPushSync = syncController::pushToPhone,
+                    onRefreshOfflineCatalog = syncController::fetchPhoneOfflineCatalog,
+                    onPullOfflineTrack = syncController::pullOfflineTrack,
+                    onRemotePlaybackAction = syncController::dispatchRemoteAction,
+                    onSetRemoteVolume = syncController::setRemoteVolume,
+                )
+            }
+
             WearMusicApp(
                 playback = playback,
                 onPlaybackAction = player::dispatch,
                 localLibrary = library,
                 onRefreshLibrary = ::refreshLibrary,
                 onRequestLibraryAccess = { requestAudio.launch(audioPermission) },
-                onPlayLocalTrack = { index ->
-                    val tracks = (library as? WearLocalLibraryState.Loaded)?.tracks.orEmpty()
-                    index in tracks.indices && player.playItems(tracks.map(WearLocalTrack::toMediaItem), index)
+                onPlayLocalTracks = { tracks, index, shuffle ->
+                    index in tracks.indices && player.playItems(tracks.map(WearLocalTrack::toMediaItem), index, shuffle)
                 },
+                onAddPlayNext = { track -> player.addPlayNext(track.toMediaItem()) },
+                playlistState = playlistState,
+                playlistCallbacks = playlistCallbacks,
+                phase3State = phase3State,
+                phase3Callbacks = phase3Callbacks,
+                phase4State = phase4State,
+                phase4Callbacks = phase4Callbacks,
+                phase5State = phase5State,
+                phase5Callbacks = phase5Callbacks,
+                lastBackupResult = lastBackupResult,
+                storageRoots = storageRoots,
+                hasAllFilesAccess = hasAllFilesAccess,
+                onRequestAllFilesAccess = ::launchAllFilesAccessSettings,
             )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(LxWearTileService.EXTRA_TILE_TARGET)?.let { target ->
+            tileLaunchTarget = target
+        }
+    }
+
+    private fun playMusicInfoList(songs: List<MusicInfo>, startIndex: Int): Boolean {
+        if (startIndex !in songs.indices) return false
+        val targetId = songs[startIndex].id
+        val playable = songs.mapNotNull { song -> song.toPlayableMediaItem()?.let { song.id to it } }
+        if (playable.isEmpty()) return false
+        val mappedIndex = playable.indexOfFirst { it.first == targetId }.takeIf { it >= 0 } ?: 0
+        return player.playItems(playable.map { it.second }, mappedIndex, shuffle = false)
+    }
+
+    private fun playOnlineSongsAsync(songs: List<MusicInfo>, startIndex: Int) {
+        val target = songs.getOrNull(startIndex) ?: return
+        if (target.isLocal) {
+            playMusicInfoList(songs, startIndex)
+            return
+        }
+        onlinePlayJob?.cancel()
+        onlinePlayJob = lifecycleScope.launch {
+            val quality = settingsController.uiState.value.playQuality
+            // When connected to phone, try phone proxy URL resolution first to avoid loading QuickJS on watch.
+            val proxied = syncController.tryProxyResolveUrl(target, quality)
+            if (proxied?.ok == true && !proxied.url.isNullOrBlank()) {
+                val resolvedSong = proxied.resolvedSong ?: target
+                val item = buildOnlineMediaItem(resolvedSong, proxied.url!!)
+                knownOnlineSongs = knownOnlineSongs + (item.mediaId to resolvedSong)
+                player.playItems(listOf(item), 0, shuffle = false)
+                return@launch
+            }
+            when (val resolved = userApiController.resolvePlayableItem(target, quality)) {
+                is WearResolveUrlResult.Resolved -> {
+                    val mediaId = resolved.mediaItem.mediaId
+                    knownOnlineSongs = knownOnlineSongs + (mediaId to resolved.resolvedSong)
+                    player.playItems(listOf(resolved.mediaItem), 0, shuffle = false)
+                }
+                WearResolveUrlResult.NoCustomSource -> {
+                    needsCustomSourcePrompt = true
+                }
+                is WearResolveUrlResult.Failed -> {
+                    Log.w("WearUserApi", "Online play resolve failed: ${resolved.reason}")
+                }
+            }
+        }
+    }
+
+    private fun addOnlinePlayNextAsync(song: MusicInfo) {
+        if (song.isLocal) {
+            song.toPlayableMediaItem()?.let(player::addPlayNext)
+            return
+        }
+        lifecycleScope.launch {
+            val quality = settingsController.uiState.value.playQuality
+            val proxied = syncController.tryProxyResolveUrl(song, quality)
+            if (proxied?.ok == true && !proxied.url.isNullOrBlank()) {
+                val resolvedSong = proxied.resolvedSong ?: song
+                val item = buildOnlineMediaItem(resolvedSong, proxied.url!!)
+                knownOnlineSongs = knownOnlineSongs + (item.mediaId to resolvedSong)
+                player.addPlayNext(item)
+                return@launch
+            }
+            when (val resolved = userApiController.resolvePlayableItem(song, quality)) {
+                is WearResolveUrlResult.Resolved -> {
+                    val mediaId = resolved.mediaItem.mediaId
+                    knownOnlineSongs = knownOnlineSongs + (mediaId to resolved.resolvedSong)
+                    player.addPlayNext(resolved.mediaItem)
+                }
+                WearResolveUrlResult.NoCustomSource -> {
+                    needsCustomSourcePrompt = true
+                }
+                is WearResolveUrlResult.Failed -> {
+                    Log.w("WearUserApi", "Play-next resolve failed: ${resolved.reason}")
+                }
+            }
+        }
+    }
+
+    private fun buildOnlineMediaItem(song: MusicInfo, resolvedUrl: String): MediaItem {
+        val artwork = song.artworkUriOrNull()?.let(Uri::parse)
+        return MediaItem.Builder()
+            .setMediaId(song.id)
+            .setUri(Uri.parse(resolvedUrl))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(song.name)
+                    .setArtist(song.singer)
+                    .setAlbumTitle(song.meta.albumName)
+                    .apply { if (artwork != null) setArtworkUri(artwork) }
+                    .build(),
+            )
+            .build()
+    }
+
+    private fun startSourceSwitch(song: MusicInfo) {
+        sourceSwitchJob?.cancel()
+        sourceSwitchOrigin = song
+        sourceSwitchAlternatives = emptyList()
+        sourceSwitchLoading = true
+        sourceSwitchJob = lifecycleScope.launch {
+            sourceSwitchAlternatives = try {
+                userApiController.findAlternativeSources(song)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("WearUserApi", "Alternative source search failed", error)
+                emptyList()
+            } finally {
+                sourceSwitchLoading = false
+            }
         }
     }
 
@@ -50,12 +442,45 @@ class WearActivity : ComponentActivity() {
         super.onStart()
         player.connect()
         refreshLibrary()
+        refreshStorageAccess()
+        downloadController.refreshDownloadedFiles()
+        settingsController.refreshCacheUsage()
+        if (syncController.uiState.value.target == PlaybackTarget.Phone) {
+            syncController.startRemotePolling()
+        }
     }
 
     override fun onStop() {
         libraryLoad?.cancel()
+        onlinePlayJob?.cancel()
+        sourceSwitchJob?.cancel()
+        syncController.stopLanScan()
+        syncController.stopRemotePolling()
         player.disconnect()
         super.onStop()
+    }
+
+    private fun refreshStorageAccess() {
+        hasAllFilesAccess = fileRepository.hasAllFilesAccess()
+        storageRoots = fileRepository.roots()
+    }
+
+    private fun launchAllFilesAccessSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val pkgUri = Uri.fromParts("package", packageName, null)
+        val intents = listOf(
+            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkgUri),
+            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+        )
+        for (intent in intents) {
+            try {
+                requestAllFiles.launch(intent)
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Watch OEM builds may omit the system all-files settings activity; stay in app-dir fallback.
+            }
+        }
+        Log.i("WearFilePicker", "All-files access settings activity unavailable on this watch")
     }
 
     private fun refreshLibrary() {

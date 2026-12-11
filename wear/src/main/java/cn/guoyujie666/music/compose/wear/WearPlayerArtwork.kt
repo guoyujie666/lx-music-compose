@@ -15,7 +15,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.wear.compose.material3.ColorScheme
@@ -31,7 +34,13 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+private const val TRACK_THUMBNAIL_SIZE = 96
+
 private val watchArtworkCache by lazy { LruCache<String, PlayerArtwork>(6) }
+private val watchThumbnailCache by lazy { LruCache<String, ImageBitmap>(48) }
+
+/** Optional preview/test hook to inject deterministic track thumbnails without disk/network I/O. */
+internal val LocalWearArtworkOverride = staticCompositionLocalOf<(String?) -> ImageBitmap?> { { null } }
 
 @Composable
 internal fun rememberWearPlayerArtwork(mediaId: String?): PlayerArtwork? {
@@ -42,7 +51,7 @@ internal fun rememberWearPlayerArtwork(mediaId: String?): PlayerArtwork? {
         val uri = Uri.parse(mediaId)
         if (uri.scheme != "content" || uri.authority != "media") return@LaunchedEffect
         artwork = withContext(Dispatchers.IO) {
-            val original = loadLocalCover(context, uri) ?: return@withContext null
+            val original = loadLocalCover(context, uri, PLAYER_ARTWORK_SIZE) ?: return@withContext null
             try {
                 withContext(Dispatchers.Default) {
                     val coroutine = currentCoroutineContext()
@@ -56,23 +65,45 @@ internal fun rememberWearPlayerArtwork(mediaId: String?): PlayerArtwork? {
     return artwork
 }
 
-private fun loadLocalCover(context: Context, uri: Uri): Bitmap? {
+@Composable
+internal fun rememberWearTrackThumbnail(artworkUri: String?): ImageBitmap? {
+    val override = LocalWearArtworkOverride.current(artworkUri)
+    if (override != null) return override
+    val context = LocalContext.current
+    val isLocalMedia = remember(artworkUri) {
+        val parsed = artworkUri?.let(Uri::parse)
+        parsed?.scheme == "content" && parsed.authority == "media"
+    }
+    var thumbnail by remember(context, artworkUri) {
+        mutableStateOf(if (isLocalMedia && artworkUri != null) watchThumbnailCache.get(artworkUri) else null)
+    }
+    LaunchedEffect(context, artworkUri, isLocalMedia) {
+        if (!isLocalMedia || artworkUri == null || thumbnail != null) return@LaunchedEffect
+        val uri = Uri.parse(artworkUri)
+        thumbnail = withContext(Dispatchers.IO) {
+            loadLocalCover(context, uri, TRACK_THUMBNAIL_SIZE)?.asImageBitmap()
+        }?.also { watchThumbnailCache.put(artworkUri, it) }
+    }
+    return thumbnail
+}
+
+private fun loadLocalCover(context: Context, uri: Uri, targetSize: Int): Bitmap? {
     val embedded = runCatching {
         MediaMetadataRetriever().use { retriever ->
             retriever.setDataSource(context, uri)
             retriever.embeddedPicture
         }
     }.getOrNull()
-    if (embedded != null) decodeSmallCover(embedded)?.let { return it }
+    if (embedded != null) decodeSmallCover(embedded, targetSize)?.let { return it }
     return runCatching {
-        context.contentResolver.loadThumbnail(uri, Size(PLAYER_ARTWORK_SIZE, PLAYER_ARTWORK_SIZE), CancellationSignal())
+        context.contentResolver.loadThumbnail(uri, Size(targetSize, targetSize), CancellationSignal())
     }.getOrNull()?.let { bitmap ->
         if (bitmap.config != Bitmap.Config.HARDWARE) bitmap
         else try { bitmap.copy(Bitmap.Config.ARGB_8888, false) } finally { bitmap.recycle() }
     }
 }
 
-private fun decodeSmallCover(bytes: ByteArray): Bitmap? {
+private fun decodeSmallCover(bytes: ByteArray, targetSize: Int): Bitmap? {
     if (bytes.isEmpty() || bytes.size > 8 * 1024 * 1024) return null
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
@@ -80,7 +111,7 @@ private fun decodeSmallCover(bytes: ByteArray): Bitmap? {
     val height = options.outHeight
     if (width <= 0 || height <= 0) return null
     var sample = 1
-    while (maxOf(width, height) / sample > PLAYER_ARTWORK_SIZE * 2) sample *= 2
+    while (maxOf(width, height) / sample > targetSize * 2) sample *= 2
     options.inJustDecodeBounds = false
     options.inSampleSize = sample
     options.inPreferredConfig = Bitmap.Config.ARGB_8888

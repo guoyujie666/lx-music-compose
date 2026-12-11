@@ -20,9 +20,10 @@ android {
         vectorDrawables { useSupportLibrary = true }
     }
 
+    val releaseKeystoreFile = file("../lxmusic.keystore")
     signingConfigs {
         create("release") {
-            storeFile = file("../lxmusic.keystore")
+            storeFile = releaseKeystoreFile
             storePassword = ""
             keyAlias = ""
             keyPassword = ""
@@ -33,7 +34,11 @@ android {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (releaseKeystoreFile.exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -57,6 +62,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":nativelib"))
     implementation(project(":playerappearance"))
+    implementation(project(":wearsync"))
 
     val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom); androidTestImplementation(composeBom)
