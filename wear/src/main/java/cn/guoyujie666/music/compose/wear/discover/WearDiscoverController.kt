@@ -1,0 +1,474 @@
+package cn.guoyujie666.music.compose.wear.discover
+
+import cn.guoyujie666.music.compose.core.model.KnownSources
+import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.music.AggregateSearch
+import cn.guoyujie666.music.compose.core.music.LeaderboardItem
+import cn.guoyujie666.music.compose.core.music.SongListDetailInfo
+import cn.guoyujie666.music.compose.core.music.SongListItem
+import cn.guoyujie666.music.compose.core.music.SongListTag
+import cn.guoyujie666.music.compose.core.setting.SettingsManager
+import cn.guoyujie666.music.compose.core.songlist.SongListManager
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+internal enum class WearSearchTab {
+    Songs,
+    SongLists,
+}
+
+internal data class WearSearchUiState(
+    val query: String = "",
+    val tab: WearSearchTab = WearSearchTab.Songs,
+    val source: String = KnownSources.ALL,
+    val hotKeywords: List<String> = emptyList(),
+    val history: List<String> = emptyList(),
+    val suggestions: List<String> = emptyList(),
+    val songResults: List<MusicInfo> = emptyList(),
+    val listResults: List<SongListItem> = emptyList(),
+    val page: Int = 1,
+    val hasMore: Boolean = false,
+    val isLoading: Boolean = false,
+    val searched: Boolean = false,
+)
+
+internal data class WearPlazaUiState(
+    val source: String = KnownSources.WY,
+    val sortId: String = "hot",
+    val tags: List<SongListTag> = emptyList(),
+    val selectedTagId: String = "",
+    val selectedTagName: String = "",
+    val items: List<SongListItem> = emptyList(),
+    val page: Int = 1,
+    val hasMore: Boolean = false,
+    val isLoading: Boolean = false,
+)
+
+internal data class WearOnlinePlaylistUiState(
+    val source: String = KnownSources.WY,
+    val listId: String = "",
+    val info: SongListDetailInfo = SongListDetailInfo(),
+    val songs: List<MusicInfo> = emptyList(),
+    val page: Int = 1,
+    val hasMore: Boolean = false,
+    val isLoading: Boolean = false,
+    val isCollected: Boolean = false,
+)
+
+internal data class WearLeaderboardUiState(
+    val source: String = KnownSources.WY,
+    val boards: List<LeaderboardItem> = emptyList(),
+    val isLoadingBoards: Boolean = false,
+    val selectedBoard: LeaderboardItem? = null,
+    val songs: List<MusicInfo> = emptyList(),
+    val page: Int = 1,
+    val hasMore: Boolean = false,
+    val isLoadingSongs: Boolean = false,
+)
+
+internal fun parseSongListInput(raw: String, fallbackSource: String): Pair<String, String>? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+
+    // Detect platform from share links
+    val detectedSource = when {
+        trimmed.contains("163.com", ignoreCase = true) -> KnownSources.WY
+        trimmed.contains("qq.com", ignoreCase = true) -> KnownSources.TX
+        trimmed.contains("kugou.com", ignoreCase = true) -> KnownSources.KG
+        trimmed.contains("kuwo.cn", ignoreCase = true) -> KnownSources.KW
+        trimmed.contains("migu.cn", ignoreCase = true) -> KnownSources.MG
+        else -> fallbackSource
+    }
+
+    // Common URL patterns: ?id=12345, /playlist/12345, /details/12345, /playlist_detail/12345
+    val queryId = Regex("""[?&](?:id|disstid|pid|global_collection_id)=([A-Za-z0-9_\-]+)""", RegexOption.IGNORE_CASE)
+        .find(trimmed)?.groupValues?.get(1)
+    if (!queryId.isNullOrBlank()) return detectedSource to queryId
+
+    val pathId = Regex("""/(?:playlist|playlist_detail|details|special/single)/([A-Za-z0-9_\-]+)""", RegexOption.IGNORE_CASE)
+        .find(trimmed)?.groupValues?.get(1)
+    if (!pathId.isNullOrBlank()) return detectedSource to pathId
+
+    // Fallback: plain ID token (digits or alphanumeric ID)
+    val plainId = trimmed.takeIf { !it.contains("://") && !it.contains(" ") }
+    return plainId?.let { detectedSource to it }
+}
+
+internal fun formatPlayCount(count: Long): String = when {
+    count <= 0L -> ""
+    count >= 100_000_000L -> "%.1f亿".format(count / 100_000_000.0)
+    count >= 10_000L -> "%.1f万".format(count / 10_000.0)
+    else -> count.toString()
+}
+
+internal fun nextSearchSource(current: String): String {
+    val order = listOf(KnownSources.ALL) + KnownSources.allOnline
+    val idx = order.indexOf(current).takeIf { it >= 0 } ?: 0
+    return order[(idx + 1) % order.size]
+}
+
+internal fun nextOnlinePlatform(current: String): String {
+    val order = KnownSources.allOnline
+    val idx = order.indexOf(current).takeIf { it >= 0 } ?: 0
+    return order[(idx + 1) % order.size]
+}
+
+@Singleton
+internal class WearDiscoverController @Inject constructor(
+    private val aggregateSearch: AggregateSearch,
+    private val settingsManager: SettingsManager,
+    private val songListManager: SongListManager,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _searchState = MutableStateFlow(WearSearchUiState())
+    val searchState: StateFlow<WearSearchUiState> = _searchState.asStateFlow()
+
+    private val _plazaState = MutableStateFlow(WearPlazaUiState())
+    val plazaState: StateFlow<WearPlazaUiState> = _plazaState.asStateFlow()
+
+    private val _onlinePlaylistState = MutableStateFlow(WearOnlinePlaylistUiState())
+    val onlinePlaylistState: StateFlow<WearOnlinePlaylistUiState> = _onlinePlaylistState.asStateFlow()
+
+    private val _leaderboardState = MutableStateFlow(WearLeaderboardUiState())
+    val leaderboardState: StateFlow<WearLeaderboardUiState> = _leaderboardState.asStateFlow()
+
+    private var searchJob: Job? = null
+    private var plazaJob: Job? = null
+    private var playlistDetailJob: Job? = null
+    private var boardJob: Job? = null
+
+    init {
+        scope.launch {
+            val saved = runCatching { settingsManager.settingsFlow.first() }.getOrNull()
+            if (saved != null) {
+                val history = saved.searchHistoryList.split("\n").map(String::trim).filter(String::isNotEmpty)
+                _searchState.update { it.copy(history = history) }
+            }
+        }
+    }
+
+    // ── Search ───────────────────────────────────────────────────────────────
+
+    fun ensureHotSearchLoaded() {
+        val current = _searchState.value
+        if (current.hotKeywords.isNotEmpty()) return
+        scope.launch {
+            val hot = if (current.source == KnownSources.ALL) {
+                aggregateSearch.hotSearchAll().values.flatten().distinct().take(12)
+            } else {
+                aggregateSearch.hotSearchOne(current.source).distinct().take(12)
+            }
+            _searchState.update { it.copy(hotKeywords = hot) }
+        }
+    }
+
+    fun setSearchTab(tab: WearSearchTab) {
+        val prev = _searchState.value
+        if (prev.tab == tab) return
+        _searchState.update { it.copy(tab = tab) }
+        if (prev.query.isNotBlank()) {
+            search(prev.query, reset = true)
+        }
+    }
+
+    fun cycleSearchSource() {
+        val next = nextSearchSource(_searchState.value.source)
+        _searchState.update { it.copy(source = next, hotKeywords = emptyList()) }
+        ensureHotSearchLoaded()
+        if (_searchState.value.query.isNotBlank()) {
+            search(_searchState.value.query, reset = true)
+        }
+    }
+
+    fun fetchSuggestions(keyword: String) {
+        val trimmed = keyword.trim()
+        if (trimmed.isEmpty()) {
+            _searchState.update { it.copy(suggestions = emptyList()) }
+            return
+        }
+        scope.launch {
+            val source = _searchState.value.source.takeIf { it != KnownSources.ALL } ?: KnownSources.WY
+            val tips = aggregateSearch.getSource(source)?.tipSearch(trimmed)?.getOrNull()?.list.orEmpty().take(6)
+            _searchState.update { it.copy(suggestions = tips) }
+        }
+    }
+
+    fun clearHistory() {
+        _searchState.update { it.copy(history = emptyList()) }
+        scope.launch {
+            runCatching { settingsManager.updateSearchHistory { "" } }
+        }
+    }
+
+    fun search(keyword: String, reset: Boolean = true) {
+        val trimmed = keyword.trim()
+        if (trimmed.isEmpty()) return
+        searchJob?.cancel()
+        val prev = _searchState.value
+        val nextPage = if (reset) 1 else prev.page + 1
+
+        if (reset) {
+            val updatedHistory = (listOf(trimmed) + prev.history.filterNot { it.equals(trimmed, ignoreCase = true) }).take(10)
+            _searchState.update {
+                it.copy(
+                    query = trimmed,
+                    history = updatedHistory,
+                    suggestions = emptyList(),
+                    songResults = emptyList(),
+                    listResults = emptyList(),
+                    page = 1,
+                    hasMore = false,
+                    isLoading = true,
+                    searched = true,
+                )
+            }
+            scope.launch {
+                runCatching { settingsManager.updateSearchHistory { updatedHistory.joinToString("\n") } }
+            }
+        } else {
+            _searchState.update { it.copy(isLoading = true) }
+        }
+
+        searchJob = scope.launch {
+            val state = _searchState.value
+            when (state.tab) {
+                WearSearchTab.Songs -> {
+                    val fetched = if (state.source == KnownSources.ALL) {
+                        aggregateSearch.searchAll(trimmed, page = nextPage, limit = 15)
+                            .flatMap { it.list }
+                    } else {
+                        aggregateSearch.searchOne(state.source, trimmed, page = nextPage, limit = 20).list
+                    }
+                    _searchState.update { cur ->
+                        val merged = (if (reset) emptyList() else cur.songResults) + fetched
+                        cur.copy(
+                            songResults = merged.distinctBy { "${it.source}:${it.id}" },
+                            page = nextPage,
+                            hasMore = fetched.size >= 10,
+                            isLoading = false,
+                        )
+                    }
+                }
+                WearSearchTab.SongLists -> {
+                    val fetched = if (state.source == KnownSources.ALL) {
+                        aggregateSearch.searchSongListAll(trimmed, page = nextPage)
+                    } else {
+                        aggregateSearch.searchSongListOne(state.source, trimmed, page = nextPage)
+                    }
+                    _searchState.update { cur ->
+                        val merged = (if (reset) emptyList() else cur.listResults) + fetched
+                        cur.copy(
+                            listResults = merged.distinctBy { "${it.source}:${it.id}" },
+                            page = nextPage,
+                            hasMore = fetched.size >= 10,
+                            isLoading = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Songlist Plaza ───────────────────────────────────────────────────────
+
+    fun loadPlaza(reset: Boolean = true) {
+        plazaJob?.cancel()
+        val prev = _plazaState.value
+        val nextPage = if (reset) 1 else prev.page + 1
+        _plazaState.update {
+            if (reset) it.copy(items = emptyList(), page = 1, hasMore = false, isLoading = true)
+            else it.copy(isLoading = true)
+        }
+        plazaJob = scope.launch {
+            val src = aggregateSearch.getSource(prev.source)
+            val tags = if (prev.tags.isEmpty() && src != null) {
+                src.getSongListTags().getOrElse { emptyList() }
+            } else prev.tags
+            val items = src?.getSongList(prev.sortId, prev.selectedTagId, nextPage)
+                ?.getOrElse { emptyList() }.orEmpty()
+                .map { item -> if (item.source.isBlank()) item.copy(source = prev.source) else item }
+            _plazaState.update { cur ->
+                val merged = (if (reset) emptyList() else cur.items) + items
+                cur.copy(
+                    tags = tags,
+                    items = merged.distinctBy { "${it.source}:${it.id}" },
+                    page = nextPage,
+                    hasMore = items.size >= 10,
+                    isLoading = false,
+                )
+            }
+        }
+    }
+
+    fun cyclePlazaSource() {
+        val next = nextOnlinePlatform(_plazaState.value.source)
+        _plazaState.update {
+            it.copy(source = next, tags = emptyList(), selectedTagId = "", selectedTagName = "")
+        }
+        loadPlaza(reset = true)
+    }
+
+    fun togglePlazaSort() {
+        val nextSort = if (_plazaState.value.sortId == "hot") "new" else "hot"
+        _plazaState.update { it.copy(sortId = nextSort) }
+        loadPlaza(reset = true)
+    }
+
+    fun selectPlazaTag(tagId: String, tagName: String) {
+        _plazaState.update { it.copy(selectedTagId = tagId, selectedTagName = tagName) }
+        loadPlaza(reset = true)
+    }
+
+    // ── Online Playlist Detail ───────────────────────────────────────────────
+
+    fun openOnlinePlaylist(source: String, listId: String, titleHint: String = "", picHint: String? = null) {
+        playlistDetailJob?.cancel()
+        val existingCollected = songListManager.lists.value.any { it.source == source && it.sourceListId == listId }
+        _onlinePlaylistState.value = WearOnlinePlaylistUiState(
+            source = source,
+            listId = listId,
+            info = SongListDetailInfo(name = titleHint, pic = picHint),
+            songs = emptyList(),
+            page = 1,
+            hasMore = false,
+            isLoading = true,
+            isCollected = existingCollected,
+        )
+        loadOnlinePlaylistPage(source, listId, page = 1, reset = true)
+    }
+
+    fun loadMoreOnlinePlaylist() {
+        val cur = _onlinePlaylistState.value
+        if (cur.isLoading || !cur.hasMore) return
+        loadOnlinePlaylistPage(cur.source, cur.listId, page = cur.page + 1, reset = false)
+    }
+
+    private fun loadOnlinePlaylistPage(source: String, listId: String, page: Int, reset: Boolean) {
+        playlistDetailJob?.cancel()
+        _onlinePlaylistState.update { it.copy(isLoading = true) }
+        playlistDetailJob = scope.launch {
+            val detail = aggregateSearch.getSource(source)
+                ?.getSongListDetail(listId, page = page, limit = 50)
+                ?.getOrNull()
+            _onlinePlaylistState.update { cur ->
+                if (detail == null) {
+                    cur.copy(isLoading = false, hasMore = false)
+                } else {
+                    val merged = (if (reset) emptyList() else cur.songs) + detail.list
+                    cur.copy(
+                        info = detail.info.copy(
+                            name = detail.info.name.ifBlank { cur.info.name },
+                            pic = detail.info.pic ?: cur.info.pic,
+                        ),
+                        songs = merged.distinctBy { it.id },
+                        page = page,
+                        hasMore = detail.list.isNotEmpty() && merged.size < detail.total,
+                        isLoading = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleCollectOnlinePlaylist(): Boolean {
+        val cur = _onlinePlaylistState.value
+        if (cur.listId.isBlank()) return false
+        val existing = songListManager.lists.value.firstOrNull {
+            it.source == cur.source && it.sourceListId == cur.listId
+        }
+        return if (existing != null) {
+            songListManager.deleteList(existing.id)
+            _onlinePlaylistState.update { it.copy(isCollected = false) }
+            false
+        } else {
+            val created = songListManager.createList(
+                name = cur.info.name.ifBlank { cur.listId },
+                source = cur.source,
+                sourceListId = cur.listId,
+            )
+            if (cur.songs.isNotEmpty()) {
+                songListManager.setSongs(created.id, cur.songs)
+            }
+            _onlinePlaylistState.update { it.copy(isCollected = true) }
+            true
+        }
+    }
+
+    fun syncCollectedOnlinePlaylist() {
+        val cur = _onlinePlaylistState.value
+        val existing = songListManager.lists.value.firstOrNull {
+            it.source == cur.source && it.sourceListId == cur.listId
+        } ?: return
+        if (cur.songs.isNotEmpty()) {
+            songListManager.setSongs(existing.id, cur.songs)
+        }
+    }
+
+    // ── Leaderboards ─────────────────────────────────────────────────────────
+
+    fun loadLeaderboards(source: String = _leaderboardState.value.source) {
+        boardJob?.cancel()
+        _leaderboardState.update { it.copy(source = source, boards = emptyList(), isLoadingBoards = true) }
+        boardJob = scope.launch {
+            val boards = aggregateSearch.getSource(source)?.getLeaderboards()?.getOrElse { emptyList() }.orEmpty()
+            _leaderboardState.update { it.copy(boards = boards, isLoadingBoards = false) }
+        }
+    }
+
+    fun cycleLeaderboardSource() {
+        loadLeaderboards(nextOnlinePlatform(_leaderboardState.value.source))
+    }
+
+    fun openLeaderboardDetail(board: LeaderboardItem) {
+        boardJob?.cancel()
+        _leaderboardState.update {
+            it.copy(
+                selectedBoard = board,
+                songs = emptyList(),
+                page = 1,
+                hasMore = false,
+                isLoadingSongs = true,
+            )
+        }
+        loadLeaderboardSongs(page = 1, reset = true)
+    }
+
+    fun loadMoreLeaderboardSongs() {
+        val cur = _leaderboardState.value
+        if (cur.isLoadingSongs || !cur.hasMore) return
+        loadLeaderboardSongs(page = cur.page + 1, reset = false)
+    }
+
+    private fun loadLeaderboardSongs(page: Int, reset: Boolean) {
+        val cur = _leaderboardState.value
+        val board = cur.selectedBoard ?: return
+        boardJob?.cancel()
+        _leaderboardState.update { it.copy(isLoadingSongs = true) }
+        boardJob = scope.launch {
+            val res = aggregateSearch.getSource(cur.source)
+                ?.getLeaderboardDetail(board.id, page = page, limit = 30)
+                ?.getOrNull()
+            _leaderboardState.update { state ->
+                val list = res?.list.orEmpty()
+                val merged = (if (reset) emptyList() else state.songs) + list
+                state.copy(
+                    songs = merged.distinctBy { it.id },
+                    page = page,
+                    hasMore = list.isNotEmpty() && (res?.total ?: 0) > merged.size,
+                    isLoadingSongs = false,
+                )
+            }
+        }
+    }
+}

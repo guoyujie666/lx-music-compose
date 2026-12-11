@@ -2,25 +2,64 @@ package cn.guoyujie666.music.compose.wear
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Bundle
 import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.ui.WearUnsuitableOutputPlaybackSuppressionResolverListener
+import cn.guoyujie666.music.compose.core.player.SleepTimerState
+import cn.guoyujie666.music.compose.wear.download.WearPlaybackCacheManager
+import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
+import cn.guoyujie666.music.compose.wear.system.LxWearTileService
+import cn.guoyujie666.music.compose.wear.system.WearOngoingActivityHelper
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
+@AndroidEntryPoint
 class WearPlaybackService : MediaSessionService() {
+    @Inject internal lateinit var cacheManager: WearPlaybackCacheManager
+    @Inject internal lateinit var settingsController: WearSettingsController
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var player: ExoPlayer
+    private lateinit var stateStore: WearPlaybackStateStore
+    private lateinit var sleepTimer: WearSleepTimerController
+    private lateinit var ongoingActivity: WearOngoingActivityHelper
     private var session: MediaSession? = null
+
+    private var playMode: WearPlayMode = WearPlayMode.ListLoop
+    private var audioOffloadEnabled: Boolean = true
+    private var trackToken: Long = 1L
 
     override fun onCreate() {
         super.onCreate()
+        stateStore = WearPlaybackStateStore(applicationContext)
+        ongoingActivity = WearOngoingActivityHelper(applicationContext)
+        val restored = stateStore.load()
+        playMode = parseWearPlayMode(restored.playMode)
+        audioOffloadEnabled = restored.audioOffloadEnabled
+
         val notification = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId("wear_music_playback")
             .setChannelName(R.string.now_playing)
@@ -29,6 +68,7 @@ class WearPlaybackService : MediaSessionService() {
         setMediaNotificationProvider(notification)
 
         player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cacheManager.buildDataSourceFactory()))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus= */ true,
@@ -37,7 +77,69 @@ class WearPlaybackService : MediaSessionService() {
             .setSuppressPlaybackOnUnsuitableOutput(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
-            .apply { addListener(WearUnsuitableOutputPlaybackSuppressionResolverListener(this@WearPlaybackService)) }
+
+        sleepTimer = WearSleepTimerController(
+            context = applicationContext,
+            scope = serviceScope,
+            playingTrackToken = { trackToken.takeIf { player.playWhenReady && player.isPlaying } },
+            onStopPlayback = { player.pause() },
+        )
+
+        player.addListener(WearUnsuitableOutputPlaybackSuppressionResolverListener(this))
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                val previousToken = trackToken
+                trackToken++
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    if (sleepTimer.shouldStopAtTrackEnd(previousToken)) {
+                        player.pause()
+                    }
+                } else {
+                    sleepTimer.onPlaybackInterrupted()
+                }
+                ongoingActivity.update(mediaItem?.mediaMetadata?.title?.toString(), player.isPlaying)
+                persistCurrentState()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                ongoingActivity.update(player.currentMediaItem?.mediaMetadata?.title?.toString(), isPlaying)
+                if (!isPlaying) {
+                    sleepTimer.onPlaybackInterrupted()
+                    persistCurrentState()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (settingsController.isAutoSkipFailedEnabled() && player.hasNextMediaItem()) {
+                    player.seekToNextMediaItem()
+                    player.prepare()
+                    player.play()
+                }
+            }
+
+            override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                persistCurrentState()
+            }
+
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                persistCurrentState()
+            }
+        })
+
+        applyPlayMode(playMode)
+        applyAudioOffload(audioOffloadEnabled)
+        player.setPlaybackSpeed(restored.playbackSpeed.coerceIn(0.5f, 2.0f))
+
+        if (restored.queue.isNotEmpty()) {
+            val items = restored.queue.map { it.toMediaItem() }
+            val index = restored.currentIndex.coerceIn(0, items.lastIndex)
+            val startPos = if (settingsController.isSavePlayTimeEnabled()) restored.positionMs.coerceAtLeast(0L) else 0L
+            player.setMediaItems(items, index, startPos)
+            player.prepare()
+            if (settingsController.isStartupAutoPlayEnabled()) {
+                player.playWhenReady = true
+            }
+        }
 
         val openPlayer = PendingIntent.getActivity(
             this, 0, Intent(this, WearActivity::class.java)
@@ -46,12 +148,23 @@ class WearPlaybackService : MediaSessionService() {
         )
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openPlayer)
+            .setExtras(buildSessionExtras(sleepTimer.state.value))
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(
                     session: MediaSession,
                     controller: MediaSession.ControllerInfo,
                 ): MediaSession.ConnectionResult {
-                    if (controller.uid == Process.myUid()) return super.onConnect(session, controller)
+                    if (controller.uid == Process.myUid()) {
+                        val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                            .add(SessionCommand(CMD_SET_PLAY_MODE, Bundle.EMPTY))
+                            .add(SessionCommand(CMD_SET_AUDIO_OFFLOAD, Bundle.EMPTY))
+                            .add(SessionCommand(CMD_START_SLEEP_TIMER, Bundle.EMPTY))
+                            .add(SessionCommand(CMD_CANCEL_SLEEP_TIMER, Bundle.EMPTY))
+                            .build()
+                        return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                            .setAvailableSessionCommands(sessionCommands)
+                            .build()
+                    }
                     if (!controller.isTrusted) return MediaSession.ConnectionResult.reject()
 
                     // Only the app can supply media URIs. The OS and headphones get transport controls.
@@ -74,15 +187,145 @@ class WearPlaybackService : MediaSessionService() {
                         )
                         .build()
                 }
+
+                override fun onCustomCommand(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    customCommand: SessionCommand,
+                    args: Bundle,
+                ): ListenableFuture<SessionResult> {
+                    if (controller.uid != Process.myUid()) {
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+                    }
+                    when (customCommand.customAction) {
+                        CMD_SET_PLAY_MODE -> {
+                            val nextMode = parseWearPlayMode(args.getString(ARG_PLAY_MODE))
+                            applyPlayMode(nextMode)
+                            persistCurrentState()
+                            publishSessionExtras()
+                        }
+                        CMD_SET_AUDIO_OFFLOAD -> {
+                            applyAudioOffload(args.getBoolean(ARG_AUDIO_OFFLOAD, true))
+                            persistCurrentState()
+                            publishSessionExtras()
+                        }
+                        CMD_START_SLEEP_TIMER -> {
+                            val minutes = args.getInt(ARG_SLEEP_MINUTES, 30)
+                            val finishTrack = args.getBoolean(ARG_SLEEP_FINISH_TRACK, false)
+                            sleepTimer.start(minutes, finishTrack)
+                            publishSessionExtras()
+                        }
+                        CMD_CANCEL_SLEEP_TIMER -> {
+                            sleepTimer.cancel()
+                            publishSessionExtras()
+                        }
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
             }).build()
+
+        serviceScope.launch {
+            sleepTimer.state.collect { state ->
+                session?.setSessionExtras(buildSessionExtras(state))
+            }
+        }
+    }
+
+    private fun applyPlayMode(mode: WearPlayMode) {
+        playMode = mode
+        player.shuffleModeEnabled = (mode == WearPlayMode.Random)
+        player.repeatMode = when (mode) {
+            WearPlayMode.ListLoop, WearPlayMode.Random -> Player.REPEAT_MODE_ALL
+            WearPlayMode.SingleLoop -> Player.REPEAT_MODE_ONE
+            WearPlayMode.ListOrder, WearPlayMode.StopAfterTrack -> Player.REPEAT_MODE_OFF
+        }
+        player.pauseAtEndOfMediaItems = (mode == WearPlayMode.StopAfterTrack)
+    }
+
+    private fun applyAudioOffload(enabled: Boolean) {
+        audioOffloadEnabled = enabled
+        val offloadPrefs = AudioOffloadPreferences.Builder()
+            .setAudioOffloadMode(
+                if (enabled) AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+                else AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED,
+            )
+            .setIsGaplessSupportRequired(false)
+            .setIsSpeedChangeSupportRequired(false)
+            .build()
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(offloadPrefs)
+            .build()
+    }
+
+    private fun publishSessionExtras() {
+        session?.setSessionExtras(buildSessionExtras(sleepTimer.state.value))
+    }
+
+    private fun buildSessionExtras(timerState: SleepTimerState): Bundle = Bundle().apply {
+        putString(EXTRA_PLAY_MODE, playMode.name)
+        putBoolean(EXTRA_AUDIO_OFFLOAD, audioOffloadEnabled)
+        putInt(EXTRA_SLEEP_LAST_MINUTES, sleepTimer.lastMinutes.value)
+        putBoolean(EXTRA_SLEEP_FINISH_TRACK, sleepTimer.finishCurrentTrack.value)
+        when (timerState) {
+            SleepTimerState.Off -> putString(EXTRA_SLEEP_STATE, SLEEP_OFF)
+            SleepTimerState.WaitingForTrack -> putString(EXTRA_SLEEP_STATE, SLEEP_WAITING)
+            is SleepTimerState.CountingDown -> {
+                putString(EXTRA_SLEEP_STATE, SLEEP_COUNTING)
+                putLong(EXTRA_SLEEP_REMAINING_SEC, timerState.remainingSeconds)
+            }
+        }
+    }
+
+    private fun persistCurrentState() {
+        val count = player.mediaItemCount
+        val queue = (0 until count).mapNotNull { player.getMediaItemAt(it).toPersistedWearTrack() }
+        stateStore.save(
+            PersistedWearPlaybackState(
+                queue = queue,
+                currentIndex = player.currentMediaItemIndex.coerceAtLeast(0),
+                positionMs = player.currentPosition.coerceAtLeast(0L),
+                playMode = playMode.name,
+                playbackSpeed = player.playbackParameters.speed.coerceIn(0.5f, 2.0f),
+                audioOffloadEnabled = audioOffloadEnabled,
+            ),
+        )
+        LxWearTileService.requestUpdate(applicationContext)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        persistCurrentState()
+        ongoingActivity.clear()
+        sleepTimer.cancel()
+        serviceScope.cancel()
         session?.release()
         session = null
         player.release()
         super.onDestroy()
+    }
+
+    companion object {
+        internal const val CMD_SET_PLAY_MODE = "cn.guoyujie666.music.wear.SET_PLAY_MODE"
+        internal const val CMD_SET_AUDIO_OFFLOAD = "cn.guoyujie666.music.wear.SET_AUDIO_OFFLOAD"
+        internal const val CMD_START_SLEEP_TIMER = "cn.guoyujie666.music.wear.START_SLEEP_TIMER"
+        internal const val CMD_CANCEL_SLEEP_TIMER = "cn.guoyujie666.music.wear.CANCEL_SLEEP_TIMER"
+
+        internal const val ARG_PLAY_MODE = "play_mode"
+        internal const val ARG_AUDIO_OFFLOAD = "audio_offload"
+        internal const val ARG_SLEEP_MINUTES = "sleep_minutes"
+        internal const val ARG_SLEEP_FINISH_TRACK = "sleep_finish_track"
+
+        internal const val EXTRA_PLAY_MODE = "wear_play_mode"
+        internal const val EXTRA_AUDIO_OFFLOAD = "wear_audio_offload"
+        internal const val EXTRA_SLEEP_STATE = "wear_sleep_state"
+        internal const val EXTRA_SLEEP_REMAINING_SEC = "wear_sleep_remaining_sec"
+        internal const val EXTRA_SLEEP_LAST_MINUTES = "wear_sleep_last_minutes"
+        internal const val EXTRA_SLEEP_FINISH_TRACK = "wear_sleep_finish_track"
+
+        internal const val SLEEP_OFF = "off"
+        internal const val SLEEP_COUNTING = "counting"
+        internal const val SLEEP_WAITING = "waiting"
     }
 }

@@ -26,7 +26,7 @@ sealed interface SleepTimerState {
 data class SleepTimerPreferences(val minutes: Int? = null, val finishCurrentTrack: Boolean = false)
 
 /** Lives in the player scope. All entry points and callbacks are serialized on the player thread. */
-internal class SleepTimer(
+class SleepTimer(
     private val scope: CoroutineScope,
     private val elapsedRealtime: () -> Long,
     private val playingRequest: () -> Long?,

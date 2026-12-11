@@ -1,0 +1,159 @@
+package cn.guoyujie666.music.compose.wear.settings
+
+import android.content.Context
+import cn.guoyujie666.music.compose.core.model.AppearanceMode
+import cn.guoyujie666.music.compose.core.model.KnownQualities
+import cn.guoyujie666.music.compose.core.model.Quality
+import cn.guoyujie666.music.compose.core.setting.SettingsManager
+import cn.guoyujie666.music.compose.wear.download.WearPlaybackCacheManager
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+internal data class WearSettingsUiState(
+    val playQuality: Quality = KnownQualities._128K,
+    val audioOffloadEnabled: Boolean = true,
+    val startupAutoPlay: Boolean = false,
+    val savePlayTime: Boolean = true,
+    val autoSkipFailedTrack: Boolean = true,
+    val sourceNameType: String = "alias",
+    val coverColorsEnabled: Boolean = true,
+    val appearanceMode: AppearanceMode = AppearanceMode.Dark,
+    val langId: String? = null,
+    val cacheLimitMb: Int = WearPlaybackCacheManager.DEFAULT_LIMIT_MB,
+    val cacheUsageBytes: Long = 0L,
+    val versionName: String = "0.2.1",
+)
+
+@Singleton
+internal class WearSettingsController @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val settingsManager: SettingsManager,
+    private val cacheManager: WearPlaybackCacheManager,
+) {
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val appVersion: String = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    }.getOrNull().orEmpty().ifBlank { "0.2.1" }
+
+    private val _uiState = MutableStateFlow(
+        WearSettingsUiState(
+            autoSkipFailedTrack = prefs.getBoolean(KEY_AUTO_SKIP_FAILED, true),
+            cacheLimitMb = cacheManager.cacheLimitMb(),
+            versionName = appVersion,
+        ),
+    )
+    val uiState: StateFlow<WearSettingsUiState> = _uiState.asStateFlow()
+
+    init {
+        scope.launch {
+            settingsManager.settingsFlow.collect { setting ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        playQuality = setting.playQuality,
+                        startupAutoPlay = setting.startupAutoPlay,
+                        savePlayTime = setting.isSavePlayTime,
+                        sourceNameType = setting.sourceNameType,
+                        coverColorsEnabled = setting.themeColors.coverColorsEnabled,
+                        appearanceMode = setting.appearanceMode,
+                        langId = setting.langId,
+                    )
+                }
+            }
+        }
+        refreshCacheUsage()
+    }
+
+    fun refreshCacheUsage() {
+        scope.launch {
+            val usage = cacheManager.currentUsageBytes()
+            _uiState.update { it.copy(cacheUsageBytes = usage, cacheLimitMb = cacheManager.cacheLimitMb()) }
+        }
+    }
+
+    fun setPlayQuality(quality: Quality) {
+        updateCoreSetting { it.copy(playQuality = quality) }
+    }
+
+    fun setAudioOffload(enabled: Boolean) {
+        _uiState.update { it.copy(audioOffloadEnabled = enabled) }
+        updateCoreSetting { it.copy(isEnableAudioOffload = enabled) }
+    }
+
+    fun setStartupAutoPlay(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_STARTUP_AUTO_PLAY, enabled).apply()
+        updateCoreSetting { it.copy(startupAutoPlay = enabled) }
+    }
+
+    fun setSavePlayTime(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SAVE_PLAY_TIME, enabled).apply()
+        updateCoreSetting { it.copy(isSavePlayTime = enabled) }
+    }
+
+    fun setAutoSkipFailedTrack(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_SKIP_FAILED, enabled).apply()
+        _uiState.update { it.copy(autoSkipFailedTrack = enabled) }
+    }
+
+    fun setSourceNameType(type: String) {
+        updateCoreSetting { it.copy(sourceNameType = type) }
+    }
+
+    fun setCoverColorsEnabled(enabled: Boolean) {
+        scope.launch {
+            settingsManager.updateThemeColors { copy(coverColorsEnabled = enabled) }
+        }
+    }
+
+    fun setAppearanceMode(mode: AppearanceMode) {
+        scope.launch {
+            settingsManager.updateAppearanceMode(mode)
+        }
+    }
+
+    fun setLanguage(langId: String?) {
+        updateCoreSetting { it.copy(langId = langId) }
+    }
+
+    fun setCacheLimitMb(limitMb: Int) {
+        cacheManager.setCacheLimitMb(limitMb)
+        _uiState.update { it.copy(cacheLimitMb = cacheManager.cacheLimitMb()) }
+        updateCoreSetting { it.copy(cacheSize = limitMb.toString()) }
+        refreshCacheUsage()
+    }
+
+    fun clearPlaybackCache() {
+        scope.launch {
+            val remaining = cacheManager.clearCache()
+            _uiState.update { it.copy(cacheUsageBytes = remaining) }
+        }
+    }
+
+    fun isAutoSkipFailedEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_SKIP_FAILED, true)
+    fun isSavePlayTimeEnabled(): Boolean = prefs.getBoolean(KEY_SAVE_PLAY_TIME, true)
+    fun isStartupAutoPlayEnabled(): Boolean = prefs.getBoolean(KEY_STARTUP_AUTO_PLAY, false)
+
+    private fun updateCoreSetting(transform: (cn.guoyujie666.music.compose.core.model.AppSetting) -> cn.guoyujie666.music.compose.core.model.AppSetting) {
+        scope.launch {
+            val current = settingsManager.getSettings()
+            settingsManager.updateSettings(transform(current))
+        }
+    }
+
+    companion object {
+        internal const val PREFS_NAME = "wear_extra_settings"
+        internal const val KEY_AUTO_SKIP_FAILED = "auto_skip_failed"
+        internal const val KEY_SAVE_PLAY_TIME = "save_play_time"
+        internal const val KEY_STARTUP_AUTO_PLAY = "startup_auto_play"
+    }
+}

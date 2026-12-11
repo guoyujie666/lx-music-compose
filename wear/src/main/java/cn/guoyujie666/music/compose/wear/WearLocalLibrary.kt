@@ -12,13 +12,42 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal data class WearLocalTrack(val uri: Uri, val track: WearTrack) {
-    fun toMediaItem(): MediaItem = MediaItem.Builder()
-        .setMediaId(uri.toString())
-        .setUri(uri)
-        .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist).build())
-        .build()
+internal enum class WearLocalGroupMode {
+    All,
+    Folder,
+    Artist,
+    Album,
 }
+
+internal data class WearLocalTrack(
+    val uri: Uri,
+    val track: WearTrack,
+    val album: String = "",
+    val folder: String = "",
+    val durationMs: Long = 0L,
+) {
+    fun toMediaItem(): MediaItem {
+        val artwork = track.artworkUri?.takeIf(String::isNotBlank)?.let(Uri::parse) ?: uri
+        return MediaItem.Builder()
+            .setMediaId(uri.toString())
+            .setUri(uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .setAlbumTitle(album)
+                    .setArtworkUri(artwork)
+                    .build(),
+            )
+            .build()
+    }
+}
+
+internal data class WearLocalGroup(
+    val key: String,
+    val title: String,
+    val tracks: List<WearLocalTrack>,
+)
 
 internal sealed interface WearLocalLibraryState {
     data object PermissionRequired : WearLocalLibraryState
@@ -33,11 +62,41 @@ internal fun wearAudioReadPermission(sdk: Int): String = if (sdk >= Build.VERSIO
     Manifest.permission.READ_EXTERNAL_STORAGE
 }
 
+internal fun extractFolderName(relativePath: String?): String {
+    val cleaned = relativePath?.trim()?.trim('/')?.takeIf { it.isNotEmpty() } ?: return ""
+    return cleaned.substringAfterLast('/').ifBlank { cleaned }
+}
+
+internal fun groupLocalTracks(
+    tracks: List<WearLocalTrack>,
+    mode: WearLocalGroupMode,
+    unknownLabel: String,
+): List<WearLocalGroup> {
+    if (mode == WearLocalGroupMode.All) return emptyList()
+    val grouped = tracks.groupBy { entry ->
+        val raw = when (mode) {
+            WearLocalGroupMode.Folder -> entry.folder
+            WearLocalGroupMode.Artist -> entry.track.artist
+            WearLocalGroupMode.Album -> entry.album
+            WearLocalGroupMode.All -> ""
+        }
+        raw.trim().ifEmpty { unknownLabel }
+    }
+    return grouped.entries
+        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.key })
+        .map { (name, list) -> WearLocalGroup(key = "${mode.name}:$name", title = name, tracks = list) }
+}
+
 internal suspend fun readWearLocalMusic(resolver: ContentResolver): List<WearLocalTrack> = withContext(Dispatchers.IO) {
     val table = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
     val columns = arrayOf(
-        MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
-        MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.DISPLAY_NAME,
+        MediaStore.Audio.Media._ID,
+        MediaStore.Audio.Media.TITLE,
+        MediaStore.Audio.Media.ARTIST,
+        MediaStore.Audio.Media.DISPLAY_NAME,
+        MediaStore.Audio.Media.ALBUM,
+        MediaStore.Audio.Media.RELATIVE_PATH,
+        MediaStore.Audio.Media.DURATION,
     )
     val cursor = resolver.query(
         table, columns,
@@ -49,10 +108,19 @@ internal suspend fun readWearLocalMusic(resolver: ContentResolver): List<WearLoc
             while (cursor.moveToNext()) {
                 val name = cleanMediaText(cursor.getString(1)) ?: cleanMediaText(cursor.getString(3))
                     ?: continue
+                val artist = cleanMediaText(cursor.getString(2)).orEmpty()
+                val album = cleanMediaText(cursor.getString(4)).orEmpty()
+                val folder = extractFolderName(cursor.getString(5))
+                val duration = cursor.getLong(6).coerceAtLeast(0L)
+                val uri = ContentUris.withAppendedId(table, cursor.getLong(0))
+                val uriStr = uri.toString()
                 add(
                     WearLocalTrack(
-                        ContentUris.withAppendedId(table, cursor.getLong(0)),
-                        WearTrack(name, cleanMediaText(cursor.getString(2)).orEmpty()),
+                        uri = uri,
+                        track = WearTrack(name, artist, artworkUri = uriStr, mediaId = uriStr),
+                        album = album,
+                        folder = folder,
+                        durationMs = duration,
                     ),
                 )
             }

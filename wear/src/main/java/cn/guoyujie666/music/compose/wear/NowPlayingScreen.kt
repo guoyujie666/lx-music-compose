@@ -4,22 +4,27 @@ package cn.guoyujie666.music.compose.wear
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.MaterialTheme
@@ -29,12 +34,11 @@ import com.google.android.horologist.audio.ui.material3.components.actions.Setti
 import com.google.android.horologist.audio.ui.material3.components.actions.SettingsButtonDefaults
 import com.google.android.horologist.audio.ui.material3.components.actions.VolumeButton
 import com.google.android.horologist.media.ui.material3.components.animated.AnimatedMediaControlButtons
-import com.google.android.horologist.media.ui.material3.components.animated.AnimatedSeekToPreviousButton
-import com.google.android.horologist.media.ui.material3.components.animated.AnimatedSeekToNextButton
-import androidx.compose.foundation.layout.PaddingValues
-import com.google.android.horologist.media.ui.material3.components.display.NothingPlayingDisplay
 import com.google.android.horologist.media.ui.material3.components.animated.AnimatedMediaInfoDisplay
+import com.google.android.horologist.media.ui.material3.components.animated.AnimatedSeekToNextButton
+import com.google.android.horologist.media.ui.material3.components.animated.AnimatedSeekToPreviousButton
 import com.google.android.horologist.media.ui.material3.components.display.MessageMediaDisplay
+import com.google.android.horologist.media.ui.material3.components.display.NothingPlayingDisplay
 import com.google.android.horologist.media.ui.material3.screens.player.PlayerScreen as HorologistPlayerScreen
 import com.google.android.horologist.media.ui.state.model.MediaUiModel
 import com.google.android.horologist.media.ui.state.model.TrackPositionUiModel
@@ -147,6 +151,22 @@ internal fun NowPlayingScreen(
     }
 }
 
+internal fun playModeIcon(mode: WearPlayMode): ImageVector = when (mode) {
+    WearPlayMode.ListLoop -> Icons.Rounded.Repeat
+    WearPlayMode.SingleLoop -> Icons.Rounded.RepeatOne
+    WearPlayMode.ListOrder -> Icons.AutoMirrored.Rounded.PlaylistPlay
+    WearPlayMode.Random -> Icons.Rounded.Shuffle
+    WearPlayMode.StopAfterTrack -> Icons.Rounded.StopCircle
+}
+
+internal fun playModeLabelRes(mode: WearPlayMode): Int = when (mode) {
+    WearPlayMode.ListLoop -> R.string.repeat_mode_all
+    WearPlayMode.SingleLoop -> R.string.repeat_mode_one
+    WearPlayMode.ListOrder -> R.string.repeat_mode_off
+    WearPlayMode.Random -> R.string.play_mode_random
+    WearPlayMode.StopAfterTrack -> R.string.play_mode_stop_after
+}
+
 @Composable
 private fun BottomPlayerActions(
     playback: WearPlaybackState,
@@ -156,11 +176,6 @@ private fun BottomPlayerActions(
     onOpenLibrary: () -> Unit,
 ) {
     val emptyPlayer = playback.currentTrack == null
-    val repeatLabel = when (playback.repeatMode) {
-        WearRepeatMode.Off -> R.string.repeat_mode_off
-        WearRepeatMode.All -> R.string.repeat_mode_all
-        WearRepeatMode.One -> R.string.repeat_mode_one
-    }
     val activeButtonColors = SettingsButtonDefaults.buttonColors().copy(
         containerColor = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -186,12 +201,13 @@ private fun BottomPlayerActions(
                     buttonColors = activeButtonColors,
                 )
             } else {
+                val highlighted = playback.playMode != WearPlayMode.ListOrder
                 SettingsButton(
-                    onClick = { onPlaybackAction?.invoke(WearPlaybackAction.CycleRepeat) },
+                    onClick = { onPlaybackAction?.invoke(WearPlaybackAction.CyclePlayMode) },
                     enabled = onPlaybackAction != null,
-                    imageVector = if (playback.repeatMode == WearRepeatMode.One) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                    contentDescription = stringResource(repeatLabel),
-                    buttonColors = if (playback.repeatMode != WearRepeatMode.Off) activeButtonColors else SettingsButtonDefaults.buttonColors(),
+                    imageVector = playModeIcon(playback.playMode),
+                    contentDescription = stringResource(playModeLabelRes(playback.playMode)),
+                    buttonColors = if (highlighted) activeButtonColors else SettingsButtonDefaults.buttonColors(),
                 )
             }
         }

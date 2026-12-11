@@ -1,0 +1,327 @@
+package cn.guoyujie666.music.compose.wearsync
+
+import android.content.Context
+import android.os.Build
+import androidx.lifecycle.ViewModel
+import cn.guoyujie666.music.compose.core.model.KnownQualities
+import cn.guoyujie666.music.compose.core.model.ListIds
+import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
+import cn.guoyujie666.music.compose.core.music.SourceRegistry
+import cn.guoyujie666.music.compose.core.player.PlayerController
+import cn.guoyujie666.music.compose.core.setting.SettingsManager
+import cn.guoyujie666.music.compose.core.songlist.SongListManager
+import cn.guoyujie666.music.compose.core.userapi.UserApiManager
+import cn.guoyujie666.music.compose.core.userapi.UserApiSourceBridge
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class PhoneWearSyncUiState(
+    val lanEnabled: Boolean = false,
+    val lanHost: String = "",
+    val lanPort: Int = WearSyncCodec.DEFAULT_LAN_PORT,
+    val pairingCode: String = "",
+    val dataLayerReady: Boolean = false,
+    val preferredChannel: WearTransportKind = WearTransportKind.Auto,
+    val syncStrategy: SyncMergeStrategy = SyncMergeStrategy.Merge,
+    val offlineAudioCount: Int = 0,
+    val customSourceCount: Int = 0,
+    val lastEvent: String = "",
+)
+
+/**
+ * Phone-side Wear OS companion service bridging:
+ * - Remote playback state & controls ([PlayerController])
+ * - Bi-directional playlist, favorite, settings & user-imported custom JS script sync
+ * - Proxy `musicUrl` resolution (strictly via user's custom JS source)
+ * - Chunked offline audio transfer over LAN (zero-GMS) or Wear Data Layer (GMS)
+ */
+@Singleton
+class PhoneWearSyncManager @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val playerController: PlayerController,
+    private val songListManager: SongListManager,
+    private val userApiManager: UserApiManager,
+    private val sourceRegistry: SourceRegistry,
+    private val settingsManager: SettingsManager,
+) : WearSyncServerHandler {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scriptsPrefs = context.getSharedPreferences("lx_user_api_scripts", Context.MODE_PRIVATE)
+    private val lanServer = LanCompanionServer(handler = this)
+    private val nsdDiscovery = LanNsdDiscovery(context)
+    private val dataLayerBridge = WearDataLayerServerBridge(context, scope, this)
+
+    private val _uiState = MutableStateFlow(
+        PhoneWearSyncUiState(
+            lanHost = findLocalIpv4Address(),
+            lanPort = WearSyncCodec.DEFAULT_LAN_PORT,
+            pairingCode = lanServer.pairingCode,
+            customSourceCount = userApiManager.apiList.value.size,
+        ),
+    )
+    val uiState: StateFlow<PhoneWearSyncUiState> = _uiState.asStateFlow()
+
+    init {
+        val dlStarted = dataLayerBridge.start()
+        _uiState.update { it.copy(dataLayerReady = dlStarted) }
+        refreshInventory()
+    }
+
+    fun setLanCompanionEnabled(enabled: Boolean) {
+        if (enabled) {
+            val host = findLocalIpv4Address()
+            val portResult = lanServer.start(WearSyncCodec.DEFAULT_LAN_PORT)
+            portResult.onSuccess { port ->
+                nsdDiscovery.registerService("LX-Music-${Build.MODEL.take(12)}", port)
+                _uiState.update {
+                    it.copy(
+                        lanEnabled = true,
+                        lanHost = host,
+                        lanPort = port,
+                        pairingCode = lanServer.pairingCode,
+                        lastEvent = "局域网配对服务已启动 ($host:$port)",
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(lanEnabled = false, lastEvent = "启动失败：${err.message}") }
+            }
+        } else {
+            nsdDiscovery.unregisterService()
+            lanServer.stop()
+            _uiState.update { it.copy(lanEnabled = false, lastEvent = "局域网服务已停止") }
+        }
+    }
+
+    fun refreshPairingCode() {
+        val next = lanServer.regeneratePairingCode()
+        _uiState.update { it.copy(pairingCode = next, lastEvent = "已刷新 6 位配对码") }
+    }
+
+    fun setPreferredChannel(channel: WearTransportKind) {
+        _uiState.update { it.copy(preferredChannel = channel) }
+    }
+
+    fun setSyncStrategy(strategy: SyncMergeStrategy) {
+        _uiState.update { it.copy(syncStrategy = strategy) }
+    }
+
+    fun refreshInventory() {
+        scope.launch {
+            val offlineCount = scanOfflineFiles().size
+            _uiState.update {
+                it.copy(
+                    lanHost = findLocalIpv4Address(),
+                    offlineAudioCount = offlineCount,
+                    customSourceCount = userApiManager.apiList.value.size,
+                )
+            }
+        }
+    }
+
+    override fun deviceName(): String = Build.MODEL?.takeIf(String::isNotBlank) ?: "LX Music Phone"
+
+    override fun currentPlaybackState(): RemotePlaybackState {
+        val current = playerController.currentMusicInfo.value?.musicInfo
+        val progress = playerController.progress.value
+        val artwork = playerController.albumArt.value
+            ?: (current?.meta as? MusicInfoMetaOnline)?.picUrl
+        val isLoved = current?.let { songListManager.containsSong(ListIds.LOVE, it.id) } ?: false
+        return RemotePlaybackState(
+            currentTrack = current?.let {
+                RemoteTrackSnapshot(
+                    mediaId = it.id,
+                    title = it.name,
+                    artist = it.singer,
+                    artworkUri = artwork,
+                    source = it.source,
+                )
+            },
+            isPlaying = playerController.isPlaying.value,
+            positionMs = progress.nowPlayTime,
+            durationMs = progress.maxPlayTime,
+            volumePercent = (playerController.volume.value * 100f).roundToInt().coerceIn(0, 100),
+            isLoved = isLoved,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    override suspend fun handleCommand(command: RemoteControlCommand): RemotePlaybackState {
+        withContext(Dispatchers.Main.immediate) {
+            when (command.action) {
+                RemoteControlCommand.ACTION_TOGGLE_PLAY -> playerController.togglePlay()
+                RemoteControlCommand.ACTION_PREVIOUS -> playerController.playPrev(isAuto = false)
+                RemoteControlCommand.ACTION_NEXT -> playerController.playNext(isAuto = false)
+                RemoteControlCommand.ACTION_SEEK_TO -> playerController.seekTo(command.longArg.coerceAtLeast(0L))
+                RemoteControlCommand.ACTION_SET_VOLUME -> {
+                    playerController.setVolume((command.intArg.coerceIn(0, 100) / 100f))
+                }
+                RemoteControlCommand.ACTION_TOGGLE_LOVE -> {
+                    val cur = playerController.currentMusicInfo.value?.musicInfo
+                    if (cur != null) {
+                        if (songListManager.containsSong(ListIds.LOVE, cur.id)) {
+                            songListManager.removeSong(ListIds.LOVE, cur.id)
+                        } else {
+                            songListManager.addSong(ListIds.LOVE, cur)
+                        }
+                    }
+                }
+            }
+        }
+        _uiState.update { it.copy(lastEvent = "已执行手表遥控：${command.action}") }
+        return currentPlaybackState()
+    }
+
+    override suspend fun buildSyncBundle(strategy: SyncMergeStrategy): SyncBundlePayload {
+        val defaultSongs = songListManager.getSongs(ListIds.DEFAULT)
+        val loveSongs = songListManager.getSongs(ListIds.LOVE)
+        val userLists = songListManager.lists.value.map { list ->
+            SyncPlaylistMeta(
+                id = list.id,
+                name = list.name,
+                source = list.source,
+                sourceListId = list.sourceListId,
+            )
+        }
+        val userSongs = userLists.associate { meta -> meta.id to songListManager.getSongs(meta.id) }
+        val scripts = userApiManager.apiList.value.mapNotNull { info ->
+            val content = scriptsPrefs.getString(info.id, null)?.takeIf(String::isNotBlank)
+                ?: return@mapNotNull null
+            UserApiSyncScript(info = info, scriptContent = content)
+        }
+        val setting = runCatching { settingsManager.getSettings() }.getOrNull()
+        _uiState.update { it.copy(lastEvent = "已向手表下发歌单与 ${scripts.size} 个自定义音源") }
+        return SyncBundlePayload(
+            strategy = strategy,
+            defaultList = defaultSongs,
+            loveList = loveSongs,
+            userLists = userLists,
+            userListSongs = userSongs,
+            customScripts = scripts,
+            playQuality = setting?.playQuality,
+            sourceNameType = setting?.sourceNameType,
+            generatedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    override suspend fun applyIncomingSyncBundle(bundle: SyncBundlePayload): Boolean {
+        val overwrite = bundle.strategy == SyncMergeStrategy.Overwrite
+        if (overwrite) {
+            songListManager.setSongs(ListIds.DEFAULT, bundle.defaultList)
+            songListManager.setSongs(ListIds.LOVE, bundle.loveList)
+        } else {
+            bundle.defaultList.forEach { songListManager.addSong(ListIds.DEFAULT, it) }
+            bundle.loveList.forEach { songListManager.addSong(ListIds.LOVE, it) }
+        }
+        bundle.userLists.forEach { meta ->
+            val incomingSongs = bundle.userListSongs[meta.id].orEmpty()
+            val existing = songListManager.lists.value.firstOrNull { it.id == meta.id }
+            if (existing == null) {
+                songListManager.importList(meta.id, meta.name, incomingSongs)
+            } else if (overwrite) {
+                songListManager.setSongs(meta.id, incomingSongs)
+            } else {
+                incomingSongs.forEach { songListManager.addSong(meta.id, it) }
+            }
+        }
+        bundle.customScripts.forEach { script ->
+            if (userApiManager.apiList.value.none { it.id == script.info.id }) {
+                userApiManager.importApi(script.scriptContent, script.info)
+            }
+        }
+        refreshInventory()
+        _uiState.update { it.copy(lastEvent = "已接收手表同步数据（${bundle.strategy.name}）") }
+        return true
+    }
+
+    override suspend fun resolveProxyUrl(request: ProxyUrlRequest): ProxyUrlResponse {
+        // Strictly resolve exclusively via user-imported custom JS source bridge (no built-in sources).
+        val bridge = sourceRegistry.getAllSources().firstOrNull { it is UserApiSourceBridge }
+            ?: return ProxyUrlResponse(ok = false, reason = "Phone has no active custom JS source")
+        val candidates = listOf(request.quality, KnownQualities._128K, KnownQualities._320K).distinct()
+        for (q in candidates) {
+            val url = runCatching { bridge.getMusicUrl(request.song, q).getOrNull() }.getOrNull()
+            if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
+                _uiState.update { it.copy(lastEvent = "已为手表代理解析：${request.song.name}") }
+                return ProxyUrlResponse(ok = true, url = url, resolvedSong = request.song)
+            }
+        }
+        return ProxyUrlResponse(ok = false, reason = "Unable to resolve playable URL on phone")
+    }
+
+    override suspend fun listOfflineTracks(): OfflineCatalogResponse {
+        val items = scanOfflineFiles().map { file ->
+            val base = file.name.substringBeforeLast('.')
+            val parts = base.split(" - ", limit = 2)
+            OfflineTrackDescriptor(
+                id = file.name,
+                fileName = file.name,
+                title = parts.firstOrNull()?.trim().orEmpty().ifBlank { base },
+                artist = parts.getOrNull(1)?.trim().orEmpty(),
+                sizeBytes = file.length(),
+            )
+        }
+        return OfflineCatalogResponse(items)
+    }
+
+    override suspend fun readOfflineTrackBytes(trackId: String): Pair<OfflineTrackDescriptor, ByteArray>? =
+        withContext(Dispatchers.IO) {
+            val file = scanOfflineFiles().firstOrNull { it.name == trackId } ?: return@withContext null
+            val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@withContext null
+            val desc = OfflineTrackDescriptor(
+                id = file.name,
+                fileName = file.name,
+                title = file.nameWithoutExtension,
+                artist = "",
+                sizeBytes = bytes.size.toLong(),
+                sha256Hex = WearSyncCodec.sha256Hex(bytes),
+            )
+            _uiState.update { it.copy(lastEvent = "已推送离线曲目：${file.name}") }
+            desc to bytes
+        }
+
+    private fun scanOfflineFiles(): List<File> {
+        val dirs = listOfNotNull(
+            context.getExternalFilesDir("Music"),
+            File(context.filesDir, "downloads"),
+        )
+        return dirs
+            .asSequence()
+            .filter { it.exists() && it.isDirectory }
+            .flatMap { it.walkTopDown() }
+            .filter { it.isFile && it.length() > 0L && it.extension.lowercase() in AUDIO_EXTENSIONS }
+            .distinctBy { it.name }
+            .take(50)
+            .toList()
+    }
+
+    companion object {
+        private val AUDIO_EXTENSIONS = setOf("mp3", "flac", "m4a", "ogg", "wav", "aac", "opus")
+    }
+}
+
+@HiltViewModel
+class PhoneWearSyncViewModel @Inject constructor(
+    private val manager: PhoneWearSyncManager,
+) : ViewModel() {
+    val uiState: StateFlow<PhoneWearSyncUiState> = manager.uiState
+
+    fun toggleLanServer(enabled: Boolean) = manager.setLanCompanionEnabled(enabled)
+    fun refreshPairingCode() = manager.refreshPairingCode()
+    fun setPreferredChannel(channel: WearTransportKind) = manager.setPreferredChannel(channel)
+    fun setSyncStrategy(strategy: SyncMergeStrategy) = manager.setSyncStrategy(strategy)
+    fun refreshInventory() = manager.refreshInventory()
+}
