@@ -1,6 +1,6 @@
 name: Android CI
 
-# 默认只做 CI：构建 + 校验签名 + 上传 APK artifact。
+# 默认只做 CI：构建 + 校验签名 + 打包 zip + 上传 artifact。
 # GitHub Release 不会自动创建，必须手动勾选发布开关。
 #
 # 触发方式：
@@ -58,7 +58,7 @@ jobs:
           fi
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -147,15 +147,41 @@ jobs:
           if [ "$found" -eq 0 ]; then echo "::error::没有产出任何 APK"; exit 1; fi
           exit "$failed"
 
-      - name: Upload APKs
+      # 每种包一个压缩包，zip -j 丢掉目录层级，解压出来就是平铺的 APK。
+      - name: Package APKs
+        run: |
+          set -uo pipefail
+          root="$PWD"
+          ref="${GITHUB_REF_NAME}-${GITHUB_SHA::7}"
+          mkdir -p dist
+          pack() {
+            local name="$1" outdir="$2"
+            if ! ls "$outdir"/*.apk > /dev/null 2>&1; then
+              echo "::warning::$name 没有 APK，跳过打包"
+              return 0
+            fi
+            local target="$root/dist/lx-music-compose-$name-$ref.zip"
+            ( cd "$outdir" && zip -j -q -9 "$target" ./*.apk )
+            echo "packed: $(basename "$target")"
+            unzip -l "$target"
+          }
+          pack phone app/build/outputs/apk/release
+          pack wear  wear/build/outputs/apk/release
+          echo "::group::dist"
+          ls -lh dist
+          echo "::endgroup::"
+          if ! ls dist/*.zip > /dev/null 2>&1; then
+            echo "::error::没有产出任何压缩包"
+            exit 1
+          fi
+
+      - name: Upload packages
         uses: actions/upload-artifact@v4
         with:
-          name: apk-${{ github.ref_name }}-${{ github.sha }}
-          if-no-files-found: warn
+          name: lx-music-compose-${{ github.ref_name }}-${{ github.sha }}
+          if-no-files-found: error
           retention-days: 14
-          path: |
-            app/build/outputs/apk/release/*.apk
-            wear/build/outputs/apk/release/*.apk
+          path: dist/*.zip
 
       - name: Warn when release was requested without a tag
         if: inputs.publish_release == true && !startsWith(github.ref, 'refs/tags/')
@@ -169,6 +195,4 @@ jobs:
           name: ${{ github.ref_name }}
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
-          files: |
-            app/build/outputs/apk/release/*.apk
-            wear/build/outputs/apk/release/*.apk
+          files: dist/*.zip
