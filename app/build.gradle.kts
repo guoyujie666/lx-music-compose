@@ -20,10 +20,9 @@ android {
         vectorDrawables { useSupportLibrary = true }
     }
 
-    val releaseKeystoreFile = file("../lxmusic.keystore")
     signingConfigs {
         create("release") {
-            storeFile = releaseKeystoreFile
+            storeFile = file("../lxmusic.keystore")
             storePassword = ""
             keyAlias = ""
             keyPassword = ""
@@ -34,7 +33,7 @@ android {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (releaseKeystoreFile.exists()) {
+            signingConfig = if (file("../lxmusic.keystore").exists()) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")

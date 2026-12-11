@@ -116,10 +116,10 @@ class MusicPlaybackService : MediaLibraryService() {
         mediaLibrarySession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = mediaLibrarySession?.player
-        if (player == null || !player.playWhenReady || player.playbackState == Player.STATE_IDLE) {
-            stopSelf()
-        }
+        playerController.destroy()
+        exoPlayerManager.stopPlaybackService()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {

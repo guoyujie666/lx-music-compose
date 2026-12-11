@@ -30,6 +30,8 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Watch
+import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ListItemDefaults
@@ -72,6 +74,9 @@ import cn.guoyujie666.music.compose.ui.home.viewmodel.SettingsViewModel
 import cn.guoyujie666.music.compose.ui.i18n.t
 import cn.guoyujie666.music.compose.ui.navigation.Navigator
 import cn.guoyujie666.music.compose.ui.navigation.SettingsDetailRoute
+import cn.guoyujie666.music.compose.wearsync.PhoneWearSyncViewModel
+import cn.guoyujie666.music.compose.wearsync.SyncMergeStrategy
+import cn.guoyujie666.music.compose.wearsync.WearTransportKind
 
 private data class SettingsEntry(val route: String, val title: String, val icon: ImageVector)
 
@@ -87,6 +92,7 @@ private val settingsGroups = listOf(
         SettingsEntry("list", "列表设置", Icons.Rounded.Menu),
     ),
     "数据" to listOf(
+        SettingsEntry("wear", "手表协同", Icons.Rounded.Watch),
         SettingsEntry("sync", "同步设置", Icons.Rounded.CloudSync),
         SettingsEntry("backup", "备份与恢复", Icons.Rounded.Backup),
     ),
@@ -126,6 +132,7 @@ fun SettingsCategoryDetail(category: String, onBack: () -> Unit, modifier: Modif
             "desktopLyric" -> DesktopLyricSettings(viewModel)
             "search" -> SearchSettings(viewModel)
             "list" -> ListSettings(viewModel)
+            "wear" -> WearCompanionSettings()
             "sync" -> SyncSettings(viewModel)
             "backup" -> BackupSettings(viewModel)
             "other" -> OtherSettings(viewModel)
@@ -583,6 +590,90 @@ private fun AboutSettings() {
         action("检查更新", "查看是否有新版本") { openUrl(context, "https://github.com/lyswhut/lx-music-mobile/releases") }
         action("查看贡献者信息") { openUrl(context, "https://github.com/lyswhut/lx-music-mobile/graphs/contributors") }
         action("查看使用的开源库") { openUrl(context, "https://github.com/lyswhut/lx-music-mobile/network/dependencies") }
+    }
+}
+
+@Composable
+private fun WearCompanionSettings() {
+    val context = LocalContext.current
+    val syncViewModel: PhoneWearSyncViewModel = hiltViewModel()
+    val state by syncViewModel.uiState.collectAsStateWithLifecycle()
+
+    LifecycleResumeEffect(Unit) {
+        syncViewModel.refreshInventory()
+        onPauseOrDispose {}
+    }
+
+    SettingsGroup("连接通道") {
+        toggle(
+            "局域网无 GMS 同步服务",
+            if (state.lanEnabled) "监听中：${state.lanHost}:${state.lanPort}" else "适用于无 Google 服务或国行 Wear OS 手表",
+            state.lanEnabled,
+        ) { syncViewModel.toggleLanServer(it) }
+
+        val channels = listOf(
+            WearTransportKind.Auto to "自动（优先 Data Layer，无 GMS 自动降级局域网）",
+            WearTransportKind.DataLayer to "仅 Wear Data Layer（标准 GMS）",
+            WearTransportKind.Lan to "仅局域网 Wi-Fi（无 GMS）",
+        )
+        choice(
+            "首选通道",
+            channels,
+            state.preferredChannel,
+            valueLabel = channels.firstOrNull { it.first == state.preferredChannel }?.second ?: "自动",
+        ) { syncViewModel.setPreferredChannel(it) }
+
+        val strategies = listOf(
+            SyncMergeStrategy.Merge to "合并（保留双方歌单与自定义音源）",
+            SyncMergeStrategy.Overwrite to "覆盖（以推送端为准）",
+        )
+        choice(
+            "同步策略",
+            strategies,
+            state.syncStrategy,
+            valueLabel = if (state.syncStrategy == SyncMergeStrategy.Overwrite) "覆盖" else "合并",
+        ) { syncViewModel.setSyncStrategy(it) }
+    }
+
+    SettingsHeading("配对与设备信息")
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "Wear Data Layer：${if (state.dataLayerReady) "已就绪" else "未检测到 GMS（自动使用局域网模式）"}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "局域网地址：${state.lanHost}:${state.lanPort}",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                "6 位一次性配对码：${state.pairingCode}",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                "可同步自定义音源：${state.customSourceCount} 个 · 离线音频：${state.offlineAudioCount} 首",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (state.lastEvent.isNotBlank()) {
+                Text(
+                    state.lastEvent,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            TextButton(onClick = { syncViewModel.refreshPairingCode() }) {
+                Text("刷新 6 位配对码")
+            }
+            TextButton(onClick = {
+                context.getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("手表配对信息", "${state.lanHost}:${state.lanPort} / ${state.pairingCode}"))
+                Toast.makeText(context, "已复制地址与配对码", Toast.LENGTH_SHORT).show()
+            }) {
+                Text("复制地址与配对码")
+            }
+        }
     }
 }
 

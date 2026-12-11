@@ -434,7 +434,7 @@ class PlayerControllerTest {
 
     @Test
     fun savePlayTimeSettingChangesTakeEffectDuringCurrentSession() = regression {
-        createController()
+        createController(AppSetting(isSavePlayTime = false))
         controller.playInList("main", listOf(a, b), 0)
         runCurrent()
         assertEquals(0L, savedState["time"])
@@ -528,7 +528,7 @@ class PlayerControllerTest {
     @Test
     fun disabledSavingRestoresSongWithoutRestoringTime() = regression {
         saveRestoreState(a, listOf(a, b), time = 45_000L)
-        createController()
+        createController(AppSetting(isSavePlayTime = false))
         assertCurrent(a)
         assertEquals(0L, controller.progress.value.nowPlayTime)
         controller.play()
