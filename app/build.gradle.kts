@@ -6,6 +6,15 @@ plugins {
     id("com.google.dagger.hilt.android")
 }
 
+// 签名材料由根项目的自适应逻辑统一解析，见根目录 build.gradle.kts
+@Suppress("UNCHECKED_CAST")
+val releaseSigning = rootProject.extra["releaseSigning"] as Map<String, Any?>
+val releaseStoreFile = releaseSigning["storeFile"] as java.io.File?
+val releaseStorePassword = releaseSigning["storePassword"] as String
+val releaseKeyAlias = releaseSigning["keyAlias"] as String
+val releaseKeyPassword = releaseSigning["keyPassword"] as String
+val releaseSigningReady = releaseSigning["ready"] as Boolean
+
 android {
     namespace = "cn.guoyujie666.music.compose"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
@@ -22,10 +31,10 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file("../lxmusic.keystore")
-            storePassword = ""
-            keyAlias = ""
-            keyPassword = ""
+            releaseStoreFile?.let { storeFile = it }
+            storePassword = releaseStorePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
         }
     }
 
@@ -33,11 +42,8 @@ android {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (file("../lxmusic.keystore").exists()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            // 材料齐全 → release 签名；缺失 → 留空产出 unsigned，绝不静默回退 debug 签名
+            signingConfig = if (releaseSigningReady) signingConfigs.getByName("release") else null
         }
     }
 

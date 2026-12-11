@@ -17,6 +17,9 @@
 local.properties
 /app/release
 *.keystore
+*.keystore.bak-*
+*.keystore.base64
+*.base64
 *.jks
 *.p12
 *.key

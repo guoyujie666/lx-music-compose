@@ -7,6 +7,15 @@ plugins {
     id("io.github.takahirom.roborazzi")
 }
 
+// 签名材料由根项目的自适应逻辑统一解析，见根目录 build.gradle.kts
+@Suppress("UNCHECKED_CAST")
+val releaseSigning = rootProject.extra["releaseSigning"] as Map<String, Any?>
+val releaseStoreFile = releaseSigning["storeFile"] as java.io.File?
+val releaseStorePassword = releaseSigning["storePassword"] as String
+val releaseKeyAlias = releaseSigning["keyAlias"] as String
+val releaseKeyPassword = releaseSigning["keyPassword"] as String
+val releaseSigningReady = releaseSigning["ready"] as Boolean
+
 android {
     namespace = "cn.guoyujie666.music.compose.wear"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
@@ -20,6 +29,15 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            releaseStoreFile?.let { storeFile = it }
+            storePassword = releaseStorePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".preview"
@@ -31,7 +49,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("debug")
+            // 与手机端共用同一把 release 密钥；材料缺失时产出 unsigned，不静默用 debug 签名
+            signingConfig = if (releaseSigningReady) signingConfigs.getByName("release") else null
         }
     }
 
