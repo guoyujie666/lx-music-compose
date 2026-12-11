@@ -25,9 +25,21 @@
 -keep class javax.inject.** { *; }
 -keep class * extends dagger.hilt.android.internal.managers.ViewComponentManager$FragmentContextWrapper { *; }
 
-# WorkManager Workers instantiated via reflection
--keep class * extends androidx.work.CoroutineWorker {
+# Room / WorkManager / App Startup (R8 full mode strips reflection-invoked constructors)
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
+-keep class androidx.work.impl.WorkDatabase_Impl {
+    <init>();
+}
+-keep class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * extends androidx.work.InputMerger {
+    <init>();
+}
+-keep class * implements androidx.startup.Initializer {
+    <init>();
 }
 
 # Ktor / Media3 / Coroutines
