@@ -30,6 +30,8 @@ jobs:
   release:
     name: Signed release (phone + wear)
     runs-on: ubuntu-latest
+    # 签名材料是 environment 级机密，必须声明环境才能读到 secrets.* 的值
+    environment: android-release
     timeout-minutes: 90
 
     steps:
@@ -70,9 +72,9 @@ jobs:
         run: |
           set -uo pipefail
           missing=0
-          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then echo "::error::缺少 secret ANDROID_KEYSTORE_BASE64"; missing=1; fi
-          if [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then echo "::error::缺少 secret ANDROID_KEYSTORE_PASSWORD"; missing=1; fi
-          if [ -z "${ANDROID_KEY_ALIAS:-}" ]; then echo "::error::缺少 secret ANDROID_KEY_ALIAS"; missing=1; fi
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then echo "::error::缺少 secret ANDROID_KEYSTORE_BASE64（environment: android-release 或仓库 Secrets）"; missing=1; fi
+          if [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then echo "::error::缺少 secret ANDROID_KEYSTORE_PASSWORD（environment: android-release 或仓库 Secrets）"; missing=1; fi
+          if [ -z "${ANDROID_KEY_ALIAS:-}" ]; then echo "::error::缺少 secret ANDROID_KEY_ALIAS（environment: android-release 或仓库 Secrets）"; missing=1; fi
           exit "$missing"
 
       # ANDROID_KEYSTORE_BASE64 由根 build.gradle.kts 自动解码到 build/signing/release.keystore，
