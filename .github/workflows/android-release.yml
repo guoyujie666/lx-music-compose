@@ -125,7 +125,10 @@ jobs:
             *)     TASKS=":app:assembleRelease :wear:assembleRelease" ;;
           esac
           echo "gradle $TASKS"
-          ./gradlew $TASKS --stacktrace --no-configuration-cache
+          # runner 有 16GB 内存，但默认 4G 堆在「双模块 + 4 ABI splits + universal」打包时
+          # 会在 ApkFlinger 压缩阶段抛 OutOfMemoryError，这里显式抬高 daemon 堆。
+          ./gradlew $TASKS --stacktrace --no-configuration-cache \
+            -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=2048m -Dfile.encoding=UTF-8"
 
       # 签名材料缺失时 Gradle 会产出 unsigned APK，这一关会明确失败而不是蒙混过关。
       - name: Verify APK signatures
@@ -161,7 +164,7 @@ jobs:
               return 0
             fi
             local target="$root/dist/lx-music-compose-$name-$ref.zip"
-            ( cd "$outdir" && zip -j -q -9 "$target" ./*.apk )
+            ( cd "$outdir" && zip -j -q -6 "$target" ./*.apk )
             echo "packed: $(basename "$target")"
             unzip -l "$target"
           }
