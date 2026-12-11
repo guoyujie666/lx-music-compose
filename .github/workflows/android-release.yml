@@ -1,6 +1,6 @@
 name: Android CI
 
-# 默认只做 CI：构建 + 校验签名 + 打包 zip + 上传 artifact。
+# 默认只做 CI：构建 + 校验签名 + 按架构逐个上传 artifact。
 # GitHub Release 不会自动创建，必须手动勾选发布开关。
 #
 # 触发方式：
@@ -150,41 +150,81 @@ jobs:
           if [ "$found" -eq 0 ]; then echo "::error::没有产出任何 APK"; exit 1; fi
           exit "$failed"
 
-      # 每种包一个压缩包，zip -j 丢掉目录层级，解压出来就是平铺的 APK。
-      - name: Package APKs
+      # 按架构把 APK 收进 dist/ 并统一命名，供下面逐个上传与 Release 附件使用。
+      - name: Collect packages per ABI
         run: |
           set -uo pipefail
-          root="$PWD"
-          ref="${GITHUB_REF_NAME}-${GITHUB_SHA::7}"
+          ref="${GITHUB_REF_NAME}"
           mkdir -p dist
-          pack() {
-            local name="$1" outdir="$2"
-            if ! ls "$outdir"/*.apk > /dev/null 2>&1; then
-              echo "::warning::$name 没有 APK，跳过打包"
+          collect() {
+            local src="$1" dst="$2"
+            if [ ! -f "$src" ]; then
+              echo "::warning::未产出 $src，跳过"
               return 0
             fi
-            local target="$root/dist/lx-music-compose-$name-$ref.zip"
-            ( cd "$outdir" && zip -j -q -6 "$target" ./*.apk )
-            echo "packed: $(basename "$target")"
-            unzip -l "$target"
+            cp "$src" "$dst"
+            echo "$(basename "$dst")  $(du -h "$dst" | cut -f1)"
           }
-          pack phone app/build/outputs/apk/release
-          pack wear  wear/build/outputs/apk/release
+          for abi in arm64-v8a armeabi-v7a x86 x86_64 universal; do
+            collect "app/build/outputs/apk/release/app-$abi-release.apk" "dist/lx-music-compose-$ref-$abi.apk"
+          done
+          collect "wear/build/outputs/apk/release/wear-release.apk" "dist/lx-music-compose-$ref-wear.apk"
           echo "::group::dist"
           ls -lh dist
           echo "::endgroup::"
-          if ! ls dist/*.zip > /dev/null 2>&1; then
-            echo "::error::没有产出任何压缩包"
+          if ! ls dist/*.apk > /dev/null 2>&1; then
+            echo "::error::没有产出任何 APK"
             exit 1
           fi
 
-      - name: Upload packages
+      # 每个架构一个独立 artifact，Actions 页面里就是一行一个。
+      - name: Upload arm64-v8a
         uses: actions/upload-artifact@v4
         with:
-          name: lx-music-compose-${{ github.ref_name }}-${{ github.sha }}
-          if-no-files-found: error
+          name: lx-music-compose-${{ github.ref_name }}-arm64-v8a
+          path: dist/lx-music-compose-${{ github.ref_name }}-arm64-v8a.apk
+          if-no-files-found: ignore
           retention-days: 14
-          path: dist/*.zip
+
+      - name: Upload armeabi-v7a
+        uses: actions/upload-artifact@v4
+        with:
+          name: lx-music-compose-${{ github.ref_name }}-armeabi-v7a
+          path: dist/lx-music-compose-${{ github.ref_name }}-armeabi-v7a.apk
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload x86
+        uses: actions/upload-artifact@v4
+        with:
+          name: lx-music-compose-${{ github.ref_name }}-x86
+          path: dist/lx-music-compose-${{ github.ref_name }}-x86.apk
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload x86_64
+        uses: actions/upload-artifact@v4
+        with:
+          name: lx-music-compose-${{ github.ref_name }}-x86_64
+          path: dist/lx-music-compose-${{ github.ref_name }}-x86_64.apk
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload universal
+        uses: actions/upload-artifact@v4
+        with:
+          name: lx-music-compose-${{ github.ref_name }}-universal
+          path: dist/lx-music-compose-${{ github.ref_name }}-universal.apk
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload wear
+        uses: actions/upload-artifact@v4
+        with:
+          name: lx-music-compose-${{ github.ref_name }}-wear
+          path: dist/lx-music-compose-${{ github.ref_name }}-wear.apk
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Warn when release was requested without a tag
         if: inputs.publish_release == true && !startsWith(github.ref, 'refs/tags/')
@@ -198,4 +238,4 @@ jobs:
           name: ${{ github.ref_name }}
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
-          files: dist/*.zip
+          files: dist/*.apk
