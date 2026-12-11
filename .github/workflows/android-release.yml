@@ -1,8 +1,11 @@
-name: Android Release
+name: Android CI
 
+# 默认只做 CI：构建 + 校验签名 + 上传 APK artifact。
+# GitHub Release 不会自动创建，必须手动勾选发布开关。
+#
 # 触发方式：
-#   1. 推送 v* 标签（v2.0.0-alpha.1 之类）→ 构建并挂到 GitHub Release
-#   2. 手动 workflow_dispatch，可选只构建手机端或手表端
+#   1. 推送 v* 标签        → CI（构建 + 校验 + artifact），不发 Release
+#   2. 手动 workflow_dispatch → 选分支构建；勾选 publish_release 且 ref 为 v* 标签时才创建 Release
 on:
   workflow_dispatch:
     inputs:
@@ -15,20 +18,25 @@ on:
           - both
           - phone
           - wear
+      publish_release:
+        description: '构建通过后创建 GitHub Release（ref 必须是 v* 标签）'
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - 'v*'
 
 concurrency:
-  group: android-release-${{ github.ref }}
+  group: android-ci-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: write
 
 jobs:
-  release:
-    name: Signed release (phone + wear)
+  build:
+    name: Signed build (phone + wear)
     runs-on: ubuntu-latest
     # 签名材料是 environment 级机密，必须声明环境才能读到 secrets.* 的值
     environment: android-release
@@ -129,17 +137,24 @@ jobs:
       - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: release-apk-${{ github.sha }}
+          name: apk-${{ github.ref_name }}-${{ github.sha }}
           if-no-files-found: warn
           retention-days: 14
           path: |
             app/build/outputs/apk/release/*.apk
             wear/build/outputs/apk/release/*.apk
 
+      - name: Warn when release was requested without a tag
+        if: inputs.publish_release == true && !startsWith(github.ref, 'refs/tags/')
+        run: |
+          echo "::warning::publish_release 已勾选，但当前 ref 是 ${{ github.ref_name }} 而不是 v* 标签，Release 已跳过。请重新运行并在右上角 Use workflow from 里选择目标标签。"
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: inputs.publish_release == true && startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ github.ref_name }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: |
             app/build/outputs/apk/release/*.apk
