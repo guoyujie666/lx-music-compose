@@ -66,20 +66,33 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      # 项目 compileSdk 为 API 37 minor 1，runner 自带的 SDK 通常没有，
-      # 缺少时补装；装不上就交给 AGP 自己去报错，不在这里假装成功。
+      # runner 自带完整 Android SDK（ANDROID_HOME=/usr/local/lib/android/sdk），
+      # 不要用 android-actions/setup-android@v3：它内部会执行 `sdkmanager tools`，
+      # 而新版 cmdline-tools 已移除 tools 包，那一步会直接以 exit code 1 失败。
+      #
+      # 项目 compileSdk 为 API 37 minor 1，runner 自带的 SDK 通常没有，这里按需补装；
+      # 装不上就交给 AGP 自己报错，不在这里假装成功。
       - name: Install SDK platform for compileSdk
         run: |
           set -uo pipefail
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1 || true)"
+          fi
+          echo "ANDROID_HOME: ${ANDROID_HOME:-<unset>}"
+          echo "sdkmanager  : ${SDKMANAGER:-<not found>}"
+          ls "$ANDROID_HOME/platforms" 2>/dev/null || true
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::找不到 sdkmanager，无法补装 SDK 平台"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses > /dev/null || true
           for pkg in "platforms;android-37.1" "platforms;android-37" "build-tools;37.0.0"; do
             echo "::group::sdkmanager --install $pkg"
-            sdkmanager --install "$pkg" || echo "::warning::跳过 $pkg（不可用或不匹配）"
+            "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install "$pkg" || echo "::warning::跳过 $pkg（不可用或不匹配）"
             echo "::endgroup::"
           done
-          yes | sdkmanager --licenses > /dev/null || true
+          echo "platforms after install:"; ls "$ANDROID_HOME/platforms" 2>/dev/null || true
 
       - name: Check signing secrets
         env:
