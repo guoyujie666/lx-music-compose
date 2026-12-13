@@ -45,7 +45,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +77,7 @@ import cn.guoyujie666.music.compose.ui.playdetail.components.LyricView
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlaybackActionGroup
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlaybackButtonGroup
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlaybackSeekBar
+import cn.guoyujie666.music.compose.ui.playdetail.components.seekPositionMs
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlayerArtworkBackdrop
 import cn.guoyujie666.music.compose.ui.playdetail.components.playerButton
 import cn.guoyujie666.music.compose.ui.playdetail.components.rememberPlayerArtwork
@@ -100,6 +103,7 @@ fun PlayDetailScreen(
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val song = current?.musicInfo
     val track = song?.let(::trackIdentity)
+    val scrubFraction = remember(track) { mutableStateOf<Float?>(null) }
     val cover = song?.let { albumArt?.takeIf(String::isNotBlank) ?: it.meta.picUrl?.takeIf(String::isNotBlank) }
 
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -144,6 +148,7 @@ fun PlayDetailScreen(
                         albumName = song?.meta?.albumName,
                         shareCover = shareCover && coverSettled,
                         lyricsVisible = lyricsSelected && !pager.isScrollInProgress && unobscured,
+                        scrubFraction = scrubFraction,
                         viewModel = viewModel,
                         isPlaying = isPlaying,
                         modifier = modifier,
@@ -156,6 +161,7 @@ fun PlayDetailScreen(
                         waveMotionEnabled = unobscured,
                         // Discard in-progress scrubs when playback changes tracks.
                         track = track,
+                        scrubFraction = scrubFraction,
                         onShowComment = onShowComment,
                         onShowDesktopLyrics = onShowDesktopLyrics,
                         onShowSleepTimer = { showSleepTimer = true },
@@ -227,6 +233,7 @@ private fun PlayerMediaPager(
     albumName: String?,
     shareCover: Boolean,
     lyricsVisible: Boolean,
+    scrubFraction: State<Float?>,
     isPlaying: Boolean,
     viewModel: PlayerViewModel,
     modifier: Modifier = Modifier,
@@ -246,7 +253,9 @@ private fun PlayerMediaPager(
                 )
             }
         } else {
-            key(track) { PlayerLyrics(viewModel = viewModel, isPlaying = isPlaying, isVisible = lyricsVisible) }
+            key(track) {
+                PlayerLyrics(viewModel, isPlaying, lyricsVisible, scrubFraction)
+            }
         }
     }
 }
@@ -271,7 +280,12 @@ private fun AlbumCover(cover: String?, albumName: String?, modifier: Modifier) {
 }
 
 @Composable
-private fun PlayerLyrics(viewModel: PlayerViewModel, isPlaying: Boolean, isVisible: Boolean) {
+private fun PlayerLyrics(
+    viewModel: PlayerViewModel,
+    isPlaying: Boolean,
+    isVisible: Boolean,
+    scrubFraction: State<Float?>,
+) {
     val lines by viewModel.lyricLines.collectAsStateWithLifecycle()
     val progress by viewModel.progress.collectAsStateWithLifecycle()
     val fontSize by viewModel.lyricFontSize.collectAsStateWithLifecycle()
@@ -284,6 +298,7 @@ private fun PlayerLyrics(viewModel: PlayerViewModel, isPlaying: Boolean, isVisib
     LyricView(
         lyrics = lines,
         currentTime = progress.nowPlayTime,
+        scrubTimeMs = scrubFraction.value?.let { seekPositionMs(it, progress.maxPlayTime) },
         lyricFontSize = fontSize.sp,
         transFontSize = translationSize.sp,
         lyricAlign = align,
@@ -307,6 +322,7 @@ private fun PlayerControls(
     isPlaying: Boolean,
     waveMotionEnabled: Boolean,
     track: Triple<String, String, String>?,
+    scrubFraction: MutableState<Float?>,
     onShowComment: () -> Unit,
     onShowDesktopLyrics: (() -> Unit)?,
     onShowSleepTimer: () -> Unit,
@@ -320,6 +336,7 @@ private fun PlayerControls(
             PlaybackSeekBar(
                 progress = progress,
                 isPlaying = isPlaying,
+                scrubFraction = scrubFraction,
                 onSeek = { position ->
                     if (track != null && viewModel.currentMusicInfo.value?.musicInfo?.let(::trackIdentity) == track) {
                         viewModel.seekTo(position)

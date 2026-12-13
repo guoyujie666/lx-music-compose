@@ -1,7 +1,10 @@
 package cn.guoyujie666.music.compose.ui.navigation
 
 import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -155,12 +158,12 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
                 popTransitionSpec = {
                     val from = initialState.playerTransitionRole()
                     val to = targetState.playerTransitionRole()
-                    val closingPlayer = from == PlayerTransitionRoute.PLAYER && to == PlayerTransitionRoute.HOME
                     val leavingSlidePage = initialState.entries.lastOrNull()?.metadata?.get(MIUIX_PAGE_SLIDE) == true
                     when {
                         usesPlayerCoverTransition(from, to, initialState.playerFromMini(), coverSettled.value) ->
                             playerCoverSceneTransform(opening = false)
-                        closingPlayer || leavingSlidePage -> defaultPopTransitionSpec<NavKey>().invoke(this)
+                        to == PlayerTransitionRoute.HOME -> EnterTransition.None togetherWith ExitTransition.None
+                        leavingSlidePage -> defaultPopTransitionSpec<NavKey>().invoke(this)
                         else -> with(predictiveBackHandler) { onPopTransitionSpec() }
                     }
                 },

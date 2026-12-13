@@ -358,8 +358,7 @@ private fun SearchResults(
                     }
                 }
                 state.searchType == 1 -> {
-                    val grid = rememberLazyGridState()
-                    LaunchedEffect(state.requestId) { grid.scrollToItem(0) }
+                    val grid = key(state.requestId) { rememberLazyGridState() }
                     LaunchedEffect(grid, state.songlistResults.size, state.hasMore, state.isLoading, state.isSearching, state.isRefreshing, state.pageError) {
                         if (state.hasMore && !state.isLoading && !state.isSearching && !state.isRefreshing && state.pageError == null) {
                             snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
@@ -379,8 +378,7 @@ private fun SearchResults(
                     }
                 }
                 else -> {
-                    val list = rememberLazyListState()
-                    LaunchedEffect(state.requestId) { list.scrollToItem(0) }
+                    val list = key(state.requestId) { rememberLazyListState() }
                     LaunchedEffect(list, state.results.size, state.hasMore, state.isLoading, state.isSearching, state.isRefreshing, state.pageError) {
                         if (state.hasMore && !state.isLoading && !state.isSearching && !state.isRefreshing && state.pageError == null) {
                             snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }

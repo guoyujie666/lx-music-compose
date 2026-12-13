@@ -87,13 +87,15 @@ fun LyricView(
     isVisible: Boolean = true,
     positionProvider: (() -> Long)? = null,
     onSeekToLine: (Long) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    scrubTimeMs: Long? = null,
 ) {
     val listState = rememberLazyListState()
     var listHeight by remember { mutableIntStateOf(0) }
-    var seekPreview by remember(lyrics, allowSeek, isVisible) { mutableStateOf(false) }
+    val scrubbing = scrubTimeMs != null
+    var seekPreview by remember(lyrics, allowSeek, isVisible, scrubbing) { mutableStateOf(false) }
     val listIsDragged by listState.interactionSource.collectIsDraggedAsState()
-    val previewVisible = isVisible && allowSeek && (listIsDragged || seekPreview)
+    val previewVisible = isVisible && !scrubbing && allowSeek && (listIsDragged || seekPreview)
     var browsedAtIndex by remember(lyrics) { mutableIntStateOf(-1) }
     val density = LocalDensity.current
     val preview = remember(lyrics) {
@@ -119,13 +121,15 @@ fun LyricView(
 
     // Keep the 1 Hz progress bar independent from the drawing-only lyric clock.
     // Reading the clock in a derived state only recomposes when the line changes.
-    val clock = remember(lyrics) { mutableLongStateOf(positionProvider?.invoke() ?: currentTime) }
-    val lyricTime = remember(clock) { { clock.longValue } }
+    // On release discard the pre-drag tick, including when paused or seeking inside one line.
+    val clock = remember(lyrics, scrubbing) { mutableLongStateOf(scrubTimeMs ?: positionProvider?.invoke() ?: currentTime) }
+    val latestScrub = rememberUpdatedState(scrubTimeMs)
+    val lyricTime = remember(clock) { { latestScrub.value ?: clock.longValue } }
     val latestPositionProvider = rememberUpdatedState(positionProvider)
     val latestCurrentTime = rememberUpdatedState(currentTime)
     val lifecycleOwner = LocalLifecycleOwner.current
-    val activeLineIndex by remember(lyrics) {
-        derivedStateOf { LyricHighlightTiming.lineIndexAt(lyrics, clock.longValue) }
+    val activeLineIndex by remember(lyrics, lyricTime) {
+        derivedStateOf { LyricHighlightTiming.lineIndexAt(lyrics, lyricTime()) }
     }
     LaunchedEffect(listIsDragged, activeLineIndex, allowSeek, lyrics) {
         if (listIsDragged && !allowSeek) browsedAtIndex = activeLineIndex
@@ -134,11 +138,11 @@ fun LyricView(
     val readingManually = !allowSeek && (listIsDragged || browsedAtIndex == activeLineIndex)
     val focusIndex = if (previewVisible) previewFocusIndex ?: activeLineIndex else activeLineIndex
     val hasActiveWords = showWordHighlight && !lyrics.getOrNull(activeLineIndex)?.words.isNullOrEmpty()
-    LaunchedEffect(currentTime, isPlaying, isVisible, previewVisible, lyrics) {
-        if (!previewVisible) clock.longValue = latestPositionProvider.value?.invoke() ?: currentTime
+    LaunchedEffect(clock, currentTime, isPlaying, isVisible, previewVisible, lyrics) {
+        if (!previewVisible && !scrubbing) clock.longValue = latestPositionProvider.value?.invoke() ?: currentTime
     }
-    LaunchedEffect(lifecycleOwner, isPlaying, isVisible, previewVisible, hasActiveWords, lyrics) {
-        if (isPlaying && isVisible && !previewVisible && lyrics.isNotEmpty()) {
+    LaunchedEffect(clock, lifecycleOwner, isPlaying, isVisible, previewVisible, hasActiveWords, lyrics) {
+        if (!scrubbing && isPlaying && isVisible && !previewVisible && lyrics.isNotEmpty()) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (isActive) {
                     clock.longValue = latestPositionProvider.value?.invoke() ?: latestCurrentTime.value
@@ -151,13 +155,13 @@ fun LyricView(
     }
     // Snap the first render of a fresh lyric sheet to the playback line. Animate normal line changes.
     var centeredLyrics by remember { mutableStateOf<List<LyricLine>?>(null) }
-    LaunchedEffect(lyrics, activeLineIndex, listHeight, previewVisible, listIsDragged) {
+    LaunchedEffect(lyrics, activeLineIndex, listHeight, previewVisible, listIsDragged, scrubbing) {
         if (!previewVisible && !listIsDragged && listHeight > 0 && lyrics.isNotEmpty()) {
             val targetIdx = 1 + activeLineIndex
             val midpoint = listHeight / 2f
             val row = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
             when {
-                centeredLyrics !== lyrics || row == null -> {
+                scrubbing || centeredLyrics !== lyrics || row == null -> {
                     listState.scrollToItem(targetIdx, scrollOffset = -(listHeight / 2))
                     val height = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }?.size ?: 0
                     if (height > 0) listState.scrollToItem(targetIdx, scrollOffset = (height - listHeight) / 2)
@@ -170,8 +174,8 @@ fun LyricView(
         }
     }
 
-    LaunchedEffect(allowSeek, isVisible, lyrics) {
-        if (isVisible && allowSeek) {
+    LaunchedEffect(allowSeek, isVisible, lyrics, scrubbing) {
+        if (isVisible && allowSeek && !scrubbing) {
             listState.interactionSource.interactions.collect { interaction ->
                 if (interaction is DragInteraction.Start) seekPreview = true
             }

@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -159,8 +160,8 @@ fun MyListTab(modifier: Modifier = Modifier, isActivePage: Boolean = true) {
     var selectedListId by rememberSaveable { mutableStateOf("default") }
     var isMultiSelect by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
-    var searchQuery by remember { mutableStateOf("") }
-    var isSearching by remember { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var isSearching by rememberSaveable { mutableStateOf(false) }
     var selectRangeMode by remember { mutableStateOf(false) }
     var rangeStartId by remember { mutableStateOf<String?>(null) }
     var showPlaylistSheet by remember { mutableStateOf(false) }
@@ -277,8 +278,7 @@ fun MyListTab(modifier: Modifier = Modifier, isActivePage: Boolean = true) {
         Toast.makeText(context, if (ok) exportOk else exportFail, Toast.LENGTH_SHORT).show()
     }
 
-    val listState = rememberLazyListState()
-    LaunchedEffect(activeListId, searchQuery) { listState.scrollToItem(0) }
+    val listState = key(activeListId, searchQuery) { rememberLazyListState() }
     val reorderSongs = remember(activeListId) { mutableStateListOf<MusicInfo>() }
     var reorderBaseline by remember(activeListId) { mutableStateOf(emptyList<MusicInfo>()) }
     var drag by remember(activeListId) { mutableStateOf<LibraryDrag?>(null) }

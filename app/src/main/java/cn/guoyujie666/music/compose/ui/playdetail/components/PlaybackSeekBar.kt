@@ -14,6 +14,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -52,10 +54,14 @@ internal fun PlaybackSeekBar(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
     waveMotionEnabled: Boolean = true,
+    scrubFraction: MutableState<Float?> = remember { mutableStateOf(null) },
 ) {
     val enabled = progress.maxPlayTime > 0L
     val slider = remember { SliderState(progress.progress) }
-    var pendingFraction by remember { mutableStateOf<Float?>(null) }
+    var pendingFraction by scrubFraction
+    DisposableEffect(scrubFraction, enabled) {
+        onDispose { scrubFraction.value = null }
+    }
     slider.value = if (enabled) pendingFraction ?: progress.progress else 0f
     val colors = MaterialTheme.colorScheme
     val label = t("playback_position")

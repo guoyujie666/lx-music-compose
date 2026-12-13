@@ -54,9 +54,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,14 +94,17 @@ internal val LocalMiniPlayerBottomPadding = staticCompositionLocalOf { 0.dp }
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun HomeScreen(navigator: Navigator, onOpenPlayer: () -> Unit) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val player: PlayerViewModel = hiltViewModel()
     val preferences: SettingsViewModel = hiltViewModel()
     val settings by preferences.settings.collectAsStateWithLifecycle()
     val hideDock = settings.autoHidePlayBar && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val isWide = rememberWindowLayoutInfo().showNavigationRail
     val labels = listOf(t("tab_search"), t("tab_songlist"), t("tab_leaderboard"), t("tab_library"), t("tab_settings"))
-    val pager = rememberPagerState(pageCount = { labels.size }, initialPage = selectedTab)
+    val pager = rememberPagerState(pageCount = { labels.size })
+    val tabStates = rememberSaveableStateHolder()
+    // Only taps are navigation requests. Restoring the pager must not replay a tab switch.
+    var requestedTab by remember { mutableIntStateOf(-1) }
+    val selectedTab = requestedTab.takeIf { it >= 0 } ?: pager.settledPage
     val searchPageActive = selectedTab == 0 && pager.currentPage == 0 && navigator.current() == HomeRoute
 
     // Navigation-bar destinations switch with a fade-through, not the pager's lateral slide.
@@ -110,17 +112,20 @@ fun HomeScreen(navigator: Navigator, onOpenPlayer: () -> Unit) {
     val motion = MaterialTheme.motionScheme
     val fadeOutSpec = motion.fastEffectsSpec<Float>()
     val fadeInSpec = motion.defaultEffectsSpec<Float>()
-    LaunchedEffect(selectedTab) {
-        if (pager.currentPage != selectedTab) {
-            pageFade.animateTo(0f, fadeOutSpec)
-            pager.scrollToPage(selectedTab)
-            pageFade.animateTo(1f, fadeInSpec)
-        } else if (pageFade.value != 1f) {
+    LaunchedEffect(requestedTab) {
+        val target = requestedTab
+        if (target < 0) {
             pageFade.snapTo(1f)
+            return@LaunchedEffect
         }
-    }
-    LaunchedEffect(pager) {
-        snapshotFlow { pager.settledPage }.collect { selectedTab = it }
+        try {
+            if (pager.currentPage == target && !pager.isScrollInProgress) return@LaunchedEffect
+            pageFade.animateTo(0f, fadeOutSpec)
+            pager.scrollToPage(target)
+            pageFade.animateTo(1f, fadeInSpec)
+        } finally {
+            if (requestedTab == target) requestedTab = -1
+        }
     }
 
     val playSong: (MusicInfo) -> Unit = { song ->
@@ -153,7 +158,7 @@ fun HomeScreen(navigator: Navigator, onOpenPlayer: () -> Unit) {
                     WideNavigationRailItem(
                         railExpanded = railExpanded,
                         selected = selected,
-                        onClick = { selectedTab = index },
+                        onClick = { requestedTab = index },
                         icon = { HomeTabIcon(index, selected) },
                         label = { HomeTabLabel(label) },
                     )
@@ -163,7 +168,7 @@ fun HomeScreen(navigator: Navigator, onOpenPlayer: () -> Unit) {
         Scaffold(
             modifier = Modifier.weight(1f),
             bottomBar = {
-                if (!isWide && !hideDock) HomeNavigationBar(labels, selectedTab, onSelect = { selectedTab = it })
+                if (!isWide && !hideDock) HomeNavigationBar(labels, selectedTab, onSelect = { requestedTab = it })
             },
         ) { padding ->
             var playerHeight by remember { mutableIntStateOf(0) }
@@ -180,17 +185,19 @@ fun HomeScreen(navigator: Navigator, onOpenPlayer: () -> Unit) {
                             scaleY = scale
                         },
                     ) { page ->
-                        when (page) {
-                            0 -> SearchTab(
-                                onSongListClick = openList,
-                                onPlay = playSong,
-                                onPlayLater = { player.addToTempPlayList(it) },
-                                isActivePage = searchPageActive,
-                            )
-                            1 -> SongListTab(onSongListClick = openList)
-                            2 -> LeaderboardTab(onPlay = playSong)
-                            3 -> MyListTab(isActivePage = pager.settledPage == 3)
-                            4 -> SettingsTab(navigator)
+                        tabStates.SaveableStateProvider(page) {
+                            when (page) {
+                                0 -> SearchTab(
+                                    onSongListClick = openList,
+                                    onPlay = playSong,
+                                    onPlayLater = { player.addToTempPlayList(it) },
+                                    isActivePage = searchPageActive,
+                                )
+                                1 -> SongListTab(onSongListClick = openList)
+                                2 -> LeaderboardTab(onPlay = playSong)
+                                3 -> MyListTab(isActivePage = pager.settledPage == 3)
+                                4 -> SettingsTab(navigator)
+                            }
                         }
                     }
                 }
