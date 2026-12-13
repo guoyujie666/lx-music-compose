@@ -177,12 +177,9 @@ class WearScreenshotTest {
     }
 
     @Test
-    fun p1_04_nowPlayingConnectAudio() = captureWear("p1_04_now_playing_connect_audio") {
+    fun p1_04_nowPlayingPaused() = captureWear("p1_04_now_playing_paused") {
         NowPlayingScreen(
-            playback = activePlayback.copy(
-                isPlaying = false,
-                error = WearPlaybackError.ConnectAudioOutput,
-            ),
+            playback = activePlayback.copy(isPlaying = false),
             onPlaybackAction = {},
             onOpenMore = {},
             onOpenVolume = {},

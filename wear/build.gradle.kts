@@ -94,7 +94,6 @@ dependencies {
     implementation("androidx.media3:media3-datasource:1.11.1")
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
-    implementation("androidx.media3:media3-ui:1.11.1")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.navigation3:navigation3-runtime:1.2.2")
     implementation("androidx.navigation3:navigation3-ui:1.2.2")

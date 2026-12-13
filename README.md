@@ -73,9 +73,9 @@
 
 ### Wear OS 独立播放器
 
-`:wear` 是独立的手表应用模块，使用 [Wear Compose Material 3](https://developer.android.com/training/wearables/compose)，支持 Wear OS 3（API 30）及以上。将音频放入手表的 `Music/` 目录并等待系统完成索引，在「正在播放」页打开「本地音乐」，授权读取音频后点选曲目。队列、系统媒体控制和后台播放由手表自己的 Media3 会话处理，无需连接手机。设备要求外接音频输出时，请连接耳机后再播放。
+`:wear` 是独立的手表应用模块，使用 [Wear Compose Material 3](https://developer.android.com/training/wearables/compose)，支持 Wear OS 3（API 30）及以上。将音频放入手表的 `Music/` 目录并等待系统完成索引，在「正在播放」页打开「本地音乐」，授权读取音频后点选曲目。队列、系统媒体控制和后台播放由手表自己的 Media3 会话处理，无需连接手机。支持媒体外放的手表可直接用内置扬声器播放。断开耳机时会自动暂停，点播放即可继续。
 
-当前版本支持本地播放；在线搜索、自定义音源、收藏歌单、歌词和下载暂未接入。
+手机端的「设置 → 同步设置」包含「手表同步」和「服务器同步」。使用局域网配对时，请将两台设备连接到同一可信 Wi-Fi，在「手表同步」中开启「局域网配对」，再从手表的「手机协同」页选择手机并输入六位配对码。
 
 ```bash
 # 构建手表调试包（需要 Android SDK 37.1）
@@ -85,7 +85,7 @@
 ./gradlew :wear:connectedDebugAndroidTest
 ```
 
-调试包使用独立 ID `cn.guoyujie666.music.compose.wear.preview`，不会覆盖手机应用。手表发布变体与手机发布变体使用相同的应用 ID，但分别打包；后续接入 [Wear Data Layer](https://developer.android.com/training/wearables/data-layer) 时，两端发布包也须使用相同的签名证书。
+手表调试包使用独立 ID `cn.guoyujie666.music.compose.wear.preview`，发布包使用 `cn.guoyujie666.music.compose.wear`。当前手机和手表的应用 ID 不同，配对时请使用局域网通道。
 
 <!--
 ## 用户界面

@@ -14,7 +14,6 @@
     <string name="player_not_ready">播放器尚未就绪</string>
     <string name="session_unavailable">播放器未连接</string>
     <string name="playback_failed">曲目不可播放</string>
-    <string name="connect_audio_output">请连接耳机</string>
     <string name="queue_title">播放队列</string>
     <string name="queue_empty">播放队列为空</string>
     <plurals name="queue_count">

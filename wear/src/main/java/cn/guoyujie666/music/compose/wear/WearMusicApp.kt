@@ -281,7 +281,7 @@ internal data class WearPlaybackState(
         }
 }
 
-internal enum class WearPlaybackError { SessionUnavailable, ReadFailed, ConnectAudioOutput }
+internal enum class WearPlaybackError { SessionUnavailable, ReadFailed }
 
 internal sealed interface WearPlaybackAction {
     data object TogglePlaying : WearPlaybackAction

@@ -30,11 +30,12 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,7 +80,12 @@ import cn.guoyujie666.music.compose.wearsync.PhoneWearSyncViewModel
 import cn.guoyujie666.music.compose.wearsync.SyncMergeStrategy
 import cn.guoyujie666.music.compose.wearsync.WearTransportKind
 
-private data class SettingsEntry(val route: String, val title: String, val icon: ImageVector)
+private data class SettingsEntry(
+    val route: String,
+    val title: String,
+    val icon: ImageVector,
+    val description: String? = null,
+)
 
 private val settingsGroups = listOf(
     "常规" to listOf(
@@ -92,8 +99,7 @@ private val settingsGroups = listOf(
         SettingsEntry("list", "列表设置", Icons.Rounded.Menu),
     ),
     "数据" to listOf(
-        SettingsEntry("wear", "手表协同", Icons.Rounded.Watch),
-        SettingsEntry("sync", "同步设置", Icons.Rounded.CloudSync),
+        SettingsEntry("sync", "同步设置", Icons.Rounded.CloudSync, "手表同步、服务器同步"),
         SettingsEntry("backup", "备份与恢复", Icons.Rounded.Backup),
     ),
     "更多" to listOf(
@@ -110,7 +116,9 @@ fun SettingsTab(navigator: Navigator, modifier: Modifier = Modifier) {
         settingsGroups.forEach { (title, entries) ->
             SettingsGroup(title) {
                 entries.forEach { entry ->
-                    action(entry.title, leadingIcon = entry.icon) { navigator.push(SettingsDetailRoute(entry.route)) }
+                    action(entry.title, entry.description, leadingIcon = entry.icon) {
+                        navigator.push(SettingsDetailRoute(entry.route))
+                    }
                 }
             }
         }
@@ -120,19 +128,20 @@ fun SettingsTab(navigator: Navigator, modifier: Modifier = Modifier) {
 @Composable
 fun SettingsCategoryDetail(category: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val viewModel: SettingsViewModel = hiltViewModel()
+    // Restore the former watch settings route on the combined sync page.
+    val route = if (category == "wear") "sync" else category
     SettingsPage(
-        title = settingsTitles[category] ?: "设置",
+        title = settingsTitles[route] ?: "设置",
         modifier = modifier,
         onBack = onBack,
     ) {
-        when (category) {
+        when (route) {
             "basic" -> BasicSettings(viewModel)
             "theme" -> ThemeSettings(viewModel)
             "player" -> PlayerSettings(viewModel)
             "desktopLyric" -> DesktopLyricSettings(viewModel)
             "search" -> SearchSettings(viewModel)
             "list" -> ListSettings(viewModel)
-            "wear" -> WearCompanionSettings()
             "sync" -> SyncSettings(viewModel)
             "backup" -> BackupSettings(viewModel)
             "other" -> OtherSettings(viewModel)
@@ -357,6 +366,19 @@ private fun ListSettings(viewModel: SettingsViewModel) {
 
 @Composable
 private fun SyncSettings(viewModel: SettingsViewModel) {
+    var showWatch by rememberSaveable { mutableStateOf(true) }
+    val tabState = rememberSaveableStateHolder()
+    PrimaryTabRow(selectedTabIndex = if (showWatch) 0 else 1) {
+        Tab(selected = showWatch, onClick = { showWatch = true }, text = { Text("手表同步") })
+        Tab(selected = !showWatch, onClick = { showWatch = false }, text = { Text("服务器同步") })
+    }
+    tabState.SaveableStateProvider(showWatch) {
+        if (showWatch) WearCompanionSettings() else ServerSyncSettings(viewModel)
+    }
+}
+
+@Composable
+private fun ServerSyncSettings(viewModel: SettingsViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var ip by rememberSaveable(settings.syncIpAddress) { mutableStateOf(settings.syncIpAddress) }
@@ -606,8 +628,8 @@ private fun WearCompanionSettings() {
 
     SettingsGroup("连接通道") {
         toggle(
-            "局域网无 GMS 同步服务",
-            if (state.lanEnabled) "监听中：${state.lanHost}:${state.lanPort}" else "适用于无 Google 服务或国行 Wear OS 手表",
+            "局域网配对",
+            "手机和手表连接同一 Wi-Fi 后，在手表上输入配对码。无需 Google 服务。",
             state.lanEnabled,
         ) { syncViewModel.toggleLanServer(it) }
 
@@ -639,17 +661,8 @@ private fun WearCompanionSettings() {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                "Wear Data Layer：${if (state.dataLayerReady) "已就绪" else "未检测到 GMS（自动使用局域网模式）"}",
+                "Wear Data Layer：${if (state.dataLayerReady) "已就绪" else "不可用，可开启局域网配对"}",
                 style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                "局域网地址：${state.lanHost}:${state.lanPort}",
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            Text(
-                "6 位一次性配对码：${state.pairingCode}",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
             )
             Text(
                 "可同步自定义音源：${state.customSourceCount} 个 · 离线音频：${state.offlineAudioCount} 首",
@@ -663,15 +676,24 @@ private fun WearCompanionSettings() {
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
-            TextButton(onClick = { syncViewModel.refreshPairingCode() }) {
-                Text("刷新 6 位配对码")
-            }
-            TextButton(onClick = {
-                context.getSystemService(android.content.ClipboardManager::class.java)
-                    .setPrimaryClip(android.content.ClipData.newPlainText("手表配对信息", "${state.lanHost}:${state.lanPort} / ${state.pairingCode}"))
-                Toast.makeText(context, "已复制地址与配对码", Toast.LENGTH_SHORT).show()
-            }) {
-                Text("复制地址与配对码")
+            if (state.lanEnabled) {
+                val address = "${state.lanHost}:${state.lanPort}"
+                Text("局域网地址：$address", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "配对码：${state.pairingCode}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                TextButton(onClick = syncViewModel::refreshPairingCode) {
+                    Text("刷新配对码")
+                }
+                TextButton(onClick = {
+                    context.getSystemService(android.content.ClipboardManager::class.java)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("手表配对信息", "$address / ${state.pairingCode}"))
+                    Toast.makeText(context, "已复制地址与配对码", Toast.LENGTH_SHORT).show()
+                }) {
+                    Text("复制地址与配对码")
+                }
             }
         }
     }

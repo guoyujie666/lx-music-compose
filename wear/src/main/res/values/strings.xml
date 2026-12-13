@@ -14,7 +14,6 @@
     <string name="player_not_ready">Player is not ready</string>
     <string name="session_unavailable">Player unavailable</string>
     <string name="playback_failed">Track unavailable</string>
-    <string name="connect_audio_output">Connect headphones</string>
     <string name="queue_title">Play queue</string>
     <string name="queue_empty">Your queue is empty</string>
     <plurals name="queue_count">

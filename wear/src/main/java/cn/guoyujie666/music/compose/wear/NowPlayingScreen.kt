@@ -87,7 +87,6 @@ internal fun NowPlayingScreen(
                     val errorMessage = when (playback.error) {
                         WearPlaybackError.SessionUnavailable -> stringResource(R.string.session_unavailable)
                         WearPlaybackError.ReadFailed -> stringResource(R.string.playback_failed)
-                        WearPlaybackError.ConnectAudioOutput -> stringResource(R.string.connect_audio_output)
                         null -> null
                     }
                     when {

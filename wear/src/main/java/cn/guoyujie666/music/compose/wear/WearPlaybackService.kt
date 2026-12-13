@@ -19,7 +19,6 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
-import androidx.media3.ui.WearUnsuitableOutputPlaybackSuppressionResolverListener
 import cn.guoyujie666.music.compose.core.player.SleepTimerState
 import cn.guoyujie666.music.compose.wear.download.WearPlaybackCacheManager
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
@@ -74,7 +73,8 @@ class WearPlaybackService : MediaSessionService() {
                 /* handleAudioFocus= */ true,
             )
             .setHandleAudioBecomingNoisy(true)
-            .setSuppressPlaybackOnUnsuitableOutput(true)
+            // Let Wear OS route music to the built-in speaker when no headset is connected.
+            .setSuppressPlaybackOnUnsuitableOutput(false)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
 
@@ -85,7 +85,6 @@ class WearPlaybackService : MediaSessionService() {
             onStopPlayback = { player.pause() },
         )
 
-        player.addListener(WearUnsuitableOutputPlaybackSuppressionResolverListener(this))
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 val previousToken = trackToken

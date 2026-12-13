@@ -127,7 +127,8 @@ jobs:
           echo "gradle $TASKS"
           # runner 有 16GB 内存，但默认 4G 堆在「双模块 + 4 ABI splits + universal」打包时
           # 会在 ApkFlinger 压缩阶段抛 OutOfMemoryError，这里显式抬高 daemon 堆。
-          ./gradlew $TASKS --stacktrace --no-configuration-cache \
+          # 串行构建两端，避免手机多架构打包与手表 R8 同时占用内存。
+          ./gradlew $TASKS --stacktrace --no-configuration-cache --no-parallel --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=2048m -Dfile.encoding=UTF-8"
 
       # 签名材料缺失时 Gradle 会产出 unsigned APK，这一关会明确失败而不是蒙混过关。

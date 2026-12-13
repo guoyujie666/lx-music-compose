@@ -245,11 +245,7 @@ internal class WearPlayerConnection(private val context: Context) {
             sleepTimer = sleepState,
             sleepTimerDefaultMinutes = sleepMinutes,
             sleepTimerFinishTrack = sleepFinish,
-            error = when {
-                player.playerError != null -> WearPlaybackError.ReadFailed
-                player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_UNSUITABLE_AUDIO_OUTPUT -> WearPlaybackError.ConnectAudioOutput
-                else -> null
-            },
+            error = if (player.playerError != null) WearPlaybackError.ReadFailed else null,
         )
         handler.removeCallbacks(positionTicker)
         if (player.isPlaying) handler.postDelayed(positionTicker, 500L)

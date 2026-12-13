@@ -67,8 +67,6 @@ class PhoneWearSyncManager @Inject constructor(
 
     private val _uiState = MutableStateFlow(
         PhoneWearSyncUiState(
-            lanHost = findLocalIpv4Address(),
-            lanPort = WearSyncCodec.DEFAULT_LAN_PORT,
             pairingCode = lanServer.pairingCode,
             customSourceCount = userApiManager.apiList.value.size,
         ),
@@ -78,7 +76,6 @@ class PhoneWearSyncManager @Inject constructor(
     init {
         val dlStarted = dataLayerBridge.start()
         _uiState.update { it.copy(dataLayerReady = dlStarted) }
-        refreshInventory()
     }
 
     fun setLanCompanionEnabled(enabled: Boolean) {
@@ -119,12 +116,17 @@ class PhoneWearSyncManager @Inject constructor(
         _uiState.update { it.copy(syncStrategy = strategy) }
     }
 
+    private var inventoryJob: kotlinx.coroutines.Job? = null
+
+    @Synchronized
     fun refreshInventory() {
-        scope.launch {
+        if (inventoryJob?.isActive == true) return
+        inventoryJob = scope.launch {
             val offlineCount = scanOfflineFiles().size
+            val host = findLocalIpv4Address()
             _uiState.update {
                 it.copy(
-                    lanHost = findLocalIpv4Address(),
+                    lanHost = host,
                     offlineAudioCount = offlineCount,
                     customSourceCount = userApiManager.apiList.value.size,
                 )
