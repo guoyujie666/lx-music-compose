@@ -310,12 +310,19 @@ internal class WearSyncController @Inject constructor(
             val strategy = _uiState.value.syncStrategy
             transport.pullSyncBundle(strategy).fold(
                 onSuccess = { bundle ->
-                    applySyncBundleLocally(bundle)
+                    try {
+                        applySyncBundleLocally(bundle)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        _uiState.update { it.copy(isSyncing = false, statusMessage = "同步写入失败，请检查存储空间后重试") }
+                        return@launch
+                    }
                     val listCount = bundle.userLists.size + 2
                     _uiState.update {
                         it.copy(
                             isSyncing = false,
-                            statusMessage = "已同步 $listCount 个歌单 · ${bundle.customScripts.size} 个音源",
+                            statusMessage = "已同步 $listCount 个歌单 · 手机试听列表 ${bundle.defaultList.size} 首 · ${bundle.customScripts.size} 个音源",
                         )
                     }
                 },
@@ -505,7 +512,10 @@ internal class WearSyncController @Inject constructor(
         fun applySongs(id: String, incoming: List<MusicInfo>) {
             val local = songListManager.getSongs(id)
             val ordered = songsInPhoneOrder(incoming, local, bundle.strategy)
-            if (local != ordered) songListManager.setSongs(id, ordered)
+            if (local != ordered) {
+                songListManager.setSongs(id, ordered)
+                check(songListManager.getSongs(id).map { it.id } == ordered.map { it.id })
+            }
         }
         applySongs(ListIds.DEFAULT, bundle.defaultList)
         applySongs(ListIds.LOVE, bundle.loveList)

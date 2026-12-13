@@ -88,14 +88,15 @@ internal fun NowPlayingScreen(
                 mediaDisplay = {
                     val errorMessage = when (playback.error) {
                         WearPlaybackError.SessionUnavailable -> stringResource(R.string.session_unavailable)
-                        WearPlaybackError.ReadFailed -> stringResource(R.string.playback_failed)
+                        WearPlaybackError.ReadFailed -> stringResource(R.string.playback_failed) +
+                            (playback.playbackErrorCode?.let { " ($it)" } ?: "")
                         null -> null
                     }
                     when {
                         errorMessage != null -> MessageMediaDisplay(message = errorMessage)
                         mediaModel != null -> AnimatedMediaInfoDisplay(
                             media = mediaModel,
-                            loading = false,
+                            loading = playback.isBuffering,
                         )
                         else -> NothingPlayingDisplay()
                     }
@@ -107,7 +108,7 @@ internal fun NowPlayingScreen(
                         onPlayButtonClick = toggle,
                         onPauseButtonClick = toggle,
                         playPauseButtonEnabled = enabled,
-                        playing = playback.isPlaying,
+                        playing = playback.isPlaying || playback.isBuffering,
                         leftButton = { interaction ->
                             AnimatedSeekToPreviousButton(
                                 onClick = { onPlaybackAction?.invoke(WearPlaybackAction.Previous) },

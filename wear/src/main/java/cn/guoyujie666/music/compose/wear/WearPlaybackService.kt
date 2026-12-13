@@ -50,6 +50,7 @@ class WearPlaybackService : MediaSessionService() {
     private var playMode: WearPlayMode = WearPlayMode.ListLoop
     private var audioOffloadEnabled: Boolean = false
     private var trackToken: Long = 1L
+    private val failedIndices = mutableSetOf<Int>()
 
     override fun onCreate() {
         super.onCreate()
@@ -101,6 +102,7 @@ class WearPlaybackService : MediaSessionService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) failedIndices.clear()
                 ongoingActivity.update(player.currentMediaItem?.mediaMetadata?.title?.toString(), isPlaying)
                 if (!isPlaying) {
                     sleepTimer.onPlaybackInterrupted()
@@ -109,10 +111,22 @@ class WearPlaybackService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (settingsController.isAutoSkipFailedEnabled() && player.hasNextMediaItem()) {
-                    player.seekToNextMediaItem()
+                android.util.Log.w("WearPlayer", "Audio failure: ${error.errorCodeName}")
+                failedIndices.add(player.currentMediaItemIndex)
+                val next = player.nextMediaItemIndex
+                if (!player.playWhenReady || !settingsController.isAutoSkipFailedEnabled() ||
+                    next !in 0 until player.mediaItemCount || next in failedIndices
+                ) {
+                    player.pause()
+                    return
+                }
+                // Do not restart a failed single-track loop or undo a user's pause.
+                val token = trackToken
+                serviceScope.launch {
+                    kotlinx.coroutines.yield()
+                    if (token != trackToken || !player.playWhenReady || player.playerError == null) return@launch
+                    player.seekToDefaultPosition(next)
                     player.prepare()
-                    player.play()
                 }
             }
 
@@ -121,6 +135,7 @@ class WearPlaybackService : MediaSessionService() {
             }
 
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) failedIndices.clear()
                 persistCurrentState()
             }
         })

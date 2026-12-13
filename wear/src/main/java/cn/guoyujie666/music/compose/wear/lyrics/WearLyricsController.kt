@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.LruCache
 import cn.guoyujie666.music.compose.core.lyric.LrcParser
 import cn.guoyujie666.music.compose.core.lyric.ParsedLyric
+import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaLocal
 import cn.guoyujie666.music.compose.core.music.AggregateSearch
@@ -39,6 +40,9 @@ internal data class WearLyricsSettings(
     val showRomaji: Boolean = false,
     val tapToSeek: Boolean = true,
     val fontSize: WearLyricFontSize = WearLyricFontSize.Medium,
+    val highlightStyle: String = LyricWordHighlightStyles.FADE,
+    val glow: Boolean = true,
+    val focusBlur: Boolean = true,
 )
 
 internal data class WearLyricsUiState(
@@ -59,7 +63,20 @@ internal class WearLyricsController @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cache = LruCache<String, ParsedLyric>(16)
-    private val _uiState = MutableStateFlow(WearLyricsUiState())
+    private val prefs = context.getSharedPreferences("wear_lyrics", Context.MODE_PRIVATE)
+    private val _uiState = MutableStateFlow(WearLyricsUiState(settings = WearLyricsSettings(
+        wordHighlight = prefs.getBoolean("wordHighlight", false),
+        highlightStyle = if (prefs.getString("style", null) == LyricWordHighlightStyles.SWEEP) {
+            LyricWordHighlightStyles.SWEEP
+        } else LyricWordHighlightStyles.FADE,
+        glow = prefs.getBoolean("glow", true),
+        focusBlur = prefs.getBoolean("focusBlur", true),
+        showTranslation = prefs.getBoolean("translation", true),
+        showRomaji = prefs.getBoolean("romaji", false),
+        tapToSeek = prefs.getBoolean("tapToSeek", true),
+        fontSize = WearLyricFontSize.entries.firstOrNull { it.name == prefs.getString("fontSize", null) }
+            ?: WearLyricFontSize.Medium,
+    )))
     val uiState: StateFlow<WearLyricsUiState> = _uiState.asStateFlow()
 
     private var fetchJob: Job? = null
@@ -101,7 +118,18 @@ internal class WearLyricsController @Inject constructor(
     }
 
     fun updateSettings(transform: (WearLyricsSettings) -> WearLyricsSettings) {
-        _uiState.update { it.copy(settings = transform(it.settings)) }
+        val settings = transform(_uiState.value.settings)
+        _uiState.update { it.copy(settings = settings) }
+        prefs.edit()
+            .putBoolean("wordHighlight", settings.wordHighlight)
+            .putString("style", settings.highlightStyle)
+            .putBoolean("glow", settings.glow)
+            .putBoolean("focusBlur", settings.focusBlur)
+            .putBoolean("translation", settings.showTranslation)
+            .putBoolean("romaji", settings.showRomaji)
+            .putBoolean("tapToSeek", settings.tapToSeek)
+            .putString("fontSize", settings.fontSize.name)
+            .apply()
     }
 
     private suspend fun fetchParsedLyric(song: MusicInfo): ParsedLyric? {

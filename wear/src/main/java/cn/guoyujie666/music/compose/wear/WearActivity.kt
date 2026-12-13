@@ -415,21 +415,23 @@ class WearActivity : ComponentActivity() {
 
     private suspend fun resolveSong(song: MusicInfo): WearResolveUrlResult {
         val quality = settingsController.uiState.value.playQuality
-        if (!song.isLocal) {
-            val proxy = try {
-                withTimeoutOrNull(8_000L) { syncController.tryProxyResolveUrl(song, quality) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null // A disconnected phone must not prevent resolution on the watch.
-            }
-            val url = proxy?.url
-            if (proxy?.ok == true && !url.isNullOrBlank() && Uri.parse(url).scheme in setOf("http", "https")) {
-                val actual = proxy.resolvedSong ?: song
-                return WearResolveUrlResult.Resolved(buildOnlineMediaItem(actual, url), actual, actual.source != song.source)
-            }
+        if (song.isLocal) return userApiController.resolvePlayableItem(song, quality)
+        // A phone-generated stream URL may only work on the phone's network.
+        val local = try {
+            withTimeoutOrNull(30_000L) { userApiController.resolvePlayableItem(song, quality) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
-        return userApiController.resolvePlayableItem(song, quality)
+        if (local is WearResolveUrlResult.Resolved) return local
+        val proxy = withTimeoutOrNull(8_000L) { syncController.tryProxyResolveUrl(song, quality) }
+        val url = proxy?.url
+        if (proxy?.ok == true && !url.isNullOrBlank() && Uri.parse(url).scheme in setOf("http", "https")) {
+            val actual = proxy.resolvedSong ?: song
+            return WearResolveUrlResult.Resolved(buildOnlineMediaItem(actual, url), actual, actual.source != song.source)
+        }
+        return local ?: WearResolveUrlResult.Failed("No playable stream")
     }
 
     private fun buildOnlineMediaItem(song: MusicInfo, resolvedUrl: String): MediaItem {

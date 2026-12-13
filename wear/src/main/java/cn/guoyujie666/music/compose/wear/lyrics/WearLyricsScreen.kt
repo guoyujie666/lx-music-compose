@@ -1,9 +1,14 @@
 package cn.guoyujie666.music.compose.wear.lyrics
 
 import android.os.SystemClock
+import android.os.Build
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,15 +25,20 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -58,11 +68,13 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.core.lyric.LyricHighlightTiming
 import cn.guoyujie666.music.compose.core.lyric.LyricLine
+import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearPlaybackAction
 import cn.guoyujie666.music.compose.wear.WearPlaybackState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 
 @Composable
@@ -112,6 +124,20 @@ internal fun WearLyricsScreen(
     }
     // LrcParser already includes the file offset in line.timeMs, including seek targets.
     val isTimed = lyricsState.isTimed
+    val density = LocalDensity.current
+    val primary = MaterialTheme.colorScheme.primary
+    val activeShadow = remember(density, primary, settings.glow) {
+        if (settings.glow) Shadow(primary.copy(alpha = 0.8f), blurRadius = with(density) { 4.dp.toPx() })
+        else Shadow.None
+    }
+    val focusEffects = remember(density, settings.focusBlur) {
+        WearLyricFocus.entries.map { tier ->
+            if (settings.focusBlur && Build.VERSION.SDK_INT >= 31 && tier.blurDp > 0f) {
+                val radius = with(density) { tier.blurDp.dp.toPx() }
+                BlurEffect(radius, radius, TileMode.Decal)
+            } else null
+        }
+    }
     val activeLineIndex by remember(clock, lines, isTimed) {
         derivedStateOf { if (isTimed) LyricHighlightTiming.lineIndexAt(lines, clock.longValue) else -1 }
     }
@@ -135,28 +161,49 @@ internal fun WearLyricsScreen(
         }
     }
 
-    // Only user input suspends following. Programmatic centering must not start its own timeout.
-    var browsing by remember(clock) { mutableStateOf(false) }
-    val scrollObserver = remember(clock) {
+    var browsing by remember(clock, isVisible) { mutableStateOf(false) }
+    var centering by remember(clock) { mutableStateOf(false) }
+    // Crown scrolling can bypass nested scroll. Observe it independently of touch events.
+    LaunchedEffect(clock, isVisible) {
+        if (!isVisible || !isTimed) return@LaunchedEffect
+        snapshotFlow { listState.isScrollInProgress && !centering }.collect { manual ->
+            if (manual) browsing = true
+        }
+    }
+    val scrollObserver = remember(clock, isVisible) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y != 0f) browsing = true
+                if (isTimed && source == NestedScrollSource.UserInput && available.y != 0f) browsing = true
                 return Offset.Zero
             }
         }
     }
-    if (browsing) {
-        val scrolling = listState.isScrollInProgress
-        LaunchedEffect(clock, scrolling) {
-            if (!scrolling) {
-                delay(5_000L)
-                browsing = false
-            }
-        }
+    val scrolling = browsing && listState.isScrollInProgress
+    LaunchedEffect(clock, browsing, scrolling) {
+        if (!browsing || scrolling) return@LaunchedEffect
+        delay(2_500L)
+        browsing = false
     }
-    LaunchedEffect(clock, activeLineIndex, browsing, isVisible, lyricsState.isLoading) {
-        if (isVisible && !browsing && !lyricsState.isLoading && activeLineIndex in lines.indices) {
-            listState.animateScrollToItem(activeLineIndex)
+    val height by remember(listState) { derivedStateOf { listState.layoutInfo.viewportSize.height } }
+    LaunchedEffect(clock, activeLineIndex, browsing, isVisible, lyricsState.isLoading, height, settings) {
+        if (!isVisible || browsing || lyricsState.isLoading || height == 0 || activeLineIndex !in lines.indices) return@LaunchedEffect
+        val target = activeLineIndex
+        snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it == lines.size }
+        centering = true
+        try {
+            val layout = listState.layoutInfo
+            val row = layout.visibleItems.firstOrNull { it.index == target }
+            if (row == null) {
+                // A seek or a long manual scroll can put the target far outside the viewport.
+                listState.scrollToItem(target)
+            } else {
+                val distance = lyricCenterDelta(row.offset, row.transformedHeight, layout.viewportSize.height)
+                if (kotlin.math.abs(distance) > 1f) {
+                    listState.animateScrollBy(distance, tween(280, easing = FastOutSlowInEasing))
+                }
+            }
+        } finally {
+            centering = false
         }
     }
 
@@ -165,9 +212,13 @@ internal fun WearLyricsScreen(
         scrollState = listState,
         scrollIndicator = { CaptureAwareScrollIndicator(listState) },
     ) { padding ->
+        val edgeSpace = with(LocalDensity.current) { (height / 2f).toDp() - 10.dp }
         TransformingLazyColumn(
             state = listState,
-            contentPadding = padding,
+            contentPadding = if (isTimed && height > 0) PaddingValues(
+                top = maxOf(padding.calculateTopPadding(), edgeSpace),
+                bottom = maxOf(padding.calculateBottomPadding(), edgeSpace),
+            ) else padding,
             modifier = Modifier.fillMaxSize().nestedScroll(scrollObserver),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -203,9 +254,11 @@ internal fun WearLyricsScreen(
                 else -> {
                     itemsIndexed(lines, key = { idx, line -> "${line.timeMs}_$idx" }) { index, line ->
                         val isActive = index == activeLineIndex
+                        val focus = lyricFocus(index, activeLineIndex, settings.focusBlur, browsing)
                         WearLyricLineItem(
                             line = line,
                             isActive = isActive,
+                            glow = if (isActive && !browsing) activeShadow else Shadow.None,
                             clock = clock,
                             settings = settings,
                             onTap = if (isTimed && settings.tapToSeek && onPlaybackAction != null) {
@@ -214,9 +267,11 @@ internal fun WearLyricsScreen(
                                     onPlaybackAction(WearPlaybackAction.SeekTo(line.timeMs.coerceAtLeast(0L)))
                                 }
                             } else null,
-                            modifier = Modifier
-                                .transformedHeight(this, spec)
-                                .graphicsLayer { with(spec) { applyContentTransformation(scrollProgress) } },
+                            modifier = Modifier.graphicsLayer {
+                                with(spec) { applyContentTransformation(scrollProgress) }
+                                alpha *= focus.opacity
+                                renderEffect = focusEffects[focus.ordinal]
+                            },
                         )
                     }
                 }
@@ -229,6 +284,7 @@ internal fun WearLyricsScreen(
 private fun WearLyricLineItem(
     line: LyricLine,
     isActive: Boolean,
+    glow: Shadow,
     clock: LongState,
     settings: WearLyricsSettings,
     onTap: (() -> Unit)?,
@@ -258,10 +314,13 @@ private fun WearLyricLineItem(
                 fontSize = settings.fontSize,
                 dimColor = inactiveColor,
                 activeColor = activeColor,
+                style = settings.highlightStyle,
+                glow = glow,
             )
         } else {
             Text(
                 text = line.text,
+                style = MaterialTheme.typography.bodyMedium.copy(shadow = glow),
                 fontSize = settings.fontSize.mainSp.sp,
                 lineHeight = (settings.fontSize.mainSp + 4f).sp,
                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
@@ -329,6 +388,43 @@ internal fun WearLyricsSettingsScreen(
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     label = { Text(stringResource(R.string.lyrics_word_highlight), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            if (settings.wordHighlight) {
+                itemsIndexed(listOf(LyricWordHighlightStyles.FADE, LyricWordHighlightStyles.SWEEP),
+                    key = { _, style -> "word_$style" }) { _, style ->
+                    val label = if (style == LyricWordHighlightStyles.SWEEP) R.string.lyrics_sweep else R.string.lyrics_fade
+                    RadioButton(
+                        selected = settings.highlightStyle == style,
+                        onSelect = { onUpdateSettings { it.copy(highlightStyle = style) } },
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        label = { Text(stringResource(label), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+            }
+            item {
+                SwitchButton(
+                    checked = settings.glow,
+                    onCheckedChange = { value -> onUpdateSettings { it.copy(glow = value) } },
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = { Text(stringResource(R.string.lyrics_glow)) },
+                )
+            }
+            item {
+                SwitchButton(
+                    checked = settings.focusBlur,
+                    onCheckedChange = { value -> onUpdateSettings { it.copy(focusBlur = value) } },
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = { Text(stringResource(R.string.lyrics_focus_blur)) },
                 )
             }
             item {

@@ -48,6 +48,10 @@ class WearSyncProtocolAndLanTest {
             volumePercent = 65,
         )
         var receivedBundle: SyncBundlePayload? = null
+        val trial = List(177) { i ->
+            MusicInfo("wy_$i", "Track $i", "Artist", KnownSources.WY,
+                meta = MusicInfoMetaOnline(songId = i.toString(), albumName = "Album"))
+        }
         val offlineAudio = ByteArray(75_000) { (it % 127).toByte() }
         val offlineDesc = OfflineTrackDescriptor(
             id = "off_1",
@@ -74,6 +78,7 @@ class WearSyncProtocolAndLanTest {
             override suspend fun buildSyncBundle(strategy: SyncMergeStrategy): SyncBundlePayload =
                 SyncBundlePayload(
                     strategy = strategy,
+                    defaultList = trial,
                     loveList = listOf(
                         MusicInfo(
                             id = "wy_1",
@@ -130,6 +135,7 @@ class WearSyncProtocolAndLanTest {
             assertEquals(85, vol.volumePercent)
 
             val pulled = client.pullSyncBundle(SyncMergeStrategy.Merge).getOrThrow()
+            assertEquals(trial, pulled.defaultList)
             assertEquals(1, pulled.loveList.size)
             assertEquals("TestCustom", pulled.customScripts.first().info.name)
 

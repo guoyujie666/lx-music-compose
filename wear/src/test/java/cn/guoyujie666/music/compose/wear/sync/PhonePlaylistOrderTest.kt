@@ -11,6 +11,14 @@ class PhonePlaylistOrderTest {
     private val watch = listOf("x", "b", "a", "y").map(::song)
     private val phone = listOf("a", "c", "b").map(::song)
 
+    @Test fun pullReplacesStale160SongSnapshotWithAll177EntriesInPhoneOrder() {
+        val incoming = List(177) { song((it % 160).toString()) }
+        val stale = incoming.take(160).reversed()
+        for (mode in SyncMergeStrategy.entries) {
+            assertEquals(incoming, songsInPhoneOrder(incoming, stale, mode))
+        }
+    }
+
     @Test fun mergeReordersExistingSongsAndPreservesExtrasOnRepeatedPulls() {
         val merged = songsInPhoneOrder(phone, watch, SyncMergeStrategy.Merge)
         assertEquals(phone + listOf(song("x"), song("y")), merged)

@@ -256,6 +256,10 @@
     <string name="lyrics_empty">No lyrics available</string>
     <string name="lyrics_settings_title">Lyrics settings</string>
     <string name="lyrics_word_highlight">Word-by-word</string>
+    <string name="lyrics_fade">Word fade</string>
+    <string name="lyrics_sweep">Left-to-right sweep</string>
+    <string name="lyrics_glow">Lyric glow</string>
+    <string name="lyrics_focus_blur">Focus blur</string>
     <string name="lyrics_translation">Translation</string>
     <string name="lyrics_romaji">Romaji</string>
     <string name="lyrics_tap_seek">Tap line to seek</string>

@@ -254,6 +254,10 @@
     <string name="lyrics_empty">暂无歌词</string>
     <string name="lyrics_settings_title">歌词设置</string>
     <string name="lyrics_word_highlight">逐字高亮</string>
+    <string name="lyrics_fade">逐字渐变</string>
+    <string name="lyrics_sweep">从左到右覆盖</string>
+    <string name="lyrics_glow">歌词光晕</string>
+    <string name="lyrics_focus_blur">焦点模糊</string>
     <string name="lyrics_translation">显示译文</string>
     <string name="lyrics_romaji">显示罗马音</string>
     <string name="lyrics_tap_seek">点击歌词跳转</string>

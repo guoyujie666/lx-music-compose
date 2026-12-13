@@ -2,6 +2,7 @@ package cn.guoyujie666.music.compose.wear
 
 import android.content.ComponentName
 import android.content.Context
+import android.security.NetworkSecurityPolicy
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -95,7 +96,7 @@ internal class WearPlayerConnection(private val context: Context) {
         if (shuffle) {
             sendPlayMode(WearPlayMode.Random)
         }
-        player.setMediaItems(items, index, C.TIME_UNSET)
+        player.setMediaItems(items.map { it.forWatchNetwork() }, index, C.TIME_UNSET)
         player.prepare()
         player.play()
         return true
@@ -104,12 +105,12 @@ internal class WearPlayerConnection(private val context: Context) {
     fun addPlayNext(item: MediaItem): Boolean {
         val player = controller?.takeIf { it.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) } ?: return false
         if (player.mediaItemCount == 0) {
-            player.setMediaItems(listOf(item), 0, C.TIME_UNSET)
+            player.setMediaItems(listOf(item.forWatchNetwork()), 0, C.TIME_UNSET)
             player.prepare()
             player.play()
         } else {
             val insertIndex = (player.currentMediaItemIndex + 1).coerceIn(0, player.mediaItemCount)
-            player.addMediaItem(insertIndex, item)
+            player.addMediaItem(insertIndex, item.forWatchNetwork())
         }
         refresh()
         return true
@@ -212,11 +213,19 @@ internal class WearPlayerConnection(private val context: Context) {
         play()
     }
 
+    private fun MediaItem.forWatchNetwork(): MediaItem {
+        val uri = localConfiguration?.uri ?: return this
+        if (uri.scheme != "http") return this
+        val host = uri.host ?: return this
+        if (NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted(host)) return this
+        return buildUpon().setUri(uri.buildUpon().scheme("https").build()).build()
+    }
+
     private fun refresh() {
         val player = controller ?: return
         val item = player.currentMediaItem
         val track = item?.toWearTrack()
-        val showPause = player.playWhenReady && player.playerError == null && player.playbackState != Player.STATE_ENDED
+        val buffering = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
         val extras = sessionExtras
         val mode = extras.getString(WearPlaybackService.EXTRA_PLAY_MODE)?.let(::parseWearPlayMode)
             ?: inferPlayMode(player)
@@ -235,7 +244,9 @@ internal class WearPlayerConnection(private val context: Context) {
             currentTrack = track,
             queue = List(player.mediaItemCount) { player.getMediaItemAt(it).toWearTrack() },
             currentQueueIndex = player.currentMediaItemIndex.takeIf { track != null },
-            isPlaying = showPause,
+            isPlaying = player.isPlaying,
+            isBuffering = buffering,
+            playbackErrorCode = player.playerError?.errorCode,
             positionMs = player.currentPosition.coerceAtLeast(0L),
             durationMs = player.duration.coerceAtLeast(0L),
             canSkipPrevious = player.hasPreviousMediaItem(),

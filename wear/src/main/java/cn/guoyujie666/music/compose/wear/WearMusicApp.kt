@@ -274,6 +274,8 @@ internal data class WearPlaybackState(
     val sleepTimer: SleepTimerState = SleepTimerState.Off,
     val sleepTimerDefaultMinutes: Int = 30,
     val sleepTimerFinishTrack: Boolean = false,
+    val isBuffering: Boolean = false,
+    val playbackErrorCode: Int? = null,
 ) {
     val progress: Float?
         get() = durationMs.takeIf { currentTrack != null && it > 0L }?.let {

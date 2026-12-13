@@ -61,7 +61,11 @@ internal class WearPlaybackCacheManager @Inject constructor(
 
     fun buildDataSourceFactory(): DataSource.Factory {
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("LXMusicWear/1.0 (Android; WearOS)")
+            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36")
+            .setDefaultRequestProperties(mapOf(
+                "Accept" to "audio/*, application/octet-stream, */*",
+                "Accept-Encoding" to "identity",
+            ))
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(15_000)
             .setAllowCrossProtocolRedirects(true)

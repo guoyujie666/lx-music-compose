@@ -209,7 +209,8 @@ class PhoneWearSyncManager @Inject constructor(
     }
 
     override suspend fun buildSyncBundle(strategy: SyncMergeStrategy): SyncBundlePayload {
-        val defaultSongs = songListManager.getSongs(ListIds.DEFAULT)
+        // The phone's trial list belongs to PlayerController, not the user playlist store.
+        val defaultSongs = withContext(Dispatchers.Main) { playerController.getDefaultList() }
         val loveSongs = songListManager.getSongs(ListIds.LOVE)
         val userLists = songListManager.lists.value.map { list ->
             SyncPlaylistMeta(
@@ -242,11 +243,13 @@ class PhoneWearSyncManager @Inject constructor(
 
     override suspend fun applyIncomingSyncBundle(bundle: SyncBundlePayload): Boolean {
         val overwrite = bundle.strategy == SyncMergeStrategy.Overwrite
+        withContext(Dispatchers.Main) {
+            if (overwrite) playerController.replaceDefaultList(bundle.defaultList)
+            else playerController.addToDefaultList(bundle.defaultList)
+        }
         if (overwrite) {
-            songListManager.setSongs(ListIds.DEFAULT, bundle.defaultList)
             songListManager.setSongs(ListIds.LOVE, bundle.loveList)
         } else {
-            bundle.defaultList.forEach { songListManager.addSong(ListIds.DEFAULT, it) }
             bundle.loveList.forEach { songListManager.addSong(ListIds.LOVE, it) }
         }
         bundle.userLists.forEach { meta ->

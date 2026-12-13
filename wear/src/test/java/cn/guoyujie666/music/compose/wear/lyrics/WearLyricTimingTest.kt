@@ -1,10 +1,35 @@
 package cn.guoyujie666.music.compose.wear.lyrics
 
 import cn.guoyujie666.music.compose.core.lyric.LyricWord
+import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class WearLyricTimingTest {
+    @Test fun sweepUsesWholeWordDurationWhileFadeMatchesPhoneCap() {
+        val word = LyricWord("long", startTime = 200L, duration = 2_000L)
+        assertEquals(1f, word.highlightAt(1700, 1000, LyricWordHighlightStyles.FADE), 0f)
+        assertEquals(0.25f, word.highlightAt(1700, 1000, LyricWordHighlightStyles.SWEEP), 0f)
+        assertEquals(0f, word.highlightAt(1000, 1000, LyricWordHighlightStyles.SWEEP), 0f)
+        assertEquals(1f, word.highlightAt(3200, 1000, LyricWordHighlightStyles.SWEEP), 0f)
+    }
+
+    @Test fun focusIsSymmetricAndDisabledWhenReadingOrUntimed() {
+        assertEquals(WearLyricFocus.Clear, lyricFocus(4, 4, true, false))
+        assertEquals(WearLyricFocus.Neighbor, lyricFocus(3, 4, true, false))
+        assertEquals(lyricFocus(1, 4, true, false), lyricFocus(7, 4, true, false))
+        assertEquals(WearLyricFocus.Distant, lyricFocus(8, 4, true, false))
+        assertEquals(WearLyricFocus.Clear, lyricFocus(8, 4, true, true))
+        assertEquals(WearLyricFocus.Clear, lyricFocus(8, 4, false, false))
+        assertEquals(WearLyricFocus.Clear, lyricFocus(8, -1, true, false))
+    }
+
+    @Test fun centerUsesMeasuredHeightForWrappedLyricsAndBothScrollDirections() {
+        assertEquals(0f, lyricCenterDelta(70, 60, 200), 0f)
+        assertEquals(30f, lyricCenterDelta(120, 20, 200), 0f)
+        assertEquals(-55f, lyricCenterDelta(15, 60, 200), 0f)
+    }
+
     @Test fun livePositionWinsDuringBufferingAndBothSeekDirections() {
         val sample = WearLyricAnchor(5_000L, 100L, 2f, 20_000L)
         assertEquals(5_000L, sample.positionAt(400L, 5_000L))
