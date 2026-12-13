@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import cn.guoyujie666.music.compose.core.lyric.LyricLine
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.PlaybackProgress
 import cn.guoyujie666.music.compose.ui.i18n.t
@@ -63,7 +64,8 @@ internal fun MiniPlayer(
     albumArt: String?,
     progress: PlaybackProgress,
     isPlaying: Boolean,
-    lyric: String,
+    lyricLines: List<LyricLine>,
+    positionProvider: () -> Long,
     allowSeek: Boolean,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -108,8 +110,7 @@ internal fun MiniPlayer(
                 Column(Modifier.weight(1f)) {
                     Text(title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(lyric, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                        minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    MiniLyricMarquee(lyricLines, progress.nowPlayTime, isPlaying, positionProvider)
                 }
             }
             MiniPlayerButtonGroup(isPlaying, onPlayPause, onNext)

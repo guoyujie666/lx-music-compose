@@ -1,6 +1,7 @@
 package cn.guoyujie666.music.compose
 
 import androidx.lifecycle.ViewModel
+import cn.guoyujie666.music.compose.core.player.PlayerController
 import cn.guoyujie666.music.compose.core.model.UserApiUpdateAlert
 import cn.guoyujie666.music.compose.core.userapi.UserApiManager
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
@@ -18,6 +19,7 @@ data class MainUiState(
 @HiltViewModel
 class MainViewModel @Inject constructor(
     settingsManager: SettingsManager,
+    player: PlayerController,
     private val userApiManager: UserApiManager
 ) : ViewModel() {
 
@@ -26,6 +28,8 @@ class MainViewModel @Inject constructor(
     val appearanceMode = settingsManager.appearanceModeFlow
     val backGestures = settingsManager.backGesturesFlow
     val themeColors = settingsManager.themeColorsFlow
+    val currentMusicInfo = player.currentMusicInfo
+    val albumArt = player.albumArt
     val userApiAlert: StateFlow<UserApiUpdateAlert?> = userApiManager.updateAlert
 
     init {

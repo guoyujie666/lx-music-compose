@@ -113,6 +113,10 @@ internal fun ThemeSettings(viewModel: SettingsViewModel) {
     val specLabel = t("theme_color_spec")
     val coverLabel = t("theme_cover_colors")
     val coverDescription = t("theme_cover_colors_desc")
+    val backgroundLabel = t("theme_dynamic_background")
+    val backgroundDescription = t("theme_dynamic_background_desc")
+    val sharedLabel = t("theme_share_background")
+    val sharedDescription = t("theme_share_background_desc")
     SettingsGroup {
         choice(styleLabel, ThemeColorStyle.entries.map { it to Strings.get("theme_style_${it.name}") }, themeColors.style,
             leadingIcon = Icons.Rounded.Palette,
@@ -126,6 +130,14 @@ internal fun ThemeSettings(viewModel: SettingsViewModel) {
         SettingsGroup {
             toggle(coverLabel, coverDescription, themeColors.coverColorsEnabled) { enabled ->
                 viewModel.updateThemeColors { copy(coverColorsEnabled = enabled) }
+            }
+            toggle(backgroundLabel, backgroundDescription, themeColors.dynamicBackground) { enabled ->
+                viewModel.updateThemeColors { copy(dynamicBackground = enabled) }
+            }
+            if (themeColors.dynamicBackground) {
+                toggle(sharedLabel, sharedDescription, themeColors.shareBackground) { enabled ->
+                    viewModel.updateThemeColors { copy(shareBackground = enabled) }
+                }
             }
         }
     }

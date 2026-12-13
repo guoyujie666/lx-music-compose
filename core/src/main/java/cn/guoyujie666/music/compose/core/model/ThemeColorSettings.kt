@@ -36,7 +36,10 @@ data class ThemeColorSettings(
     val style: ThemeColorStyle = ThemeColorStyle.TonalSpot,
     val spec: ThemeColorSpec = ThemeColorSpec.SPEC_2025,
     val coverColorsEnabled: Boolean = true,
+    val dynamicBackground: Boolean = false,
+    val shareBackground: Boolean = false,
 ) {
+    val usesSharedBackground: Boolean get() = dynamicBackground && shareBackground
     val effectiveSpec: ThemeColorSpec get() = if (style.supportsSpec2025) spec else ThemeColorSpec.SPEC_2021
 
     internal companion object {

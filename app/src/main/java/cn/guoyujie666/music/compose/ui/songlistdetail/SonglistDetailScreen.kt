@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.ui.common.AddToPlaylistDialog
 import cn.guoyujie666.music.compose.ui.common.AppBarBackButton
+import cn.guoyujie666.music.compose.ui.playdetail.components.pageSurfaceColor
 import cn.guoyujie666.music.compose.ui.common.AppLoadingIndicator
 import cn.guoyujie666.music.compose.ui.common.ExpressivePullToRefreshBox
 import cn.guoyujie666.music.compose.ui.common.OnlineSongRow
@@ -103,14 +104,17 @@ fun SonglistDetailScreen(
     LaunchedEffect(listId, source) { viewModel.load(listId, source) }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    Surface(modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection), color = MaterialTheme.colorScheme.surface) {
+    Surface(
+        modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+        color = pageSurfaceColor(), contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
         Column(Modifier.fillMaxSize()) {
             MediumFlexibleTopAppBar(
                 title = { Text(state.name.ifBlank { title }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                 subtitle = if (state.author.isNotBlank()) ({ Text(state.author, maxLines = 1, overflow = TextOverflow.Ellipsis) }) else null,
                 navigationIcon = { AppBarBackButton(onBack) },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
+                    containerColor = pageSurfaceColor(),
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
                 scrollBehavior = scrollBehavior,

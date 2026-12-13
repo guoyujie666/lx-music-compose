@@ -4,6 +4,12 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +32,6 @@ import androidx.navigation3.scene.rememberSceneState
 import androidx.navigation3.ui.NavDisplay
 import androidx.navigation3.ui.NavDisplayTransitionEffects
 import androidx.navigation3.ui.defaultPopTransitionSpec
-import androidx.navigation3.ui.defaultPredictivePopTransitionSpec
 import androidx.navigation3.ui.defaultTransitionSpec
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
@@ -37,7 +42,9 @@ import cn.guoyujie666.music.compose.ui.comment.CommentScreen
 import cn.guoyujie666.music.compose.ui.home.HomeScreen
 import cn.guoyujie666.music.compose.ui.home.tabs.SettingsCategoryDetail
 import cn.guoyujie666.music.compose.ui.playdetail.PlayDetailScreen
+import cn.guoyujie666.music.compose.ui.playdetail.components.ArtworkPage
 import cn.guoyujie666.music.compose.ui.songlistdetail.SonglistDetailScreen
+import cn.guoyujie666.music.compose.ui.theme.LocalThemeColors
 
 private const val MIUIX_PAGE_SLIDE = "navigation.miuix.slide"
 private const val PLAYER_TRANSITION_ROLE = "playback.cover.role"
@@ -50,6 +57,12 @@ private fun Scene<NavKey>.playerTransitionRole(): PlayerTransitionRoute =
 private fun Scene<NavKey>.playerFromMini(): Boolean =
     entries.lastOrNull()?.metadata?.get(PLAYER_FROM_MINI) == true
 
+// With transparent entries the two foregrounds must meet at the moving edge, not overlap.
+private fun slidePages(direction: Int, shared: Boolean) =
+    (if (shared) slideInHorizontally(tween(300, easing = LinearEasing)) { -direction * it }
+     else EnterTransition.None) togetherWith
+        slideOutHorizontally(tween(300, easing = LinearEasing)) { direction * it }
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
@@ -57,6 +70,7 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
 
     val backStack = rememberNavBackStack(HomeRoute)
     val navigator = remember(backStack) { Navigator(backStack) }
+    val sharedBackground = LocalThemeColors.current.usesSharedBackground
 
     // Keep the outgoing player's selection available until the pop transition finishes.
     val coverSettled = rememberSaveable { mutableStateOf(true) }
@@ -78,10 +92,12 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
             entryProvider = entryProvider {
                 // Keep the keys used by Navigation3 1.1 when restoring saved page state.
                 entry<HomeRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(PLAYER_TRANSITION_ROLE to PlayerTransitionRoute.HOME)) {
-                    HomeScreen(navigator = navigator, onOpenPlayer = {
-                        coverSettled.value = true
-                        navigator.push(PlayDetailRoute(fromMiniPlayer = true))
-                    })
+                    ArtworkPage {
+                        HomeScreen(navigator = navigator, onOpenPlayer = {
+                            coverSettled.value = true
+                            navigator.push(PlayDetailRoute(fromMiniPlayer = true))
+                        })
+                    }
                 }
 
                 entry<PlayDetailRoute>(clazzContentKey = { it.toString() }, metadata = { key ->
@@ -100,15 +116,15 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
                 }
 
                 entry<SonglistDetailRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true)) { key ->
-                    SonglistDetailScreen(listId = key.listId, source = key.source, onBack = onBack)
+                    ArtworkPage { SonglistDetailScreen(listId = key.listId, source = key.source, onBack = onBack) }
                 }
 
                 entry<CommentRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true)) {
-                    CommentScreen(onBack = onBack)
+                    ArtworkPage { CommentScreen(onBack = onBack) }
                 }
 
                 entry<SettingsDetailRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true)) { key ->
-                    SettingsCategoryDetail(category = key.category, onBack = onBack)
+                    ArtworkPage { SettingsCategoryDetail(category = key.category, onBack = onBack) }
                 }
             }
         )
@@ -125,7 +141,7 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
             currentInfo = SceneInfo(sceneState.currentScene),
             backInfo = sceneState.previousScenes.map { SceneInfo(it) },
             canGoBack = canGoBack,
-            predictiveBackEnabled = backGestures.predictiveBackEnabled,
+            predictiveBackEnabled = backGestures.predictiveBackEnabled || backGestures.horizontalBackEnabled,
             onBack = onBack,
         )
         val dispatcher = checkNotNull(LocalNavigationEventDispatcherOwner.current).navigationEventDispatcher
@@ -145,21 +161,19 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
                     blockInputDuringTransition = true
                 ),
                 predictivePopTransitionSpec = { swipeEdge ->
-                    if (swipeEdge == NavigationEvent.EDGE_NONE) {
-                        // The app's horizontal drag seeks the linear, full-width page slide.
-                        defaultPredictivePopTransitionSpec<NavKey>().invoke(this, swipeEdge)
-                    } else if (usesPlayerCoverTransition(
-                            initialState.playerTransitionRole(), targetState.playerTransitionRole(),
-                            initialState.playerFromMini(), coverSettled.value
-                        )
-                    ) playerCoverSceneTransform(opening = false)
-                    else with(predictiveBackHandler) { onPredictivePopTransitionSpec(swipeEdge) }
+                    if (!backGestures.predictiveBackEnabled && swipeEdge != NavigationEvent.EDGE_NONE) {
+                        // Horizontal app swipes may still be enabled independently of system previews.
+                        fadeIn(snap(delayMillis = 300)) togetherWith ExitTransition.None
+                    } else {
+                        slidePages(if (swipeEdge == NavigationEvent.EDGE_RIGHT) -1 else 1, sharedBackground)
+                    }
                 },
                 popTransitionSpec = {
                     val from = initialState.playerTransitionRole()
                     val to = targetState.playerTransitionRole()
                     val leavingSlidePage = initialState.entries.lastOrNull()?.metadata?.get(MIUIX_PAGE_SLIDE) == true
                     when {
+                        sharedBackground -> EnterTransition.None togetherWith ExitTransition.None
                         usesPlayerCoverTransition(from, to, initialState.playerFromMini(), coverSettled.value) ->
                             playerCoverSceneTransform(opening = false)
                         to == PlayerTransitionRoute.HOME -> EnterTransition.None togetherWith ExitTransition.None
@@ -168,7 +182,8 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
                     }
                 },
                 transitionSpec = {
-                    if (usesPlayerCoverTransition(
+                    if (sharedBackground) slidePages(direction = -1, shared = true)
+                    else if (usesPlayerCoverTransition(
                             initialState.playerTransitionRole(), targetState.playerTransitionRole(),
                             targetState.playerFromMini(), coverSettled.value
                         )

@@ -608,10 +608,12 @@ private fun AboutSettings() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+    val repository = "https://github.com/guoyujie666/lx-music-compose"
     SettingsGroup {
-        action("检查更新", "查看是否有新版本") { openUrl(context, "https://github.com/lyswhut/lx-music-mobile/releases") }
-        action("查看贡献者信息") { openUrl(context, "https://github.com/lyswhut/lx-music-mobile/graphs/contributors") }
-        action("查看使用的开源库") { openUrl(context, "https://github.com/lyswhut/lx-music-mobile/network/dependencies") }
+        action("项目仓库", "guoyujie666/lx-music-compose") { openUrl(context, repository) }
+        action("检查更新", "查看是否有新版本") { openUrl(context, "$repository/releases") }
+        action("查看贡献者信息") { openUrl(context, "$repository/graphs/contributors") }
+        action("查看使用的开源库") { openUrl(context, "$repository/network/dependencies") }
     }
 }
 

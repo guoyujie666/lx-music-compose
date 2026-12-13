@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">洛雪音乐 Wear</string>
     <string name="now_playing">正在播放</string>
     <string name="nothing_playing">暂无播放</string>
     <string name="choose_local_music">选择手表里的音乐</string>

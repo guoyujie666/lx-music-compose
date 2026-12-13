@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.ui.i18n.t
+import cn.guoyujie666.music.compose.ui.playdetail.components.pageSurfaceColor
 
 @Composable
 internal fun AppBarBackButton(onClick: () -> Unit, enabled: Boolean = true) {
@@ -35,6 +36,6 @@ internal fun AppBarBackButton(onClick: () -> Unit, enabled: Boolean = true) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun appBarSurfaceColors() = TopAppBarDefaults.topAppBarColors(
-    containerColor = MaterialTheme.colorScheme.surface,
+    containerColor = pageSurfaceColor(),
     scrolledContainerColor = MaterialTheme.colorScheme.surface,
 )

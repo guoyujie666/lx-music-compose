@@ -22,6 +22,7 @@ import cn.guoyujie666.music.compose.core.music.SongCommentsState
 import cn.guoyujie666.music.compose.ui.common.AppBarBackButton
 import cn.guoyujie666.music.compose.ui.common.appBarSurfaceColors
 import cn.guoyujie666.music.compose.ui.i18n.t
+import cn.guoyujie666.music.compose.ui.playdetail.components.pageSurfaceColor
 import kotlinx.coroutines.launch
 
 private val CommentMaxWidth = 720.dp
@@ -54,7 +55,8 @@ internal fun CommentPage(
         Scaffold(
             modifier = Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)
                 .then(if (interactive) Modifier else Modifier.semantics { hideFromAccessibility() }),
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = pageSurfaceColor(),
+            contentColor = MaterialTheme.colorScheme.onSurface,
             topBar = {
                 MediumFlexibleTopAppBar(
                     title = { Text(t("comments"), modifier = Modifier.semantics { heading() }) },

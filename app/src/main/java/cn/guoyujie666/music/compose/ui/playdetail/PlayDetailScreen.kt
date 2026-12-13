@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -74,6 +75,7 @@ import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
 import cn.guoyujie666.music.compose.ui.i18n.t
 import cn.guoyujie666.music.compose.ui.navigation.sharedPlayerCover
 import cn.guoyujie666.music.compose.ui.playdetail.components.LyricView
+import cn.guoyujie666.music.compose.ui.playdetail.components.LocalBackgroundArtwork
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlaybackActionGroup
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlaybackButtonGroup
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlaybackSeekBar
@@ -115,10 +117,10 @@ fun PlayDetailScreen(
     val coverSettled = !lyricsSelected && !pager.isScrollInProgress
     SideEffect { onCoverSettledChange(coverSettled) }
 
-    val artwork = rememberPlayerArtwork(cover)
     val appColors = MaterialTheme.colorScheme
     val darkTheme = LocalThemeIsDark.current
     val colorSettings = LocalThemeColors.current
+    val artwork = if (colorSettings.dynamicBackground) LocalBackgroundArtwork.current else rememberPlayerArtwork(cover)
     val seed = artwork?.seed?.takeIf { colorSettings.coverColorsEnabled }
     val playerColors = remember(seed, darkTheme, colorSettings.style, colorSettings.effectiveSpec, appColors) {
         if (seed == null) appColors else materialColorScheme(seed, darkTheme, colorSettings.style, colorSettings.effectiveSpec)
@@ -126,7 +128,9 @@ fun PlayDetailScreen(
     MaterialTheme(colorScheme = playerColors) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 540.dp && maxWidth > maxHeight
-            PlayerArtworkBackdrop(artwork, modifier = Modifier.matchParentSize())
+            if (!colorSettings.usesSharedBackground) {
+                PlayerArtworkBackdrop(artwork, modifier = Modifier.matchParentSize())
+            }
             Column(
                 Modifier.fillMaxSize().windowInsetsPadding(
                     WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
@@ -136,9 +140,9 @@ fun PlayDetailScreen(
                 PlayDetailHeader(
                     songName = song?.name ?: t("not_playing"),
                     singer = song?.singer ?: t("select_song_to_play"),
-                    showingLyrics = lyricsSelected,
+                    pager = pager,
                     onBack = onBack,
-                    onSwitchPage = { scope.launch { pager.animateScrollToPage(if (lyricsSelected) 0 else 1) } },
+                    onSwitchPage = { scope.launch { pager.animateScrollToPage(1 - pager.targetPage) } },
                 )
                 val media: @Composable (Modifier) -> Unit = { modifier ->
                     PlayerMediaPager(
@@ -193,7 +197,7 @@ fun PlayDetailScreen(
 private fun PlayDetailHeader(
     songName: String,
     singer: String,
-    showingLyrics: Boolean,
+    pager: PagerState,
     onBack: () -> Unit,
     onSwitchPage: () -> Unit,
 ) {
@@ -206,15 +210,25 @@ private fun PlayDetailHeader(
         },
         navigationIcon = { AppBarBackButton(onBack) },
         actions = {
+            val showingLyrics = pager.currentPage == 1
+            val description = t(if (showingLyrics) "show_album_cover" else "show_lyrics")
             FilledTonalIconToggleButton(
                 checked = showingLyrics,
                 onCheckedChange = { onSwitchPage() },
                 modifier = Modifier.padding(end = 12.dp),
             ) {
-                Icon(
-                    if (showingLyrics) Icons.Rounded.Album else Icons.Rounded.Lyrics,
-                    t(if (showingLyrics) "show_album_cover" else "show_lyrics"),
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.Lyrics,
+                        contentDescription = description.takeUnless { showingLyrics },
+                        modifier = Modifier.graphicsLayer { alpha = 1f - pager.lyricPageFraction() },
+                    )
+                    Icon(
+                        Icons.Rounded.Album,
+                        contentDescription = description.takeIf { showingLyrics },
+                        modifier = Modifier.graphicsLayer { alpha = pager.lyricPageFraction() },
+                    )
+                }
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
@@ -224,6 +238,8 @@ private fun PlayDetailHeader(
         ),
     )
 }
+
+private fun PagerState.lyricPageFraction(): Float = (currentPage + currentPageOffsetFraction).coerceIn(0f, 1f)
 
 @Composable
 private fun PlayerMediaPager(

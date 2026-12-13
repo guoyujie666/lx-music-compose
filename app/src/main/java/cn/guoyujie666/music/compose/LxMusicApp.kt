@@ -3,6 +3,7 @@ package cn.guoyujie666.music.compose
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -10,6 +11,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -17,6 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import cn.guoyujie666.music.compose.core.model.BackGestureSettings
 import cn.guoyujie666.music.compose.ui.navigation.AppNavigation
+import cn.guoyujie666.music.compose.ui.playdetail.components.LocalBackgroundArtwork
+import cn.guoyujie666.music.compose.ui.playdetail.components.PlayerArtworkBackdrop
+import cn.guoyujie666.music.compose.ui.playdetail.components.rememberPlayerArtwork
 import cn.guoyujie666.music.compose.ui.theme.LxMusicTheme
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
@@ -40,7 +45,23 @@ fun LxMusicApp(viewModel: MainViewModel, onDarkThemeChanged: (Boolean) -> Unit) 
             color = MaterialTheme.colorScheme.surface
         ) {
             if (uiState.isAppInitialized) {
-                AppNavigation(backGestures)
+                val artwork = if (colorSettings.dynamicBackground) {
+                    val current by viewModel.currentMusicInfo.collectAsStateWithLifecycle()
+                    val albumArt by viewModel.albumArt.collectAsStateWithLifecycle()
+                    val cover = current?.musicInfo?.let {
+                        albumArt?.takeIf(String::isNotBlank) ?: it.meta.picUrl?.takeIf(String::isNotBlank)
+                    }
+                    rememberPlayerArtwork(cover)
+                } else null
+                CompositionLocalProvider(LocalBackgroundArtwork provides artwork) {
+                    // Keep the navigation host in the same slot when either option changes.
+                    Box(Modifier.fillMaxSize()) {
+                        if (colorSettings.usesSharedBackground) {
+                            PlayerArtworkBackdrop(artwork, Modifier.matchParentSize())
+                        }
+                        AppNavigation(backGestures)
+                    }
+                }
             } else {
                 SplashScreen(onComplete = { viewModel.setAppInitialized() })
             }

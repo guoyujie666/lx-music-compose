@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,6 +71,11 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private fun songKey(song: MusicInfo) = "song:${song.id}"
+
+private class LibraryDrop(val key: String, val top: Float) {
+    val remaining = Animatable(1f)
+    fun offset(slotTop: Int): Float = (top - slotTop) * remaining.value
+}
 
 internal data class LibraryDrag(
     val key: String,
@@ -283,6 +289,13 @@ fun MyListTab(modifier: Modifier = Modifier, isActivePage: Boolean = true) {
     var reorderBaseline by remember(activeListId) { mutableStateOf(emptyList<MusicInfo>()) }
     var drag by remember(activeListId) { mutableStateOf<LibraryDrag?>(null) }
     val draggedKey by remember(activeListId) { derivedStateOf { drag?.key } }
+    var drop by remember(activeListId) { mutableStateOf<LibraryDrop?>(null) }
+    val settleSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    LaunchedEffect(drop) {
+        val released = drop ?: return@LaunchedEffect
+        released.remaining.animateTo(0f, settleSpec)
+        if (drop === released) drop = null
+    }
     val density = LocalDensity.current
     val playerPadding = LocalMiniPlayerBottomPadding.current
     val dragEdgePx = with(density) { 64.dp.toPx() }
@@ -296,6 +309,7 @@ fun MyListTab(modifier: Modifier = Modifier, isActivePage: Boolean = true) {
     }
 
     fun finishReorder() {
+        drop = null
         drag = null
         if (reorderSongs.toList() != reorderBaseline) {
             val latest = if (activeListId == "default") playerVM.getDefaultList() else userListVM.getSongs(activeListId)
@@ -322,6 +336,14 @@ fun MyListTab(modifier: Modifier = Modifier, isActivePage: Boolean = true) {
             // Keep the viewport at the same slot if its first keyed row moves.
             listState.requestScrollToItem(first, offset)
         }
+    }
+
+    fun releaseDrag(cancelled: Boolean) {
+        val moving = drag ?: return
+        if (cancelled) moveSong(moving.index, moving.originalIndex)
+        // Use the live slot offset: a final move can be waiting for the next layout pass.
+        drop = LibraryDrop(moving.key, moving.top)
+        drag = null
     }
 
     fun updateDraggedPosition() {
@@ -481,6 +503,10 @@ fun MyListTab(modifier: Modifier = Modifier, isActivePage: Boolean = true) {
                                 val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
                                 translationY = if (moving != null && item != null) moving.top - item.offset else 0f
                             }
+                            drop?.key == key -> Modifier.zIndex(0.5f).graphicsLayer {
+                                val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+                                translationY = if (item == null) 0f else drop?.takeIf { it.key == key }?.offset(item.offset) ?: 0f
+                            }
                             isReorderMode -> Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
                             else -> Modifier
                         }
@@ -502,19 +528,18 @@ fun MyListTab(modifier: Modifier = Modifier, isActivePage: Boolean = true) {
                                     onStart = {
                                         val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
                                         if (item != null && item.index == index) {
-                                            drag = LibraryDrag(key, index, index, item.offset.toFloat(), item.size)
+                                            val settling = drop?.takeIf { it.key == key }
+                                            val top = item.offset + (settling?.offset(item.offset) ?: 0f)
+                                            if (settling != null) drop = null
+                                            drag = LibraryDrag(key, index, index, top, item.size)
                                         }
                                     },
                                     onDrag = { delta ->
                                         drag = drag?.let { it.copy(top = it.top + delta, hasMoved = true) }
                                         updateDraggedPosition()
                                     },
-                                    onEnd = { drag = null },
-                                    onCancel = {
-                                        val moving = drag
-                                        drag = null
-                                        if (moving != null) moveSong(moving.index, moving.originalIndex)
-                                    },
+                                    onEnd = { releaseDrag(cancelled = false) },
+                                    onCancel = { releaseDrag(cancelled = true) },
                                     onMoveUp = if (draggedKey == null && index > 0) ({ moveSong(index, index - 1) }) else null,
                                     onMoveDown = if (draggedKey == null && index < reorderSongs.lastIndex) ({ moveSong(index, index + 1) }) else null,
                                 )

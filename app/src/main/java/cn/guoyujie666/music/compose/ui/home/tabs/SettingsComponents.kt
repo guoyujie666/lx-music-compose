@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.ui.common.AppBarBackButton
 import cn.guoyujie666.music.compose.ui.common.appBarSurfaceColors
+import cn.guoyujie666.music.compose.ui.playdetail.components.pageSurfaceColor
 import cn.guoyujie666.music.compose.ui.home.LocalMiniPlayerBottomPadding
 
 private val SettingsMaxWidth = 720.dp
@@ -55,7 +56,8 @@ internal fun SettingsPage(
 
         Scaffold(
             modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = pageSurfaceColor(),
+            contentColor = MaterialTheme.colorScheme.onSurface,
             contentWindowInsets = ScaffoldDefaults.contentWindowInsets,
             topBar = {
                 val insets = barInsets.add(WindowInsets(left = sideInset, right = sideInset))

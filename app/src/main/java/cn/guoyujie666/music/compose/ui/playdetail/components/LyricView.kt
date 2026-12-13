@@ -93,10 +93,10 @@ fun LyricView(
     val listState = rememberLazyListState()
     var listHeight by remember { mutableIntStateOf(0) }
     val scrubbing = scrubTimeMs != null
-    var seekPreview by remember(lyrics, allowSeek, isVisible, scrubbing) { mutableStateOf(false) }
+    var browsing by remember(lyrics, isVisible, scrubbing) { mutableStateOf(false) }
     val listIsDragged by listState.interactionSource.collectIsDraggedAsState()
-    val previewVisible = isVisible && !scrubbing && allowSeek && (listIsDragged || seekPreview)
-    var browsedAtIndex by remember(lyrics) { mutableIntStateOf(-1) }
+    val manualScroll = isVisible && !scrubbing && (listIsDragged || browsing)
+    val previewVisible = allowSeek && manualScroll
     val density = LocalDensity.current
     val preview = remember(lyrics) {
         derivedStateOf {
@@ -131,11 +131,7 @@ fun LyricView(
     val activeLineIndex by remember(lyrics, lyricTime) {
         derivedStateOf { LyricHighlightTiming.lineIndexAt(lyrics, lyricTime()) }
     }
-    LaunchedEffect(listIsDragged, activeLineIndex, allowSeek, lyrics) {
-        if (listIsDragged && !allowSeek) browsedAtIndex = activeLineIndex
-        else if (allowSeek || browsedAtIndex != activeLineIndex) browsedAtIndex = -1
-    }
-    val readingManually = !allowSeek && (listIsDragged || browsedAtIndex == activeLineIndex)
+    val readingManually = !allowSeek && manualScroll
     val focusIndex = if (previewVisible) previewFocusIndex ?: activeLineIndex else activeLineIndex
     val hasActiveWords = showWordHighlight && !lyrics.getOrNull(activeLineIndex)?.words.isNullOrEmpty()
     LaunchedEffect(clock, currentTime, isPlaying, isVisible, previewVisible, lyrics) {
@@ -155,8 +151,8 @@ fun LyricView(
     }
     // Snap the first render of a fresh lyric sheet to the playback line. Animate normal line changes.
     var centeredLyrics by remember { mutableStateOf<List<LyricLine>?>(null) }
-    LaunchedEffect(lyrics, activeLineIndex, listHeight, previewVisible, listIsDragged, scrubbing) {
-        if (!previewVisible && !listIsDragged && listHeight > 0 && lyrics.isNotEmpty()) {
+    LaunchedEffect(lyrics, activeLineIndex, listHeight, manualScroll, isVisible, scrubbing) {
+        if (isVisible && !manualScroll && listHeight > 0 && lyrics.isNotEmpty()) {
             val targetIdx = 1 + activeLineIndex
             val midpoint = listHeight / 2f
             val row = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
@@ -174,18 +170,20 @@ fun LyricView(
         }
     }
 
-    LaunchedEffect(allowSeek, isVisible, lyrics, scrubbing) {
-        if (isVisible && allowSeek && !scrubbing) {
+    LaunchedEffect(isVisible, lyrics, scrubbing) {
+        if (isVisible && !scrubbing) {
             listState.interactionSource.interactions.collect { interaction ->
-                if (interaction is DragInteraction.Start) seekPreview = true
+                if (interaction is DragInteraction.Start) browsing = true
             }
         }
     }
-    val listIsScrolling = listState.isScrollInProgress
-    LaunchedEffect(seekPreview, listIsDragged, listIsScrolling, lyrics) {
-        if (seekPreview && !listIsDragged && !listIsScrolling) {
-            delay(5_000)
-            seekPreview = false
+    // A new drag or fling restarts the delay. Playback line changes must not reset it.
+    val listIsScrolling = browsing && listState.isScrollInProgress
+    LaunchedEffect(browsing, listIsDragged, listIsScrolling, lyrics, isVisible, scrubbing) {
+        if (browsing && !listIsDragged && !listIsScrolling) {
+            delay(3_000L)
+            clock.longValue = latestPositionProvider.value?.invoke() ?: latestCurrentTime.value
+            browsing = false
         }
     }
 
@@ -331,7 +329,7 @@ fun LyricView(
                 onSeek = { time ->
                     onSeekToLine(time)
                     clock.longValue = time
-                    seekPreview = false
+                    browsing = false
                 },
                 modifier = Modifier.align(Alignment.Center).fillMaxWidth().height(48.dp),
             )

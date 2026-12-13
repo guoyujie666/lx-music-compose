@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">LX Music Wear</string>
+    <string name="app_name" translatable="false">LX Music Wear</string>
     <string name="now_playing">Now playing</string>
     <string name="nothing_playing">Nothing playing</string>
     <string name="choose_local_music">Choose local music</string>

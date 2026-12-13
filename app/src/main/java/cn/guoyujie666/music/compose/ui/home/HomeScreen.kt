@@ -78,6 +78,7 @@ import cn.guoyujie666.music.compose.ui.i18n.t
 import cn.guoyujie666.music.compose.ui.navigation.HomeRoute
 import cn.guoyujie666.music.compose.ui.navigation.Navigator
 import cn.guoyujie666.music.compose.ui.navigation.SonglistDetailRoute
+import cn.guoyujie666.music.compose.ui.playdetail.components.pageSurfaceColor
 import cn.guoyujie666.music.compose.ui.theme.rememberWindowLayoutInfo
 
 private val tabIcons = listOf(
@@ -167,6 +168,8 @@ fun HomeScreen(navigator: Navigator, onOpenPlayer: () -> Unit) {
         }
         Scaffold(
             modifier = Modifier.weight(1f),
+            containerColor = pageSurfaceColor(),
+            contentColor = MaterialTheme.colorScheme.onSurface,
             bottomBar = {
                 if (!isWide && !hideDock) HomeNavigationBar(labels, selectedTab, onSelect = { requestedTab = it })
             },
@@ -268,7 +271,8 @@ private fun HomeMiniPlayer(player: PlayerViewModel, allowSeek: Boolean, onOpenPl
             albumArt = albumArt,
             progress = progress,
             isPlaying = isPlaying,
-            lyric = lyricLines.lastOrNull { it.timeMs <= progress.nowPlayTime }?.text.orEmpty(),
+            lyricLines = lyricLines,
+            positionProvider = player::lyricPlaybackPosition,
             allowSeek = allowSeek,
             onPlayPause = player::togglePlay,
             onNext = player::playNext,

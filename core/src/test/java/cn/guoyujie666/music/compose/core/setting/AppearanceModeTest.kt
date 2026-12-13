@@ -79,6 +79,18 @@ class AppearanceModeTest {
     }
 
     @Test
+    fun sharedArtworkRequiresDynamicBackgroundAndSurvivesBackup() {
+        val original = ThemeColorSettings(coverColorsEnabled = false, dynamicBackground = true, shareBackground = true)
+        val encoded = json.encodeToJsonElement(AppSetting.serializer(), AppSetting(themeColors = original)).jsonObject
+        val restored = json.decodeAppSettings(encoded).themeColors
+        assertEquals(original, restored)
+        assertTrue(restored.usesSharedBackground)
+        assertFalse(restored.copy(dynamicBackground = false).usesSharedBackground)
+        assertFalse(restored.copy(shareBackground = false).usesSharedBackground)
+        assertFalse(ThemeColorSettings().usesSharedBackground)
+    }
+
+    @Test
     fun backupReadsLegacyAppearanceAndFallsBackForUnknownMode() {
         fun decode(value: String) = json.decodeAppSettings(json.parseToJsonElement(value).jsonObject)
         assertEquals(AppearanceMode.System, decode("{}").appearanceMode)
