@@ -129,7 +129,7 @@ jobs:
           # runner 有 16GB 内存，但默认 4G 堆在「双模块 + 4 ABI splits + universal」打包时
           # 会在 ApkFlinger 压缩阶段抛 OutOfMemoryError，这里显式抬高 daemon 堆。
           # 串行构建两端，避免手机多架构打包与手表 R8 同时占用内存。
-          ./gradlew $TASKS --stacktrace --no-configuration-cache --no-parallel --max-workers=2 \
+          ./gradlew $TASKS -PwearArmPackages=true --stacktrace --no-configuration-cache --no-parallel --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=2048m -Dfile.encoding=UTF-8"
 
       # 签名材料缺失时 Gradle 会产出 unsigned APK，这一关会明确失败而不是蒙混过关。
@@ -154,6 +154,8 @@ jobs:
 
       # 包名只区分设备和架构；标签和提交号可在 Actions 运行详情中查看。
       - name: Collect packages per ABI
+        env:
+          TARGETS: ${{ github.event.inputs.targets || 'both' }}
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -169,7 +171,19 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86 x86_64 universal; do
             collect "app/build/outputs/apk/release/app-$abi-release.apk" "dist/LX-Phone-$abi.apk"
           done
-          collect "wear/build/outputs/apk/release/wear-release.apk" "dist/LX-Wear.apk"
+          if [ "$TARGETS" != phone ]; then
+            for abi in armeabi-v7a arm64-v8a universal; do
+              apk="wear/build/outputs/apk/release/wear-$abi-release.apk"
+              actual=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && /\.so$/ {print $2}' | LC_ALL=C sort -u | paste -sd, -)
+              expected="$abi"
+              if [ "$abi" = universal ]; then expected=arm64-v8a,armeabi-v7a; fi
+              if [ "$actual" != "$expected" ]; then
+                echo "::error::$apk: expected $expected, found $actual"
+                exit 1
+              fi
+              collect "$apk" "dist/LX-Wear-$abi.apk"
+            done
+          fi
           echo "::group::dist"
           ls -lh dist
           echo "::endgroup::"
@@ -219,12 +233,31 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Upload wear
+      - name: Upload wear armeabi-v7a
+        if: inputs.targets != 'phone'
         uses: actions/upload-artifact@v4
         with:
-          name: LX-Wear
-          path: dist/LX-Wear.apk
-          if-no-files-found: ignore
+          name: LX-Wear-armeabi-v7a
+          path: dist/LX-Wear-armeabi-v7a.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload wear arm64-v8a
+        if: inputs.targets != 'phone'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LX-Wear-arm64-v8a
+          path: dist/LX-Wear-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload wear universal
+        if: inputs.targets != 'phone'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LX-Wear-universal
+          path: dist/LX-Wear-universal.apk
+          if-no-files-found: error
           retention-days: 14
 
       - name: Warn when release was requested without a tag

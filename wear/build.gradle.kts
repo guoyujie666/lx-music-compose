@@ -59,6 +59,20 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    // CI ships ARM watches only. Keep the normal debug APK usable on x86 emulators.
+    if (providers.gradleProperty("wearArmPackages").orNull == "true") {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "armeabi-v7a")
+                isUniversalApk = true
+            }
+        }
+        packaging {
+            jniLibs.excludes += setOf("**/x86/**", "**/x86_64/**")
+        }
+    }
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
