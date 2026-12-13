@@ -22,12 +22,13 @@ internal val LocalSystemThemeSeed = compositionLocalOf { LxFallbackThemeSeed }
 fun LxMusicTheme(
     darkTheme: Boolean,
     colorSettings: ThemeColorSettings = ThemeColorSettings(),
+    artworkSeed: Int? = null,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val systemSeed = remember(context, configuration) { lxSystemThemeSeed(context) }
-    val seed = colorSettings.source.seedArgb ?: systemSeed
+    val seed = colorSettings.appSeed(artworkSeed, systemSeed)
     val style = colorSettings.style
     val spec = colorSettings.effectiveSpec
     val colors = remember(seed, darkTheme, style, spec) { materialColorScheme(seed, darkTheme, style, spec) }

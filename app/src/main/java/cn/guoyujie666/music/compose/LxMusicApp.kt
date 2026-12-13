@@ -39,20 +39,20 @@ fun LxMusicApp(viewModel: MainViewModel, onDarkThemeChanged: (Boolean) -> Unit) 
     val colorSettings = themeColors ?: return
     SideEffect { onDarkThemeChanged(darkTheme) }
 
-    LxMusicTheme(darkTheme = darkTheme, colorSettings = colorSettings) {
+    val artwork = if (uiState.isAppInitialized && colorSettings.dynamicBackground) {
+        val current by viewModel.currentMusicInfo.collectAsStateWithLifecycle()
+        val albumArt by viewModel.albumArt.collectAsStateWithLifecycle()
+        val cover = current?.musicInfo?.let {
+            albumArt?.takeIf(String::isNotBlank) ?: it.meta.picUrl?.takeIf(String::isNotBlank)
+        }
+        rememberPlayerArtwork(cover)
+    } else null
+    LxMusicTheme(darkTheme = darkTheme, colorSettings = colorSettings, artworkSeed = artwork?.seed) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.surface
         ) {
             if (uiState.isAppInitialized) {
-                val artwork = if (colorSettings.dynamicBackground) {
-                    val current by viewModel.currentMusicInfo.collectAsStateWithLifecycle()
-                    val albumArt by viewModel.albumArt.collectAsStateWithLifecycle()
-                    val cover = current?.musicInfo?.let {
-                        albumArt?.takeIf(String::isNotBlank) ?: it.meta.picUrl?.takeIf(String::isNotBlank)
-                    }
-                    rememberPlayerArtwork(cover)
-                } else null
                 CompositionLocalProvider(LocalBackgroundArtwork provides artwork) {
                     // Keep the navigation host in the same slot when either option changes.
                     Box(Modifier.fillMaxSize()) {

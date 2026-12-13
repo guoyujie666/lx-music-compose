@@ -7,6 +7,8 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
@@ -40,7 +42,7 @@ import cn.guoyujie666.music.compose.core.lyric.LyricHighlightTiming
 import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,7 +62,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -89,10 +90,18 @@ fun LyricView(
     onSeekToLine: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
     scrubTimeMs: Long? = null,
+    holdPlayback: Boolean = false,
 ) {
-    val listState = rememberLazyListState()
-    var listHeight by remember { mutableIntStateOf(0) }
-    val scrubbing = scrubTimeMs != null
+    val scrubbing = scrubTimeMs != null || holdPlayback
+    // The player remains the source of truth. A word-timed drag holds this clock until release.
+    val clock = remember(lyrics) { mutableLongStateOf(positionProvider?.invoke() ?: currentTime) }
+    val latestScrub = rememberUpdatedState(scrubTimeMs)
+    val lyricTime = remember(clock) { { latestScrub.value ?: clock.longValue } }
+    val activeLineIndex by remember(lyrics, lyricTime) {
+        derivedStateOf { LyricHighlightTiming.lineIndexAt(lyrics, lyricTime()) }
+    }
+    // Never restore a stale pager scroll offset: first layout starts on the playing line.
+    val listState = remember(lyrics) { LazyListState(firstVisibleItemIndex = activeLineIndex) }
     var browsing by remember(lyrics, isVisible, scrubbing) { mutableStateOf(false) }
     val listIsDragged by listState.interactionSource.collectIsDraggedAsState()
     val manualScroll = isVisible && !scrubbing && (listIsDragged || browsing)
@@ -105,7 +114,7 @@ fun LyricView(
             var before: LyricGuideAnchor? = null
             var after: LyricGuideAnchor? = null
             for (item in layout.visibleItemsInfo) {
-                val index = item.index - 1
+                val index = item.index
                 val line = lyrics.getOrNull(index) ?: continue
                 val center = item.offset + item.size / 2f
                 if (center <= y) before = LyricGuideAnchor(index, center, line.timeMs)
@@ -119,54 +128,44 @@ fun LyricView(
     }
     val previewFocusIndex by remember(preview) { derivedStateOf { preview.value?.focusIndex } }
 
-    // Keep the 1 Hz progress bar independent from the drawing-only lyric clock.
-    // Reading the clock in a derived state only recomposes when the line changes.
-    // On release discard the pre-drag tick, including when paused or seeking inside one line.
-    val clock = remember(lyrics, scrubbing) { mutableLongStateOf(scrubTimeMs ?: positionProvider?.invoke() ?: currentTime) }
-    val latestScrub = rememberUpdatedState(scrubTimeMs)
-    val lyricTime = remember(clock) { { latestScrub.value ?: clock.longValue } }
     val latestPositionProvider = rememberUpdatedState(positionProvider)
     val latestCurrentTime = rememberUpdatedState(currentTime)
     val lifecycleOwner = LocalLifecycleOwner.current
-    val activeLineIndex by remember(lyrics, lyricTime) {
-        derivedStateOf { LyricHighlightTiming.lineIndexAt(lyrics, lyricTime()) }
-    }
     val readingManually = !allowSeek && manualScroll
     val focusIndex = if (previewVisible) previewFocusIndex ?: activeLineIndex else activeLineIndex
     val hasActiveWords = showWordHighlight && !lyrics.getOrNull(activeLineIndex)?.words.isNullOrEmpty()
-    LaunchedEffect(clock, currentTime, isPlaying, isVisible, previewVisible, lyrics) {
+    LaunchedEffect(clock, currentTime, isPlaying, isVisible, previewVisible, scrubbing) {
         if (!previewVisible && !scrubbing) clock.longValue = latestPositionProvider.value?.invoke() ?: currentTime
     }
-    LaunchedEffect(clock, lifecycleOwner, isPlaying, isVisible, previewVisible, hasActiveWords, lyrics) {
+    LaunchedEffect(clock, lifecycleOwner, isPlaying, isVisible, previewVisible, hasActiveWords, scrubbing) {
         if (!scrubbing && isPlaying && isVisible && !previewVisible && lyrics.isNotEmpty()) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (isActive) {
-                    clock.longValue = latestPositionProvider.value?.invoke() ?: latestCurrentTime.value
-                    // At most 30 redraws/s, for the active line only. Ordinary
-                    // line lyrics need only a low-frequency line-boundary check.
-                    delay(if (hasActiveWords) 34L else 100L)
+                    if (hasActiveWords) {
+                        withFrameMillis { clock.longValue = latestPositionProvider.value?.invoke() ?: latestCurrentTime.value }
+                    } else {
+                        delay(100L)
+                        clock.longValue = latestPositionProvider.value?.invoke() ?: latestCurrentTime.value
+                    }
                 }
             }
         }
     }
-    // Snap the first render of a fresh lyric sheet to the playback line. Animate normal line changes.
-    var centeredLyrics by remember { mutableStateOf<List<LyricLine>?>(null) }
-    LaunchedEffect(lyrics, activeLineIndex, listHeight, manualScroll, isVisible, scrubbing) {
-        if (isVisible && !manualScroll && listHeight > 0 && lyrics.isNotEmpty()) {
-            val targetIdx = 1 + activeLineIndex
-            val midpoint = listHeight / 2f
-            val row = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
-            when {
-                scrubbing || centeredLyrics !== lyrics || row == null -> {
-                    listState.scrollToItem(targetIdx, scrollOffset = -(listHeight / 2))
-                    val height = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }?.size ?: 0
-                    if (height > 0) listState.scrollToItem(targetIdx, scrollOffset = (height - listHeight) / 2)
-                }
-                else -> listState.animateScrollBy(row.offset + row.size / 2f - midpoint)
+    // Symmetric content padding puts the viewport center at list offset zero, even at both ends.
+    var centered by remember(listState) { mutableStateOf(false) }
+    LaunchedEffect(listState, activeLineIndex, manualScroll, isVisible, scrubbing) {
+        if (!manualScroll && !holdPlayback && lyrics.isNotEmpty()) {
+            val target = activeLineIndex
+            fun targetRow() = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
+            val row = targetRow()
+            if (!centered || !isVisible || scrubbing || row == null) {
+                if (row == null) listState.scrollToItem(target)
+                val height = targetRow()?.size ?: return@LaunchedEffect
+                listState.scrollToItem(target, height / 2)
+            } else {
+                listState.animateScrollBy(row.offset + row.size / 2f)
             }
-            if (centeredLyrics !== lyrics) {
-                centeredLyrics = lyrics
-            }
+            centered = true
         }
     }
 
@@ -214,15 +213,13 @@ fun LyricView(
         Shadow(color = glowColor, blurRadius = with(density) { 7.dp.toPx() })
     }
 
-    val edgeSpace = with(density) { (listHeight / 2).toDp() }
-    Box(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().onSizeChanged { listHeight = it.height }.lyricEdgeFade(),
+            modifier = Modifier.fillMaxSize().lyricEdgeFade(),
+            contentPadding = PaddingValues(vertical = maxHeight / 2),
             userScrollEnabled = isVisible,
         ) {
-            item(key = "lyric-leading-space") { Spacer(Modifier.height(edgeSpace)) }
-
             itemsIndexed(lyrics, key = { index, line -> "lyric:$index:${line.timeMs}" }, contentType = { _, _ -> "lyric" }) { index, line ->
                 val isPlaybackLine = index == activeLineIndex
                 val isActive = isPlaybackLine && !previewVisible
@@ -320,7 +317,6 @@ fun LyricView(
                 }
             }
 
-            item(key = "lyric-trailing-space") { Spacer(Modifier.height(edgeSpace)) }
         }
 
         if (previewVisible) {

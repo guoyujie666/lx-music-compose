@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -115,6 +116,8 @@ internal fun ThemeSettings(viewModel: SettingsViewModel) {
     val coverDescription = t("theme_cover_colors_desc")
     val backgroundLabel = t("theme_dynamic_background")
     val backgroundDescription = t("theme_dynamic_background_desc")
+    val dynamicColorsLabel = t("theme_dynamic_cover_colors")
+    val dynamicColorsDescription = t("theme_dynamic_cover_colors_desc")
     val sharedLabel = t("theme_share_background")
     val sharedDescription = t("theme_share_background_desc")
     SettingsGroup {
@@ -135,6 +138,9 @@ internal fun ThemeSettings(viewModel: SettingsViewModel) {
                 viewModel.updateThemeColors { copy(dynamicBackground = enabled) }
             }
             if (themeColors.dynamicBackground) {
+                toggle(dynamicColorsLabel, dynamicColorsDescription, themeColors.dynamicCoverColors) { enabled ->
+                    viewModel.updateThemeColors { copy(dynamicCoverColors = enabled) }
+                }
                 toggle(sharedLabel, sharedDescription, themeColors.shareBackground) { enabled ->
                     viewModel.updateThemeColors { copy(shareBackground = enabled) }
                 }
@@ -156,8 +162,10 @@ private fun ThemeColorSwatches(settings: ThemeColorSettings, onSelect: (ThemeCol
     val systemSeed = LocalSystemThemeSeed.current
     val darkTheme = LocalThemeIsDark.current
     val ringColor = MaterialTheme.colorScheme.primary
+    val enabled = !settings.usesDynamicCoverColors
     LazyRow(
-        modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().selectableGroup(),
+        modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().selectableGroup().alpha(if (enabled) 1f else 0.38f),
+        userScrollEnabled = enabled,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(ThemeColorSource.entries, key = { it.name }) { source ->
@@ -165,13 +173,13 @@ private fun ThemeColorSwatches(settings: ThemeColorSettings, onSelect: (ThemeCol
             val colors = remember(seed, darkTheme, settings.style, settings.effectiveSpec) {
                 materialColorScheme(seed, darkTheme, settings.style, settings.effectiveSpec)
             }
-            val selected = settings.source == source
+            val selected = enabled && settings.source == source
             val label = t("theme_seed_${source.name.lowercase()}")
             Box(
                 modifier = Modifier.size(68.dp)
                     .clip(MaterialTheme.shapes.largeIncreased)
                     .background(colors.surfaceContainer)
-                    .selectable(selected, role = Role.RadioButton, onClick = { onSelect(source) })
+                    .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(source) })
                     .semantics { contentDescription = label },
                 contentAlignment = Alignment.Center,
             ) {

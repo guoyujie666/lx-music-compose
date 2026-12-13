@@ -144,7 +144,7 @@ class PlayerControllerTest {
         }
         every { manager.seekTo(any()) } answers { position = firstArg() }
         coEvery { manager.validateAudioCache(any()) } returns true
-        every { manager.playUrl(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+        every { manager.playUrl(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             val load = Load(
                 url = arg(0),
                 title = arg(1),
@@ -558,6 +558,44 @@ class PlayerControllerTest {
     }
 
     @Test
+    fun cachedArtworkIsIncludedWithInitialTitleAndNeverCarriedIntoNextTrack() = regression {
+        val root = org.junit.rules.TemporaryFolder().apply { create() }
+        try {
+            val pic = "https://image.test/a.jpg"
+            val bytes = byteArrayOf(1, 2, 3)
+            every { context.cacheDir } returns root.root
+            root.newFolder("covers").resolve("${a.id}.jpg").writeBytes(bytes)
+            cachedState["@pic__${a.id}"] = pic
+            createController()
+            controller.playInList("main", listOf(a, b), 0)
+            runCurrent()
+            verify { manager.playUrl(any(), "A", any(), pic, any(), any(), any(), any(), bytes) }
+            controller.playNext(isAuto = false)
+            runCurrent()
+            verify { manager.playUrl(any(), "B", any(), null, any(), any(), any(), any(), null) }
+            verify(exactly = 0) { manager.updateArtwork(any(), any()) }
+        } finally {
+            root.delete()
+        }
+    }
+
+    @Test
+    fun resolvesArtworkWhileAudioUrlIsPending() = regression {
+        val audio = urlGate()
+        val pic = "content://test/cover"
+        coEvery { source.getMusicUrl(a, any()) } coAnswers { audio.await() }
+        coEvery { source.getPic(a) } returns Result.success(pic)
+        createController()
+        controller.playInList("main", listOf(a), 0)
+        runCurrent()
+        assertEquals(pic, controller.albumArt.value)
+        assertTrue(loads.isEmpty())
+        audio.complete(Result.success("https://audio.test/a"))
+        runCurrent()
+        verify { manager.playUrl(any(), "A", any(), pic, any(), any(), any(), any(), null) }
+    }
+
+    @Test
     fun delayedOldArtworkNeverBlocksAudioOrUpdatesTheNextRequest() = regression {
         createController(AppSetting(isSavePlayTime = true))
         val gate = urlGate()
@@ -586,6 +624,7 @@ class PlayerControllerTest {
         assertEquals(listOf("A", "B"), loads.map { it.title })
         assertNull(controller.albumArt.value)
         verify(exactly = 0) { manager.setMediaMetadata("A", any(), any()) }
+        verify(exactly = 0) { manager.updateArtwork(any(), any()) }
     }
 
     @Test

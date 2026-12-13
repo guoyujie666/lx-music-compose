@@ -189,10 +189,6 @@ class ExoPlayerManager @Inject constructor(
         } catch (_: Exception) {}
     }
 
-    /** Cached artwork bytes for the current song (set via setArtworkData) */
-    @Volatile
-    private var currentArtworkData: ByteArray? = null
-
     /** Load only the current song; system skips are intercepted by the service. */
     fun playUrl(
         url: String,
@@ -202,13 +198,14 @@ class ExoPlayerManager @Inject constructor(
         durationMs: Long = 0L,
         requestId: Long = 0L,
         startPositionMs: Long = 0L,
-        autoPlay: Boolean = true
+        autoPlay: Boolean = true,
+        artworkBytes: ByteArray? = null,
     ) {
         invalidatePlaybackRequest()
         currentRequestId = requestId
         val generation = playbackGeneration
         val mediaId = "request:$requestId:$generation"
-        val metadata = buildMediaMetadata(title, artist, albumArtUrl, durationMs)
+        val metadata = buildMediaMetadata(title, artist, albumArtUrl, durationMs, artworkBytes)
         val mediaItem = MediaItem.Builder()
             .setUri(url)
             .setMediaId(mediaId)
@@ -229,7 +226,7 @@ class ExoPlayerManager @Inject constructor(
         val currentItem = exoPlayer.currentMediaItem ?: return
         val metadata = buildMediaMetadata(
             title, artist, albumArtUrl,
-            exoPlayer.duration.coerceAtLeast(0L)
+            exoPlayer.duration.coerceAtLeast(0L), currentItem.mediaMetadata.artworkData
         )
         exoPlayer.replaceMediaItem(
             exoPlayer.currentMediaItemIndex,
@@ -237,19 +234,12 @@ class ExoPlayerManager @Inject constructor(
         )
     }
 
-    /**
-     * Set artwork bitmap data (JPEG/PNG bytes) for the current song.
-     * This is picked up by Media3's compat layer and mapped to
-     * METADATA_KEY_ALBUM_ART — required for Xiaomi Miao Play / Super Island.
-     * Call this after the cover image is downloaded.
-     */
-    fun setArtworkData(artworkBytes: ByteArray?) {
-        currentArtworkData = artworkBytes
-        // During a switch, cache the next cover without changing the retained old item.
+    /** Preserve any Bluetooth lyric update that arrived during the download. */
+    fun updateArtwork(url: String, artworkBytes: ByteArray?) {
         if (currentRequestId == null) return
-        // buildUpon preserves the request's media ID when only artwork changes.
         val currentItem = exoPlayer.currentMediaItem ?: return
         val newMeta = currentItem.mediaMetadata.buildUpon()
+            .setArtworkUri(android.net.Uri.parse(url))
             .setArtworkData(artworkBytes, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
             .build()
         exoPlayer.replaceMediaItem(
@@ -269,7 +259,8 @@ class ExoPlayerManager @Inject constructor(
         title: String,
         artist: String,
         albumArtUrl: String?,
-        durationMs: Long = 0L
+        durationMs: Long,
+        artData: ByteArray?,
     ): androidx.media3.common.MediaMetadata {
         val builder = androidx.media3.common.MediaMetadata.Builder()
             .setTitle(title.ifEmpty { "LX Music" })
@@ -280,7 +271,6 @@ class ExoPlayerManager @Inject constructor(
             builder.setArtworkUri(android.net.Uri.parse(albumArtUrl))
         }
         // Attach cached artwork bytes if available (Xiaomi reads ALBUM_ART bitmap)
-        val artData = currentArtworkData
         if (artData != null) {
             builder.setArtworkData(artData, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
         }

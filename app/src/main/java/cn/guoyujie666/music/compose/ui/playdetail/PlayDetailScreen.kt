@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -121,7 +122,7 @@ fun PlayDetailScreen(
     val darkTheme = LocalThemeIsDark.current
     val colorSettings = LocalThemeColors.current
     val artwork = if (colorSettings.dynamicBackground) LocalBackgroundArtwork.current else rememberPlayerArtwork(cover)
-    val seed = artwork?.seed?.takeIf { colorSettings.coverColorsEnabled }
+    val seed = artwork?.seed?.takeIf { colorSettings.coverColorsEnabled && !colorSettings.usesDynamicCoverColors }
     val playerColors = remember(seed, darkTheme, colorSettings.style, colorSettings.effectiveSpec, appColors) {
         if (seed == null) appColors else materialColorScheme(seed, darkTheme, colorSettings.style, colorSettings.effectiveSpec)
     }
@@ -151,7 +152,7 @@ fun PlayDetailScreen(
                         cover = cover,
                         albumName = song?.meta?.albumName,
                         shareCover = shareCover && coverSettled,
-                        lyricsVisible = lyricsSelected && !pager.isScrollInProgress && unobscured,
+                        lyricsVisible = (lyricsSelected || pager.targetPage == 1) && unobscured,
                         scrubFraction = scrubFraction,
                         viewModel = viewModel,
                         isPlaying = isPlaying,
@@ -311,10 +312,13 @@ private fun PlayerLyrics(
     val wordHighlight by viewModel.showWordHighlight.collectAsStateWithLifecycle()
     val wordHighlightStyle by viewModel.wordHighlightStyle.collectAsStateWithLifecycle()
     val duet by viewModel.showDuetLyric.collectAsStateWithLifecycle()
+    val timedLyrics = remember(lines, wordHighlight) { wordHighlight && lines.any { !it.words.isNullOrEmpty() } }
+    val dragging by remember(scrubFraction) { derivedStateOf { scrubFraction.value != null } }
     LyricView(
         lyrics = lines,
         currentTime = progress.nowPlayTime,
-        scrubTimeMs = scrubFraction.value?.let { seekPositionMs(it, progress.maxPlayTime) },
+        holdPlayback = timedLyrics && dragging,
+        scrubTimeMs = if (timedLyrics) null else scrubFraction.value?.let { seekPositionMs(it, progress.maxPlayTime) },
         lyricFontSize = fontSize.sp,
         transFontSize = translationSize.sp,
         lyricAlign = align,

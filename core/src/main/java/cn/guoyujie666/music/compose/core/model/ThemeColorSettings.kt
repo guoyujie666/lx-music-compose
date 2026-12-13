@@ -38,8 +38,13 @@ data class ThemeColorSettings(
     val coverColorsEnabled: Boolean = true,
     val dynamicBackground: Boolean = false,
     val shareBackground: Boolean = false,
+    val dynamicCoverColors: Boolean = false,
 ) {
     val usesSharedBackground: Boolean get() = dynamicBackground && shareBackground
+    val usesDynamicCoverColors: Boolean get() = dynamicBackground && dynamicCoverColors
+    fun appSeed(artworkSeed: Int?, systemSeed: Int): Int =
+        artworkSeed?.takeIf { usesDynamicCoverColors } ?: source.seedArgb ?: systemSeed
+
     val effectiveSpec: ThemeColorSpec get() = if (style.supportsSpec2025) spec else ThemeColorSpec.SPEC_2021
 
     internal companion object {

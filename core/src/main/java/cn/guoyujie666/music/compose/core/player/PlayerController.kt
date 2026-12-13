@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
@@ -832,7 +833,9 @@ class PlayerController @Inject constructor(
             maxPlayTimeStr = formatTime(duration)
         )
         _lyricLines.value = emptyList()
-        _albumArt.value = null
+        val initialPic = loadCachedPic(musicInfo.id)?.takeIf(String::isNotBlank)
+            ?: musicInfo.meta.picUrl?.takeIf(String::isNotBlank)
+        _albumArt.value = initialPic
         commentPager.select(musicInfo)
         lastBluetoothTitle = ""
         startTrackLyrics(musicInfo, requestId)
@@ -853,6 +856,45 @@ class PlayerController @Inject constructor(
                 } else {
                     sourceRegistry.getSource(musicInfo.source)
                         ?: aggregateSearch.getSource(musicInfo.source)
+                }
+
+                // Only local I/O may join the first metadata update. Never wait for a cover network request.
+                val cachedCover = initialPic?.let { url ->
+                    async(Dispatchers.IO) { readCachedArtwork(musicInfo.id, url) }
+                }
+                var preparedBytes: ByteArray? = null
+                launch artwork@{
+                    try {
+                        val pic = initialPic ?: withContext(Dispatchers.IO) {
+                            (listOfNotNull(selectedSource) + aggregateSearch.allSources.filter { it.sourceId == musicInfo.source })
+                                .distinctBy { it.sourceId }.firstNotNullOfOrNull { source ->
+                                    try {
+                                        source.getPic(musicInfo).getOrNull()?.takeIf(String::isNotBlank)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) { null }
+                                }
+                        } ?: return@artwork
+                        if (requestId != playbackRequestId) return@artwork
+                        if (pic != initialPic) {
+                            _albumArt.value = pic
+                            savePlayState(force = true, capturePosition = true)
+                        }
+                        // A cache hit is always included in playUrl, regardless of coroutine ordering.
+                        if (cachedCover?.await() != null) return@artwork
+                        val bytes = withContext(Dispatchers.IO) {
+                            downloadArtworkBytes(pic, musicInfo.id)
+                        }
+                        if (requestId != playbackRequestId) return@artwork
+                        preparedBytes = bytes
+                        if (exoPlayerManager.currentRequestId == requestId && (bytes != null || pic != initialPic)) {
+                            exoPlayerManager.updateArtwork(pic, bytes)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w("PlayerController", "Artwork loading failed: ${e.message}")
+                    }
                 }
 
                 // A saved URL may have expired. Reuse it only when its bytes can be read offline.
@@ -893,75 +935,19 @@ class PlayerController @Inject constructor(
                 if (url.isNotEmpty()) {
                     // Cache the music URL
                     saveCachedUrl(musicInfo.id, s.playQuality, url)
-                    // Clear previous artwork before loading new one
-                    exoPlayerManager.setArtworkData(null)
-                    // Audio only waits for its URL; artwork network work is optional.
-                    val pic = loadCachedPic(musicInfo.id)?.takeIf { it.isNotBlank() }
-                    _albumArt.value = pic
+                    val artworkBytes = cachedCover?.await() ?: preparedBytes
+                    if (requestId != playbackRequestId) return@launch
                     val startPosition = pendingSeek?.takeIf { it.matches(musicInfo) }?.positionMs ?: 0L
                     pendingSeek = null
                     exoPlayerManager.playUrl(
-                        url, musicInfo.name, musicInfo.singer, pic, duration,
-                        requestId = requestId, startPositionMs = startPosition, autoPlay = playWhenReady
+                        url, musicInfo.name, musicInfo.singer, _albumArt.value, duration,
+                        requestId = requestId, startPositionMs = startPosition, autoPlay = playWhenReady,
+                        artworkBytes = artworkBytes,
                     )
                     cancelAutoSkip()
                     _isPlaying.value = playWhenReady
                     if (playWhenReady) startProgressTracking()
                     savePlayState(force = true)
-
-                    launch(Dispatchers.IO) {
-                        try {
-                            var resolvedPic = pic
-                            if (resolvedPic.isNullOrEmpty()) {
-                                try {
-                                    resolvedPic = selectedSource?.getPic(musicInfo)?.getOrNull()
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    android.util.Log.w("PlayerController", "Pic primary error: ${e.message}")
-                                }
-                                if (resolvedPic.isNullOrEmpty()) {
-                                    for (source in aggregateSearch.allSources) {
-                                        if (source.sourceId != musicInfo.source) continue
-                                        try {
-                                            val candidate = source.getPic(musicInfo).getOrNull()
-                                            if (!candidate.isNullOrEmpty()) {
-                                                resolvedPic = candidate
-                                                break
-                                            }
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (_: Exception) {}
-                                    }
-                                }
-                            }
-                            currentCoroutineContext().ensureActive()
-                            if (requestId != playbackRequestId) return@launch
-                            val artworkUrl = resolvedPic?.takeIf { it.isNotBlank() } ?: return@launch
-                            if (pic != artworkUrl) saveCachedPic(musicInfo.id, artworkUrl)
-                            withContext(Dispatchers.Main) {
-                                if (requestId != playbackRequestId) return@withContext
-                                _albumArt.value = artworkUrl
-                                if (exoPlayerManager.currentRequestId == requestId) {
-                                    val title = if (bluetoothLyricEnabled && lastBluetoothTitle.isNotEmpty()) lastBluetoothTitle else musicInfo.name
-                                    val artist = if (title == lastBluetoothTitle) "${musicInfo.name} - ${musicInfo.singer}" else musicInfo.singer
-                                    exoPlayerManager.setMediaMetadata(title, artist, artworkUrl)
-                                }
-                                savePlayState(force = true, capturePosition = true)
-                            }
-                            val artworkBytes = downloadArtworkBytes(artworkUrl, musicInfo.id)
-                            currentCoroutineContext().ensureActive()
-                            withContext(Dispatchers.Main) {
-                                if (requestId == playbackRequestId && exoPlayerManager.currentRequestId == requestId) {
-                                    exoPlayerManager.setArtworkData(artworkBytes)
-                                }
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            android.util.Log.w("PlayerController", "Artwork loading failed: ${e.message}")
-                        }
-                    }
 
                     // The actual audio version may have different timings. Keep any lyrics
                     // already on screen until matched lyrics for the alternate are ready.
@@ -1313,55 +1299,44 @@ class PlayerController @Inject constructor(
         return cachePrefs.getString("@pic__$songId", null)
     }
 
-    private fun saveCachedPic(songId: String, url: String) {
-        cachePrefs.edit().putString("@pic__$songId", url).apply()
-        // Also download and cache the bitmap to disk
-        Thread {
-            try {
-                val cacheDir = java.io.File(context.cacheDir, "covers")
-                cacheDir.mkdirs()
-                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-                conn.connectTimeout = 10000; conn.readTimeout = 10000
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-                val bitmap = android.graphics.BitmapFactory.decodeStream(conn.inputStream)
-                conn.disconnect()
-                if (bitmap != null) {
-                    val file = java.io.File(cacheDir, "${songId}.jpg")
-                    java.io.FileOutputStream(file).use { out ->
-                        bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
-                    }
-                }
-            } catch (_: Exception) {}
-        }.start()
+    private fun readCachedArtwork(songId: String, url: String): ByteArray? = try {
+        val file = java.io.File(java.io.File(context.cacheDir, "covers"), "${songId.substringAfterLast('/')}.jpg")
+        if (url == loadCachedPic(songId) && file.length() in 1L..4_194_304L) file.readBytes() else null
+    } catch (_: Exception) {
+        null
     }
 
     /**
      * Download album art as byte[] for MediaSession metadata.
-     * Checks disk cache first, then fetches from network.
      * Returns JPEG bytes suitable for MediaMetadata.artworkData.
      */
     private fun downloadArtworkBytes(url: String, songId: String): ByteArray? {
         try {
-            // Check disk cache first
-            val cacheDir = java.io.File(context.cacheDir, "covers")
-            val cachedFile = java.io.File(cacheDir, "${songId}.jpg")
-            if (cachedFile.exists() && cachedFile.length() > 0) {
-                return cachedFile.readBytes()
-            }
-            // Download from network
             val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
             conn.connectTimeout = 10000; conn.readTimeout = 10000
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36")
             conn.instanceFollowRedirects = true
-            val bitmap = android.graphics.BitmapFactory.decodeStream(conn.inputStream)
-            conn.disconnect()
+            val bitmap = try {
+                conn.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+            } finally {
+                conn.disconnect()
+            }
             if (bitmap != null) {
                 val baos = java.io.ByteArrayOutputStream()
                 bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, baos)
                 val bytes = baos.toByteArray()
-                // Save to disk cache
-                cacheDir.mkdirs()
-                cachedFile.writeBytes(bytes)
+                try {
+                    val cacheDir = java.io.File(context.cacheDir, "covers").apply { mkdirs() }
+                    val tmp = java.io.File.createTempFile("cover", ".tmp", cacheDir)
+                    try {
+                        tmp.writeBytes(bytes)
+                        if (tmp.renameTo(java.io.File(cacheDir, "${songId.substringAfterLast('/')}.jpg"))) {
+                            cachePrefs.edit().putString("@pic__$songId", url).apply()
+                        }
+                    } finally {
+                        tmp.delete()
+                    }
+                } catch (_: java.io.IOException) { /* Display the image even if storage is full. */ }
                 return bytes
             }
         } catch (e: Exception) {

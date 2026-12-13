@@ -55,6 +55,7 @@ class SettingsManager @Inject constructor(
         private val KEY_THEME_SPEC = stringPreferencesKey("appearance.colors.spec")
         private val KEY_COVER_COLORS = booleanPreferencesKey("appearance.colors.cover")
         private val KEY_DYNAMIC_BACKGROUND = booleanPreferencesKey("appearance.colors.dynamicBackground")
+        private val KEY_DYNAMIC_COVER_COLORS = booleanPreferencesKey("appearance.colors.dynamicCoverColors")
         private val KEY_SHARE_BACKGROUND = booleanPreferencesKey("appearance.colors.shareBackground")
         private val KEY_PREDICTIVE_BACK = booleanPreferencesKey("common.backGestures.predictiveBackEnabled")
         private val KEY_HORIZONTAL_BACK = booleanPreferencesKey("common.backGestures.horizontalBackEnabled")
@@ -172,6 +173,7 @@ class SettingsManager @Inject constructor(
         spec = ThemeColorSpec.entries.firstOrNull { it.name == prefs[KEY_THEME_SPEC] } ?: ThemeColorSpec.SPEC_2025,
         coverColorsEnabled = prefs[KEY_COVER_COLORS] ?: true,
         dynamicBackground = prefs[KEY_DYNAMIC_BACKGROUND] ?: false,
+        dynamicCoverColors = prefs[KEY_DYNAMIC_COVER_COLORS] ?: false,
         shareBackground = prefs[KEY_SHARE_BACKGROUND] ?: false,
     )
 
@@ -292,6 +294,7 @@ class SettingsManager @Inject constructor(
         prefs[KEY_THEME_SPEC] = settings.spec.name
         prefs[KEY_COVER_COLORS] = settings.coverColorsEnabled
         prefs[KEY_DYNAMIC_BACKGROUND] = settings.dynamicBackground
+        prefs[KEY_DYNAMIC_COVER_COLORS] = settings.dynamicCoverColors
         prefs[KEY_SHARE_BACKGROUND] = settings.shareBackground
     }
 

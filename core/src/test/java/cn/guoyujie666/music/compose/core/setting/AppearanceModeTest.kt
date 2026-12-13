@@ -91,6 +91,23 @@ class AppearanceModeTest {
     }
 
     @Test
+    fun dynamicCoverColorsPreserveThePresetAndRequireTheBackground() {
+        val preset = ThemeColorSettings(source = ThemeColorSource.Coral, dynamicBackground = true, coverColorsEnabled = false)
+        assertFalse(preset.usesDynamicCoverColors)
+        val enabled = preset.copy(dynamicCoverColors = true)
+        val encoded = json.encodeToJsonElement(AppSetting.serializer(), AppSetting(themeColors = enabled)).jsonObject
+        val restored = json.decodeAppSettings(encoded).themeColors
+        assertTrue(restored.usesDynamicCoverColors)
+        assertEquals(42, restored.appSeed(42, 7))
+        assertEquals(ThemeColorSource.Coral.seedArgb, restored.appSeed(null, 7))
+        assertEquals(7, restored.copy(source = ThemeColorSource.System).appSeed(null, 7))
+        val hidden = restored.copy(dynamicBackground = false)
+        assertFalse(hidden.usesDynamicCoverColors)
+        assertEquals(ThemeColorSource.Coral.seedArgb, hidden.appSeed(42, 7))
+        assertEquals(preset, restored.copy(dynamicCoverColors = false))
+    }
+
+    @Test
     fun backupReadsLegacyAppearanceAndFallsBackForUnknownMode() {
         fun decode(value: String) = json.decodeAppSettings(json.parseToJsonElement(value).jsonObject)
         assertEquals(AppearanceMode.System, decode("{}").appearanceMode)
