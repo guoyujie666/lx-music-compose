@@ -23,6 +23,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.wear.comment.WearCommentController
 import cn.guoyujie666.music.compose.wear.discover.WearDiscoverController
 import cn.guoyujie666.music.compose.wear.discover.parseSongListInput
@@ -129,6 +130,27 @@ class WearActivity : ComponentActivity() {
                         ?: current.toLocalMusicInfoFallback(mediaId)
                     lyricsController.loadForSong(resolved)
                 }
+            }
+
+            // Cover lookup is independent of stream resolution, including phone-proxied playback.
+            val currentSong = playback.currentMediaId?.let { knownOnlineSongs[it] }
+            LaunchedEffect(currentSong) {
+                val song = currentSong ?: return@LaunchedEffect
+                val meta = song.meta as? MusicInfoMetaOnline ?: return@LaunchedEffect
+                if (song.isLocal || onlineCoverUrl(meta.picUrl) != null) return@LaunchedEffect
+                val cover = userApiController.resolveArtwork(song) ?: return@LaunchedEffect
+                ensureActive()
+                if (knownOnlineSongs[song.id] == song) {
+                    knownOnlineSongs = knownOnlineSongs + (song.id to song.copy(meta = meta.copy(picUrl = cover)))
+                }
+            }
+            val decoratedPlayback = remember(playback.currentTrack, playback.queue, knownOnlineSongs) {
+                fun decorate(track: WearTrack): WearTrack {
+                    val song = track.mediaId?.let { knownOnlineSongs[it] } ?: return track
+                    if (song.isLocal) return track
+                    return track.copy(artworkUri = onlineCoverUrl(song.meta.picUrl))
+                }
+                playback.currentTrack?.let(::decorate) to playback.queue.map(::decorate)
             }
 
             val playlistCallbacks = remember(libraryController, player) {
@@ -305,7 +327,7 @@ class WearActivity : ComponentActivity() {
             }
 
             WearMusicApp(
-                playback = playback,
+                playback = playback.copy(currentTrack = decoratedPlayback.first, queue = decoratedPlayback.second),
                 onPlaybackAction = player::dispatch,
                 localLibrary = library,
                 onRefreshLibrary = ::refreshLibrary,

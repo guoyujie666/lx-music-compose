@@ -4,16 +4,13 @@ import android.os.SystemClock
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.LongState
@@ -47,7 +44,6 @@ import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
-import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
@@ -74,8 +70,6 @@ internal fun WearLyricsScreen(
     playback: WearPlaybackState,
     lyricsState: WearLyricsUiState,
     onPlaybackAction: ((WearPlaybackAction) -> Unit)?,
-    onOpenComments: () -> Unit,
-    onOpenLyricsSettings: () -> Unit,
     positionProvider: (() -> Long?)? = null,
     isVisible: Boolean = true,
 ) {
@@ -117,8 +111,9 @@ internal fun WearLyricsScreen(
         mutableLongStateOf(playback.positionMs)
     }
     // LrcParser already includes the file offset in line.timeMs, including seek targets.
-    val activeLineIndex by remember(clock, lines) {
-        derivedStateOf { if (lines.isEmpty()) -1 else LyricHighlightTiming.lineIndexAt(lines, clock.longValue) }
+    val isTimed = lyricsState.isTimed
+    val activeLineIndex by remember(clock, lines, isTimed) {
+        derivedStateOf { if (isTimed) LyricHighlightTiming.lineIndexAt(lines, clock.longValue) else -1 }
     }
     val hasActiveWords = settings.wordHighlight && !lines.getOrNull(activeLineIndex)?.words.isNullOrEmpty()
     val latestProvider by rememberUpdatedState(positionProvider)
@@ -127,7 +122,7 @@ internal fun WearLyricsScreen(
         WearLyricAnchor(playback.positionMs, SystemClock.elapsedRealtime(), playback.playbackSpeed, playback.durationMs)
     }
     LaunchedEffect(clock, anchor, playback.isPlaying, isVisible, lifecycle, hasActiveWords) {
-        if (!isVisible || lines.isEmpty()) return@LaunchedEffect
+        if (!isVisible || !isTimed) return@LaunchedEffect
         if (!playback.isPlaying) {
             clock.longValue = anchor.positionMs
             return@LaunchedEffect
@@ -159,10 +154,9 @@ internal fun WearLyricsScreen(
             }
         }
     }
-    LaunchedEffect(clock, activeLineIndex, browsing, isVisible) {
-        if (isVisible && !browsing && activeLineIndex >= 0) {
-            // The title and quick actions precede the lyrics.
-            listState.animateScrollToItem(activeLineIndex + 2)
+    LaunchedEffect(clock, activeLineIndex, browsing, isVisible, lyricsState.isLoading) {
+        if (isVisible && !browsing && !lyricsState.isLoading && activeLineIndex in lines.indices) {
+            listState.animateScrollToItem(activeLineIndex)
         }
     }
 
@@ -178,50 +172,6 @@ internal fun WearLyricsScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            item {
-                ListHeader(
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                ) {
-                    Text(
-                        text = playback.currentTrack.title.ifBlank { stringResource(R.string.lyrics_title) },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 2.dp)
-                        .transformedHeight(this, spec)
-                        .graphicsLayer { with(spec) { applyContainerTransformation(scrollProgress) } },
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FilledTonalIconButton(
-                        onClick = onOpenComments,
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Comment,
-                            contentDescription = stringResource(R.string.comments_title),
-                        )
-                    }
-                    FilledTonalIconButton(
-                        onClick = onOpenLyricsSettings,
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = stringResource(R.string.lyrics_settings_title),
-                        )
-                    }
-                }
-            }
             when {
                 lyricsState.isLoading -> {
                     item {
@@ -258,7 +208,7 @@ internal fun WearLyricsScreen(
                             isActive = isActive,
                             clock = clock,
                             settings = settings,
-                            onTap = if (settings.tapToSeek && onPlaybackAction != null) {
+                            onTap = if (isTimed && settings.tapToSeek && onPlaybackAction != null) {
                                 {
                                     browsing = false
                                     onPlaybackAction(WearPlaybackAction.SeekTo(line.timeMs.coerceAtLeast(0L)))

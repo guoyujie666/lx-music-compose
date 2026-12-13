@@ -15,6 +15,7 @@ import cn.guoyujie666.music.compose.core.music.SourceRegistry
 import cn.guoyujie666.music.compose.core.userapi.UserApiManager
 import cn.guoyujie666.music.compose.core.userapi.UserApiSourceBridge
 import cn.guoyujie666.music.compose.wear.library.artworkUriOrNull
+import cn.guoyujie666.music.compose.wear.onlineCoverUrl
 import cn.guoyujie666.music.compose.wear.library.toPlayableMediaItem
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -23,6 +24,8 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -307,6 +310,22 @@ internal class WearUserApiController @Inject constructor(
                 .take(12)
                 .toList()
         }
+
+    suspend fun resolveArtwork(song: MusicInfo): String? = withContext(Dispatchers.IO) {
+        val bridge = activeIdFlow.value?.let { sourceRegistry.getSource("user_api_$it") } as? UserApiSourceBridge
+        for (source in listOfNotNull(aggregateSearch.getSource(song.source), bridge)) {
+            ensureActive()
+            val url = try {
+                source.getPic(song).getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            onlineCoverUrl(url)?.let { return@withContext it }
+        }
+        null
+    }
 
     private suspend fun ensureActiveBridgeReady(): UserApiSourceBridge? {
         val activeId = activeIdFlow.value ?: userApiManager.apiList.value.firstOrNull()?.id ?: return null

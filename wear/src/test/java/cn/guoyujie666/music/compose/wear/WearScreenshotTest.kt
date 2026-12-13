@@ -208,11 +208,6 @@ class WearScreenshotTest {
         PlayerOptionsScreen(
             playback = activePlayback.copy(playMode = WearPlayMode.Random),
             onPlaybackAction = {},
-            onOpenQueue = {},
-            onOpenLibrary = {},
-            onOpenSeekSpeed = {},
-            onOpenSleepTimer = {},
-            onOpenFilePicker = {},
         )
     }
 
@@ -818,8 +813,6 @@ class WearScreenshotTest {
                 ),
             ),
             onPlaybackAction = {},
-            onOpenComments = {},
-            onOpenLyricsSettings = {},
         )
     }
 
@@ -992,6 +985,7 @@ class WearScreenshotTest {
             uiState = sampleSettingsState,
             activeUserApiName = "六音自定义源",
             onOpenPlaybackSettings = {},
+            onOpenLyricsSettings = {},
             onOpenSourceSettings = {},
             onOpenAppearanceSettings = {},
             onOpenStorageSettings = {},

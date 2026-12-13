@@ -51,8 +51,14 @@ data class ParsedLyric(
 class LrcParser @Inject constructor() {
 
     companion object {
-        // LRC time tag regex: [mm:ss.xx] or [mm:ss.xxx]
-        private val TIME_TAG_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:\.(\d{2,3}))?\]""")
+        private val TIME_TAG_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]""")
+
+        // LX uses unpadded centiseconds for short tags (.5 == .05), otherwise milliseconds.
+        private fun MatchResult.lineTimeMs(): Long {
+            val fraction = groupValues[3]
+            val ms = (fraction.toLongOrNull() ?: 0L) * if (fraction.length < 3) 10 else 1
+            return groupValues[1].toLong() * 60_000 + groupValues[2].toLong() * 1_000 + ms
+        }
 
         // Meta tag regex: [ti:xxx], [ar:xxx], etc.
         private val META_TAG_REGEX = Regex("""\[(ti|ar|al|by|offset):(.+)\]""")
@@ -189,16 +195,7 @@ class LrcParser @Inject constructor() {
 
             // Create a time-text pair for each time tag
             for (match in timeMatches) {
-                val min = match.groupValues[1].toInt()
-                val sec = match.groupValues[2].toInt()
-                val ms = match.groupValues[3].takeIf { it.isNotEmpty() }?.let {
-                    // Normalize to milliseconds:
-                    // 2-digit = centiseconds (*10), 3-digit = milliseconds (as-is)
-                    val value = it.toInt()
-                    if (it.length == 2) value * 10 else value
-                } ?: 0
-
-                val timeMs = (min * 60_000L) + (sec * 1_000L) + ms
+                val timeMs = match.lineTimeMs()
 
                 if (seenTimes.add(timeMs)) {
                     // First occurrence → main lyric text
@@ -383,7 +380,6 @@ class LrcParser @Inject constructor() {
      */
     private fun parseWordDataFromLxLrc(lxLrc: String): Map<Long, List<LyricWord>> {
         val result = mutableMapOf<Long, List<LyricWord>>()
-        var sampleLogged = false
         for (line in lxLrc.lines()) {
             val trimmed = line.trim()
             if (trimmed.isEmpty()) continue
@@ -395,20 +391,9 @@ class LrcParser @Inject constructor() {
             val text = trimmed.substring(lastTagEnd).trim()
 
             val (_, words) = parseWords(text)
-            if (!sampleLogged) {
-                android.util.Log.d("LxLrc", "lxlyric line: text='$text' hasWords=${words != null} wordCount=${words?.size ?: 0}")
-                sampleLogged = true
-            }
             if (words != null) {
                 for (match in timeMatches) {
-                    val min = match.groupValues[1].toInt()
-                    val sec = match.groupValues[2].toInt()
-                    val ms = match.groupValues[3].takeIf { it.isNotEmpty() }?.let {
-                        val value = it.toInt()
-                        if (it.length == 2) value * 10 else value
-                    } ?: 0
-                    val timeMs = (min * 60_000L) + (sec * 1_000L) + ms
-                    result[timeMs] = words
+                    result[match.lineTimeMs()] = words
                 }
             }
         }
@@ -434,15 +419,7 @@ class LrcParser @Inject constructor() {
             val text = trimmed.substring(lastTagEnd).trim()
 
             for (match in timeMatches) {
-                val min = match.groupValues[1].toInt()
-                val sec = match.groupValues[2].toInt()
-                val ms = match.groupValues[3].takeIf { it.isNotEmpty() }?.let {
-                    val value = it.toInt()
-                    if (it.length == 2) value * 10 else value
-                } ?: 0
-
-                val timeMs = (min * 60_000L) + (sec * 1_000L) + ms
-                result[timeMs] = text
+                result[match.lineTimeMs()] = text
             }
         }
         return result

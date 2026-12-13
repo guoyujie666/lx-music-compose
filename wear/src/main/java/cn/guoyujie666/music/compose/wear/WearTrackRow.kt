@@ -95,7 +95,7 @@ internal fun WearTrackRow(
         transformation = transformation,
         icon = {
             WearTrackCover(
-                artworkUri = track.artworkUri,
+                artworkUri = track.artworkUri ?: track.mediaId?.takeIf(::isLocalAudioReference),
                 size = 36.dp,
                 isCurrent = isCurrent,
                 isPlaying = isPlaying,
@@ -143,7 +143,8 @@ internal fun WearTrackCover(
     val isRemoteOrImageUri = remember(artworkUri) {
         if (artworkUri.isNullOrBlank()) return@remember false
         val scheme = Uri.parse(artworkUri).scheme?.lowercase()
-        scheme == "http" || scheme == "https" || scheme == "file" || scheme == "android.resource"
+        onlineCoverUrl(artworkUri) != null || scheme == "android.resource" ||
+            (scheme == "file" && !isLocalAudioReference(artworkUri))
     }
     val fallbackBg = if (isCurrent) {
         MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
@@ -185,7 +186,7 @@ internal fun WearTrackCover(
             AsyncImage(
                 model = remember(context, artworkUri) {
                     ImageRequest.Builder(context)
-                        .data(artworkUri)
+                        .data(onlineCoverUrl(artworkUri) ?: artworkUri)
                         .size(96)
                         .crossfade(true)
                         .build()

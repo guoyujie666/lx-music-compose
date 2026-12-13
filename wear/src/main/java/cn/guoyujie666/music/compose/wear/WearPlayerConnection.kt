@@ -220,9 +220,7 @@ internal class WearPlayerConnection(private val context: Context) {
         val extras = sessionExtras
         val mode = extras.getString(WearPlaybackService.EXTRA_PLAY_MODE)?.let(::parseWearPlayMode)
             ?: inferPlayMode(player)
-        val audioOffload = if (extras.containsKey(WearPlaybackService.EXTRA_AUDIO_OFFLOAD)) {
-            extras.getBoolean(WearPlaybackService.EXTRA_AUDIO_OFFLOAD, true)
-        } else true
+        val audioOffload = extras.getBoolean(WearPlaybackService.EXTRA_AUDIO_OFFLOAD, false)
         val sleepState = when (extras.getString(WearPlaybackService.EXTRA_SLEEP_STATE)) {
             WearPlaybackService.SLEEP_COUNTING -> SleepTimerState.CountingDown(
                 extras.getLong(WearPlaybackService.EXTRA_SLEEP_REMAINING_SEC, 0L),
@@ -267,8 +265,8 @@ internal class WearPlayerConnection(private val context: Context) {
 private fun MediaItem.toWearTrack() = WearTrack(
     title = mediaMetadata.title?.toString().orEmpty(),
     artist = mediaMetadata.artist?.toString().orEmpty(),
-    artworkUri = mediaMetadata.artworkUri?.toString()
-        ?: localConfiguration?.uri?.toString()
-        ?: mediaId.takeIf { it.isNotBlank() },
+    artworkUri = mediaMetadata.artworkUri?.toString()?.takeIf(String::isNotBlank)
+        ?: localConfiguration?.uri?.toString()?.takeIf(::isLocalAudioReference)
+        ?: mediaId.takeIf(::isLocalAudioReference),
     mediaId = mediaId.takeIf { it.isNotBlank() },
 )

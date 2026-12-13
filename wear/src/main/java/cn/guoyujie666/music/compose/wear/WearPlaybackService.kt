@@ -48,7 +48,7 @@ class WearPlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
 
     private var playMode: WearPlayMode = WearPlayMode.ListLoop
-    private var audioOffloadEnabled: Boolean = true
+    private var audioOffloadEnabled: Boolean = false
     private var trackToken: Long = 1L
 
     override fun onCreate() {
@@ -57,7 +57,7 @@ class WearPlaybackService : MediaSessionService() {
         ongoingActivity = WearOngoingActivityHelper(applicationContext)
         val restored = stateStore.load()
         playMode = parseWearPlayMode(restored.playMode)
-        audioOffloadEnabled = restored.audioOffloadEnabled
+        audioOffloadEnabled = settingsController.isAudioOffloadEnabled()
 
         val notification = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId("wear_music_playback")
@@ -204,7 +204,9 @@ class WearPlaybackService : MediaSessionService() {
                             publishSessionExtras()
                         }
                         CMD_SET_AUDIO_OFFLOAD -> {
-                            applyAudioOffload(args.getBoolean(ARG_AUDIO_OFFLOAD, true))
+                            val enabled = args.getBoolean(ARG_AUDIO_OFFLOAD, false)
+                            if (settingsController.isAudioOffloadEnabled() != enabled) settingsController.setAudioOffload(enabled)
+                            applyAudioOffload(enabled)
                             persistCurrentState()
                             publishSessionExtras()
                         }
@@ -286,7 +288,6 @@ class WearPlaybackService : MediaSessionService() {
                 positionMs = player.currentPosition.coerceAtLeast(0L),
                 playMode = playMode.name,
                 playbackSpeed = player.playbackParameters.speed.coerceIn(0.5f, 2.0f),
-                audioOffloadEnabled = audioOffloadEnabled,
             ),
         )
         LxWearTileService.requestUpdate(applicationContext)

@@ -270,7 +270,7 @@ internal data class WearPlaybackState(
     val currentMediaId: String? = null,
     val playMode: WearPlayMode = WearPlayMode.ListLoop,
     val playbackSpeed: Float = 1f,
-    val audioOffloadEnabled: Boolean = true,
+    val audioOffloadEnabled: Boolean = false,
     val sleepTimer: SleepTimerState = SleepTimerState.Off,
     val sleepTimerDefaultMinutes: Int = 30,
     val sleepTimerFinishTrack: Boolean = false,
@@ -571,8 +571,6 @@ internal fun WearMusicApp(
                         onOpenDownloads = { open(DownloadsRoute) },
                         onOpenSettings = { open(SettingsHomeRoute) },
                         onOpenSync = { open(SyncHomeRoute) },
-                        onOpenComments = { openCommentsFor(currentTrackAsMusicInfo()) },
-                        onOpenLyricsSettings = { open(LyricsSettingsRoute) },
                         lyricsState = phase3State.lyrics,
                         positionProvider = if (isPhoneRemote) null else phase3Callbacks.watchPositionMs,
                         showNowPlaying = phase3State.openNowPlaying,
@@ -595,11 +593,6 @@ internal fun WearMusicApp(
                     PlayerOptionsScreen(
                         playback = displayPlayback,
                         onPlaybackAction = displayAction,
-                        onOpenQueue = { open(QueueRoute) },
-                        onOpenLibrary = { open(LocalLibraryRoute) },
-                        onOpenSeekSpeed = { open(SeekSpeedRoute) },
-                        onOpenSleepTimer = { open(SleepTimerRoute) },
-                        onOpenFilePicker = { open(FilePickerRoute()) },
                         isCurrentLoved = playlistState.isLoved(currentMusic?.id),
                         onToggleLoveCurrent = { currentMusic?.let(playlistCallbacks.onToggleLove) },
                         onAddCurrentToPlaylist = {
@@ -614,14 +607,10 @@ internal fun WearMusicApp(
                                 open(SongDetailRoute)
                             }
                         },
-                        onOpenPlaylists = { open(PlaylistListRoute) },
                         onOpenComments = { openCommentsFor(currentMusic) },
                         onOpenSourceSwitch = {
                             if (currentMusic != null) openSourceSwitchFor(currentMusic)
                         },
-                        onOpenUserApi = { open(UserApiRoute) },
-                        onOpenDownloads = { open(DownloadsRoute) },
-                        onOpenSettings = { open(SettingsHomeRoute) },
                     )
                 }
                 entry<PlayerVolumeRoute> {
@@ -1096,6 +1085,7 @@ internal fun WearMusicApp(
                         uiState = phase4State.settings,
                         activeUserApiName = phase3State.activeUserApiName,
                         onOpenPlaybackSettings = { open(PlaybackSettingsRoute) },
+                        onOpenLyricsSettings = { open(LyricsSettingsRoute) },
                         onOpenSourceSettings = { open(SourceSettingsRoute) },
                         onOpenAppearanceSettings = { open(AppearanceSettingsRoute) },
                         onOpenStorageSettings = { open(StorageSettingsRoute) },
@@ -1234,8 +1224,6 @@ internal fun WearTopLevelPager(
     onOpenDownloads: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenSync: () -> Unit = {},
-    onOpenComments: () -> Unit = {},
-    onOpenLyricsSettings: () -> Unit = {},
     lyricsState: WearLyricsUiState = WearLyricsUiState(),
     playbackTarget: PlaybackTarget = PlaybackTarget.Watch,
     playlistCount: Int = 2,
@@ -1289,8 +1277,6 @@ internal fun WearTopLevelPager(
                         positionProvider = positionProvider,
                         isVisible = pagerState.currentPage == page,
                         onPlaybackAction = onPlaybackAction,
-                        onOpenComments = onOpenComments,
-                        onOpenLyricsSettings = onOpenLyricsSettings,
                     )
                 }
             }

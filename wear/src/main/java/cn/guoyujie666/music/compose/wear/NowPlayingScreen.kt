@@ -52,7 +52,9 @@ internal fun NowPlayingScreen(
     onOpenVolume: () -> Unit,
     onOpenLibrary: () -> Unit,
 ) {
-    val artwork = rememberWearPlayerArtwork(playback.currentMediaId)
+    val artwork = rememberWearPlayerArtwork(
+        playback.currentTrack?.artworkUri ?: playback.currentMediaId?.takeIf(::isLocalAudioReference),
+    )
     val playerColors = rememberWearPlayerColors(artwork?.seed)
     val trackPosition = remember(playback.currentTrack, playback.positionMs, playback.durationMs) {
         val duration = playback.durationMs

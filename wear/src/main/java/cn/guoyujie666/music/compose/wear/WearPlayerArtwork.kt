@@ -29,6 +29,14 @@ import cn.guoyujie666.music.compose.playerappearance.PlayerArtwork
 import cn.guoyujie666.music.compose.playerappearance.createPlayerArtwork
 import cn.guoyujie666.music.compose.playerappearance.lxMaterialScheme
 import cn.guoyujie666.music.compose.playerappearance.lxSystemThemeSeed
+import coil3.imageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.size.Precision
+import coil3.size.Scale
+import coil3.toBitmap
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -43,24 +51,31 @@ private val watchThumbnailCache by lazy { LruCache<String, ImageBitmap>(48) }
 internal val LocalWearArtworkOverride = staticCompositionLocalOf<(String?) -> ImageBitmap?> { { null } }
 
 @Composable
-internal fun rememberWearPlayerArtwork(mediaId: String?): PlayerArtwork? {
+internal fun rememberWearPlayerArtwork(artworkUri: String?): PlayerArtwork? {
     val context = LocalContext.current
-    var artwork by remember(context, mediaId) { mutableStateOf(mediaId?.let(watchArtworkCache::get)) }
-    LaunchedEffect(context, mediaId) {
-        if (mediaId == null || artwork != null) return@LaunchedEffect
-        val uri = Uri.parse(mediaId)
-        if (uri.scheme != "content" || uri.authority != "media") return@LaunchedEffect
+    val key = remember(artworkUri) { onlineCoverUrl(artworkUri) ?: artworkUri?.takeIf(::isLocalAudioReference) }
+    var artwork by remember(context, key) { mutableStateOf(key?.let(watchArtworkCache::get)) }
+    LaunchedEffect(context, key) {
+        if (key == null || artwork != null) return@LaunchedEffect
         artwork = withContext(Dispatchers.IO) {
-            val original = loadLocalCover(context, uri, PLAYER_ARTWORK_SIZE) ?: return@withContext null
+            val local = isLocalAudioReference(key)
+            val original = if (local) {
+                loadLocalCover(context, localAudioUri(key), PLAYER_ARTWORK_SIZE) ?: return@withContext null
+            } else {
+                val request = ImageRequest.Builder(context).data(key).size(PLAYER_ARTWORK_SIZE)
+                    .scale(Scale.FIT).precision(Precision.EXACT).allowHardware(false).build()
+                val result = context.imageLoader.execute(request) as? SuccessResult ?: return@withContext null
+                result.image.toBitmap()
+            }
             try {
                 withContext(Dispatchers.Default) {
                     val coroutine = currentCoroutineContext()
                     createPlayerArtwork(original, blurSigma = 4f) { coroutine.ensureActive() }
                 }
             } finally {
-                original.recycle()
+                if (local) original.recycle() // Coil retains ownership of its decoded images.
             }
-        }?.also { watchArtworkCache.put(mediaId, it) }
+        }?.also { watchArtworkCache.put(key, it) }
     }
     return artwork
 }
@@ -70,22 +85,21 @@ internal fun rememberWearTrackThumbnail(artworkUri: String?): ImageBitmap? {
     val override = LocalWearArtworkOverride.current(artworkUri)
     if (override != null) return override
     val context = LocalContext.current
-    val isLocalMedia = remember(artworkUri) {
-        val parsed = artworkUri?.let(Uri::parse)
-        parsed?.scheme == "content" && parsed.authority == "media"
-    }
+    val isLocalMedia = artworkUri != null && isLocalAudioReference(artworkUri)
     var thumbnail by remember(context, artworkUri) {
         mutableStateOf(if (isLocalMedia && artworkUri != null) watchThumbnailCache.get(artworkUri) else null)
     }
     LaunchedEffect(context, artworkUri, isLocalMedia) {
         if (!isLocalMedia || artworkUri == null || thumbnail != null) return@LaunchedEffect
-        val uri = Uri.parse(artworkUri)
+        val uri = localAudioUri(artworkUri)
         thumbnail = withContext(Dispatchers.IO) {
             loadLocalCover(context, uri, TRACK_THUMBNAIL_SIZE)?.asImageBitmap()
         }?.also { watchThumbnailCache.put(artworkUri, it) }
     }
     return thumbnail
 }
+
+internal fun localAudioUri(path: String): Uri = if (path.startsWith('/')) Uri.fromFile(File(path)) else Uri.parse(path)
 
 private fun loadLocalCover(context: Context, uri: Uri, targetSize: Int): Bitmap? {
     val embedded = runCatching {

@@ -9,6 +9,20 @@ class LrcParserRegressionTest {
     private val parser = LrcParser()
 
     @Test
+    fun shortTimeTagsAlignAcrossAllLyricTracks() {
+        val lines = parser.parse(
+            lrc = "[00:01.5]A\n[00:02.32]B\n[00:03.005]C\n[01:00]D",
+            tLrc = "[00:01.05]Translated",
+            rLrc = "[00:01.5]Romanized",
+            lxLrc = "[00:01.050]<0,150>A",
+        ).lines
+        assertEquals(listOf(1050L, 2320L, 3005L, 60000L), lines.map { it.timeMs })
+        assertEquals("Translated", lines.first().translation)
+        assertEquals("Romanized", lines.first().romaji)
+        assertEquals("A", lines.first().words?.single()?.text)
+    }
+
+    @Test
     fun timedMetadataBeforeLyricsKeepsLineAndRoleIndicesAligned() {
         val parsed = parser.fromLyricInfo(LyricInfo(
             lyric = "[00:00.00][id:test]\n[00:01.00]正常歌词"

@@ -1,4 +1,5 @@
 name: Android CI
+run-name: Android CI
 
 # 默认只做 CI：构建 + 校验签名 + 按架构逐个上传 artifact。
 # GitHub Release 不会自动创建，必须手动勾选发布开关。
@@ -151,11 +152,10 @@ jobs:
           if [ "$found" -eq 0 ]; then echo "::error::没有产出任何 APK"; exit 1; fi
           exit "$failed"
 
-      # 按架构把 APK 收进 dist/ 并统一命名，供下面逐个上传与 Release 附件使用。
+      # 包名只区分设备和架构；标签和提交号可在 Actions 运行详情中查看。
       - name: Collect packages per ABI
         run: |
-          set -uo pipefail
-          ref="${GITHUB_REF_NAME}"
+          set -euo pipefail
           mkdir -p dist
           collect() {
             local src="$1" dst="$2"
@@ -167,9 +167,9 @@ jobs:
             echo "$(basename "$dst")  $(du -h "$dst" | cut -f1)"
           }
           for abi in arm64-v8a armeabi-v7a x86 x86_64 universal; do
-            collect "app/build/outputs/apk/release/app-$abi-release.apk" "dist/lx-music-compose-$ref-$abi.apk"
+            collect "app/build/outputs/apk/release/app-$abi-release.apk" "dist/LX-Phone-$abi.apk"
           done
-          collect "wear/build/outputs/apk/release/wear-release.apk" "dist/lx-music-compose-$ref-wear.apk"
+          collect "wear/build/outputs/apk/release/wear-release.apk" "dist/LX-Wear.apk"
           echo "::group::dist"
           ls -lh dist
           echo "::endgroup::"
@@ -182,48 +182,48 @@ jobs:
       - name: Upload arm64-v8a
         uses: actions/upload-artifact@v4
         with:
-          name: lx-music-compose-${{ github.ref_name }}-arm64-v8a
-          path: dist/lx-music-compose-${{ github.ref_name }}-arm64-v8a.apk
+          name: LX-Phone-arm64-v8a
+          path: dist/LX-Phone-arm64-v8a.apk
           if-no-files-found: ignore
           retention-days: 14
 
       - name: Upload armeabi-v7a
         uses: actions/upload-artifact@v4
         with:
-          name: lx-music-compose-${{ github.ref_name }}-armeabi-v7a
-          path: dist/lx-music-compose-${{ github.ref_name }}-armeabi-v7a.apk
+          name: LX-Phone-armeabi-v7a
+          path: dist/LX-Phone-armeabi-v7a.apk
           if-no-files-found: ignore
           retention-days: 14
 
       - name: Upload x86
         uses: actions/upload-artifact@v4
         with:
-          name: lx-music-compose-${{ github.ref_name }}-x86
-          path: dist/lx-music-compose-${{ github.ref_name }}-x86.apk
+          name: LX-Phone-x86
+          path: dist/LX-Phone-x86.apk
           if-no-files-found: ignore
           retention-days: 14
 
       - name: Upload x86_64
         uses: actions/upload-artifact@v4
         with:
-          name: lx-music-compose-${{ github.ref_name }}-x86_64
-          path: dist/lx-music-compose-${{ github.ref_name }}-x86_64.apk
+          name: LX-Phone-x86_64
+          path: dist/LX-Phone-x86_64.apk
           if-no-files-found: ignore
           retention-days: 14
 
       - name: Upload universal
         uses: actions/upload-artifact@v4
         with:
-          name: lx-music-compose-${{ github.ref_name }}-universal
-          path: dist/lx-music-compose-${{ github.ref_name }}-universal.apk
+          name: LX-Phone-universal
+          path: dist/LX-Phone-universal.apk
           if-no-files-found: ignore
           retention-days: 14
 
       - name: Upload wear
         uses: actions/upload-artifact@v4
         with:
-          name: lx-music-compose-${{ github.ref_name }}-wear
-          path: dist/lx-music-compose-${{ github.ref_name }}-wear.apk
+          name: LX-Wear
+          path: dist/LX-Wear.apk
           if-no-files-found: ignore
           retention-days: 14
 

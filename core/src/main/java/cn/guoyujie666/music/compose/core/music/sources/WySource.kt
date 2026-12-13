@@ -76,7 +76,7 @@ class WySource @Inject constructor() : MusicSource {
     }
 
     /** POST to EAPI batch endpoint. `dataAsJson` must be valid JSON string. */
-    private fun eapiPost(apiPath: String, dataAsJson: String): String {
+    private fun eapiPost(apiPath: String, dataAsJson: String, cookie: String? = null): String {
         val params = eapi(apiPath, dataAsJson)
         val body = "params=${URLEncoder.encode(params, "UTF-8")}"
         val conn = (URL("https://interface3.music.163.com/eapi/batch").openConnection() as HttpURLConnection).apply {
@@ -86,9 +86,14 @@ class WySource @Inject constructor() : MusicSource {
             setRequestProperty("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36")
             setRequestProperty("Origin", "https://music.163.com")
             setRequestProperty("Referer", "https://music.163.com/")
-            outputStream.write(body.toByteArray())
+            if (cookie != null) setRequestProperty("Cookie", cookie)
         }
-        return conn.inputStream.bufferedReader().readText().also { conn.disconnect() }
+        return try {
+            conn.outputStream.use { it.write(body.toByteArray()) }
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
     }
 
     // ── WeAPI encryption (ported from wy/utils/crypto.js weapi()) ──
@@ -199,35 +204,32 @@ class WySource @Inject constructor() : MusicSource {
                 put("total", JsonPrimitive(page == 1))
                 put("limit", JsonPrimitive(limit))
             })
-            val resp = eapiPost("/api/search/song/list/page", reqJson)
-            val obj = json.parseToJsonElement(resp).jsonObject
-            val resources = obj["data"]?.jsonObject?.get("resources")?.jsonArray
-            if (obj["code"]?.jsonPrimitive?.content?.toIntOrNull() == 200 && resources != null) {
-                val list = resources.mapNotNull { res ->
-                    val r = res.jsonObject
-                    val base = r["baseInfo"]?.jsonObject?.get("simpleSongData")?.jsonObject ?: return@mapNotNull null
-                    val id = r["resourceId"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                    val name = base["name"]?.jsonPrimitive?.content ?: ""
-                    val ar = base["ar"]?.jsonArray
-                    val singer = ar?.joinToString("/") { it.jsonObject["name"]?.jsonPrimitive?.content ?: "" } ?: ""
-                    val al = base["al"]?.jsonObject
-                    val dur = base["dt"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
-                    MusicInfo("wy_$id", name, singer, "wy",
-                        if (dur > 0) "${dur / 60000}:${((dur % 60000) / 1000).toString().padStart(2, '0')}" else null,
-                        MusicInfoMetaOnline(songId = id,
-                            albumName = al?.get("name")?.jsonPrimitive?.content ?: "",
-                            albumId = al?.get("id")?.jsonPrimitive?.content ?: "",
-                            picUrl = al?.searchText("picUrl").searchCover(),
-                            qualitys = parseWyQuality(base)))
-                }
-                return@runCatching SearchResult(list, obj["data"]?.jsonObject?.searchText("totalCount")?.toIntOrNull() ?: list.size, page, limit)
-            }
+            val resp = eapiPost("/api/search/song/page", reqJson)
+            parseEapiSearch(resp, page, limit)?.let { return@runCatching it }
         } catch (_: Exception) { /* fall through to public API */ }
 
         // Fallback: public API (no quality, but reliable)
         val body = httpPost("https://music.163.com/api/search/get",
             "s=${URLEncoder.encode(keyword, "UTF-8")}&type=1&offset=$offset&limit=$limit&total=true")
         parsePublicSearch(body, page, limit)
+    }
+
+    /** A successful EAPI envelope may contain no usable rows. Let the public API retry it. */
+    internal fun parseEapiSearch(body: String, page: Int, limit: Int): SearchResult? {
+        val obj = json.parseToJsonElement(body).jsonObject
+        if (obj.searchText("code") != "200") return null
+        val data = obj["data"] as? JsonObject ?: return null
+        val resources = data["resources"] as? JsonArray ?: return null
+        val songs = resources.mapNotNull { row ->
+            val resource = row as? JsonObject ?: return@mapNotNull null
+            val base = resource["baseInfo"] as? JsonObject ?: return@mapNotNull null
+            val song = base["simpleSongData"] as? JsonObject ?: base
+            val id = song.searchText("id") ?: resource.searchText("resourceId") ?: return@mapNotNull null
+            if (song.searchText("name") == null) return@mapNotNull null
+            runCatching { parseWYSong(song, id) }.getOrNull()
+        }
+        if (songs.isEmpty()) return null
+        return SearchResult(songs, data.searchText("totalCount")?.toIntOrNull() ?: songs.size, page, limit)
     }
 
     internal fun parsePublicSearch(body: String, page: Int, limit: Int): SearchResult {
@@ -311,8 +313,7 @@ class WySource @Inject constructor() : MusicSource {
         // Path 1: EAPI playlist detail
         try {
             android.util.Log.e(TAG, "trying EAPI playlist detail...")
-            val plReq = """{"id":$topId,"n":100000,"p":1}"""
-            val plResp = eapiPost("/api/v3/playlist/detail", plReq)
+            val plResp = requestPlaylist(topId)
             android.util.Log.e(TAG, "EAPI playlist resp len=${plResp.length}, first 200=${plResp.take(200)}")
             val plObj = json.parseToJsonElement(plResp).jsonObject
             val code = plObj["code"]?.jsonPrimitive?.content
@@ -526,12 +527,23 @@ class WySource @Inject constructor() : MusicSource {
                 source = "wy")
         }
     }
+    internal fun playlistParams(listId: String): JsonObject {
+        val id = parseWYListId(listId).toLongOrNull()
+        require(id != null && id > 0) { "Invalid NetEase playlist ID" }
+        return buildJsonObject {
+            put("id", id)
+            put("n", 100000)
+            put("s", 8)
+        }
+    }
+
+    private fun requestPlaylist(listId: String): String =
+        eapiPost("/api/v3/playlist/detail", playlistParams(listId).toString(), cookie = "MUSIC_U=")
+
     // Song list detail via EAPI (returns ALL tracks with quality).
     override suspend fun getSongListDetail(listId: String, page: Int, limit: Int): Result<SongListDetailResult> = runCatching {
-        val id = parseWYListId(listId)
         // 1. Get playlist info + trackIds via EAPI
-        val plReq = """{"id":$id,"n":100000,"p":1}"""
-        val plResp = eapiPost("/api/v3/playlist/detail", plReq)
+        val plResp = requestPlaylist(listId)
         val plObj = json.parseToJsonElement(plResp).jsonObject
         if (plObj["code"]?.jsonPrimitive?.content?.toIntOrNull() != 200) return@runCatching SongListDetailResult()
         val pl = plObj["playlist"]?.jsonObject ?: return@runCatching SongListDetailResult()
@@ -576,7 +588,7 @@ class WySource @Inject constructor() : MusicSource {
     }
 
     /** Parse song from either playlist track (ar/al/dt) or song detail (artists/album/duration). */
-    private fun parseWYSong(item: JsonObject): MusicInfo {
+    private fun parseWYSong(item: JsonObject, id: String = item.searchText("id").orEmpty()): MusicInfo {
         // Safe accessors — handle JsonNull properly (JsonNull is not Kotlin null!)
         fun JsonElement?.str() = this?.takeIf { it !is JsonNull }?.jsonPrimitive?.content
         fun JsonElement?.arr() = this?.takeIf { it !is JsonNull }?.jsonArray
@@ -587,7 +599,6 @@ class WySource @Inject constructor() : MusicSource {
         fun JsonObject.o(k: String) = get(k).obj()
         fun JsonObject.i(k: String) = get(k).int()
 
-        val id = item.s("id") ?: ""
         val durMs = item.i("dt").let { if (it > 0) it else item.i("duration") }
         val artists = item.a("ar") ?: item.a("artists")
         val singer = artists?.joinToString("/") { it.obj()?.s("name") ?: "" } ?: ""
@@ -597,7 +608,7 @@ class WySource @Inject constructor() : MusicSource {
             MusicInfoMetaOnline(songId = id,
                 albumName = al?.s("name") ?: "",
                 albumId = al?.s("id") ?: "",
-                picUrl = al?.s("picUrl"),
+                picUrl = al?.s("picUrl").searchCover(),
                 qualitys = parseWyQuality(item)))
     }
 

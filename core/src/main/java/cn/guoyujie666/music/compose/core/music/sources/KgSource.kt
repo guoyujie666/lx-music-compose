@@ -48,15 +48,23 @@ class KgSource @Inject constructor() : MusicSource {
         val obj = json.parseToJsonElement(body).jsonObject
         check(obj.searchText("error_code") == "0") { "Kugou search failed" }
         val data = obj["data"] as? JsonObject
-        val list = (data?.get("lists") as? JsonArray).orEmpty().mapNotNull { row ->
-            val item = row as? JsonObject ?: return@mapNotNull null
+        val seen = mutableSetOf<Pair<String, String>>()
+        val usedIds = mutableSetOf<String>()
+        val rows = (data?.get("lists") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        val list = rows.flatMap { parent ->
+            listOf(parent) + (parent["Grp"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        }.mapNotNull { item ->
             val hash = item.searchText("FileHash") ?: return@mapNotNull null
             val mixId = item.searchText("MixSongID", "ID")
             val id = item.searchText("Audioid", "AudioID")?.takeUnless { it == "0" } ?: mixId ?: hash
             val dur = item.searchText("Duration")?.toIntOrNull() ?: 0
             val name = item.searchText("OriSongName", "SongName") ?: return@mapNotNull null
-            val singer = item.searchText("SingerName").orEmpty()
-            MusicInfo("kg_$id", name, singer, "kg",
+            if (!seen.add(id to hash.uppercase())) return@mapNotNull null
+            // Preserve the original media ID unless a different recording shares this Audioid.
+            val mediaId = if (usedIds.add(id)) "kg_$id" else "kg_${id}_$hash"
+            val singer = item.searchText("SingerName") ?: (item["Singers"] as? JsonArray).orEmpty()
+                .mapNotNull { (it as? JsonObject)?.searchText("name") }.joinToString("/")
+            MusicInfo(mediaId, name, singer, "kg",
                 interval = if (dur > 0) "${dur / 60}:${(dur % 60).toString().padStart(2, '0')}" else null,
                 meta = MusicInfoMetaOnline(songId = hash, picUrl = cover(item),
                     albumName = item.searchText("AlbumName").orEmpty(),

@@ -502,24 +502,21 @@ internal class WearSyncController @Inject constructor(
     }
 
     private fun applySyncBundleLocally(bundle: SyncBundlePayload) {
-        val overwrite = bundle.strategy == SyncMergeStrategy.Overwrite
-        if (overwrite) {
-            songListManager.setSongs(ListIds.DEFAULT, bundle.defaultList)
-            songListManager.setSongs(ListIds.LOVE, bundle.loveList)
-        } else {
-            bundle.defaultList.forEach { songListManager.addSong(ListIds.DEFAULT, it) }
-            bundle.loveList.forEach { songListManager.addSong(ListIds.LOVE, it) }
+        fun applySongs(id: String, incoming: List<MusicInfo>) {
+            val local = songListManager.getSongs(id)
+            val ordered = songsInPhoneOrder(incoming, local, bundle.strategy)
+            if (local != ordered) songListManager.setSongs(id, ordered)
         }
+        applySongs(ListIds.DEFAULT, bundle.defaultList)
+        applySongs(ListIds.LOVE, bundle.loveList)
         bundle.userLists.forEach { meta ->
+            if (meta.id.isBlank() || meta.id == ListIds.DEFAULT || meta.id == ListIds.LOVE) return@forEach
             val songs = bundle.userListSongs[meta.id].orEmpty()
             val exists = songListManager.lists.value.any { it.id == meta.id }
             if (!exists) {
-                songListManager.importList(meta.id, meta.name, songs)
-            } else if (overwrite) {
-                songListManager.setSongs(meta.id, songs)
-            } else {
-                songs.forEach { songListManager.addSong(meta.id, it) }
+                songListManager.importList(meta.id, meta.name, emptyList())
             }
+            applySongs(meta.id, songs)
         }
         bundle.customScripts.forEach { script ->
             if (userApiManager.apiList.value.none { it.id == script.info.id }) {

@@ -13,6 +13,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Storage
@@ -62,6 +63,7 @@ internal fun WearSettingsHomeScreen(
     uiState: WearSettingsUiState,
     activeUserApiName: String?,
     onOpenPlaybackSettings: () -> Unit,
+    onOpenLyricsSettings: () -> Unit,
     onOpenSourceSettings: () -> Unit,
     onOpenAppearanceSettings: () -> Unit,
     onOpenStorageSettings: () -> Unit,
@@ -102,6 +104,17 @@ internal fun WearSettingsHomeScreen(
                     icon = { Icon(Icons.Rounded.PlayCircle, contentDescription = null) },
                     label = { Text(stringResource(R.string.settings_playback), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = { Text(stringResource(qualityLabelRes(uiState.playQuality)), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            item {
+                FilledTonalButton(
+                    onClick = onOpenLyricsSettings,
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    icon = { Icon(Icons.Rounded.Lyrics, contentDescription = null) },
+                    label = { Text(stringResource(R.string.lyrics_settings_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
             }
             item {

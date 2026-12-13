@@ -40,7 +40,6 @@ internal data class PersistedWearPlaybackState(
     val positionMs: Long = 0L,
     val playMode: String = WearPlayMode.ListLoop.name,
     val playbackSpeed: Float = 1f,
-    val audioOffloadEnabled: Boolean = true,
 )
 
 internal class WearPlaybackStateStore(context: Context) {

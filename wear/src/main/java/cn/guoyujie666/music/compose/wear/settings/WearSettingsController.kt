@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 
 internal data class WearSettingsUiState(
     val playQuality: Quality = KnownQualities._128K,
-    val audioOffloadEnabled: Boolean = true,
+    val audioOffloadEnabled: Boolean = false,
     val startupAutoPlay: Boolean = false,
     val savePlayTime: Boolean = true,
     val autoSkipFailedTrack: Boolean = true,
@@ -48,6 +48,7 @@ internal class WearSettingsController @Inject constructor(
 
     private val _uiState = MutableStateFlow(
         WearSettingsUiState(
+            audioOffloadEnabled = isAudioOffloadEnabled(),
             autoSkipFailedTrack = prefs.getBoolean(KEY_AUTO_SKIP_FAILED, true),
             cacheLimitMb = cacheManager.cacheLimitMb(),
             versionName = appVersion,
@@ -85,7 +86,11 @@ internal class WearSettingsController @Inject constructor(
         updateCoreSetting { it.copy(playQuality = quality) }
     }
 
+    // Legacy queue snapshots encoded true even when the user never opted in.
+    fun isAudioOffloadEnabled(): Boolean = prefs.getBoolean("audio_offload_opt_in", false)
+
     fun setAudioOffload(enabled: Boolean) {
+        prefs.edit().putBoolean("audio_offload_opt_in", enabled).apply()
         _uiState.update { it.copy(audioOffloadEnabled = enabled) }
         updateCoreSetting { it.copy(isEnableAudioOffload = enabled) }
     }
