@@ -74,6 +74,7 @@ import cn.guoyujie666.music.compose.ui.desktoplyric.DesktopLyricStatus
 import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
 import cn.guoyujie666.music.compose.ui.home.viewmodel.SettingsViewModel
 import cn.guoyujie666.music.compose.ui.i18n.t
+import cn.guoyujie666.music.compose.ui.navigation.LocalNavigator
 import cn.guoyujie666.music.compose.ui.navigation.Navigator
 import cn.guoyujie666.music.compose.ui.navigation.SettingsDetailRoute
 import cn.guoyujie666.music.compose.wearsync.PhoneWearSyncViewModel
@@ -127,6 +128,10 @@ fun SettingsTab(navigator: Navigator, modifier: Modifier = Modifier) {
 
 @Composable
 fun SettingsCategoryDetail(category: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    if (category == "libraries") {
+        OpenSourceLibrariesScreen(onBack = onBack, modifier = modifier)
+        return
+    }
     val viewModel: SettingsViewModel = hiltViewModel()
     // Restore the former watch settings route on the combined sync page.
     val route = if (category == "wear") "sync" else category
@@ -589,6 +594,7 @@ private fun OtherSettings(viewModel: SettingsViewModel) {
 
 @Composable
 private fun AboutSettings() {
+    val navigator = LocalNavigator.current
     val context = LocalContext.current
     Column(
         Modifier.fillMaxWidth().padding(top = 44.dp, bottom = 40.dp),
@@ -613,7 +619,7 @@ private fun AboutSettings() {
         action("项目仓库", "guoyujie666/lx-music-compose") { openUrl(context, repository) }
         action("检查更新", "查看是否有新版本") { openUrl(context, "$repository/releases") }
         action("查看贡献者信息") { openUrl(context, "$repository/graphs/contributors") }
-        action("查看使用的开源库") { openUrl(context, "$repository/network/dependencies") }
+        action("开源库", "第三方依赖与开源许可证") { navigator.push(SettingsDetailRoute("libraries")) }
     }
 }
 

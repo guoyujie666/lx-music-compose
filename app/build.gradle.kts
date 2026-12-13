@@ -4,6 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
     id("com.google.dagger.hilt.android")
+    id("com.mikepenz.aboutlibraries.plugin.android") version "15.3.0"
 }
 
 // 签名材料由根项目的自适应逻辑统一解析，见根目录 build.gradle.kts
