@@ -1,17 +1,19 @@
 package cn.guoyujie666.music.compose.wearsync
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
-import java.net.HttpURLConnection
 import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
-import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
 import kotlinx.coroutines.CoroutineScope
@@ -28,7 +30,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Lightweight zero-GMS LAN HTTP/JSON server hosted on the phone companion app.
- * Authenticates every request with a 6-digit one-time pairing code header (`X-LX-Pair-Code`).
+ * Authenticates each request with the current 6-digit pairing code (`X-LX-Pair-Code`).
  */
 class LanCompanionServer(
     private val handler: WearSyncServerHandler,
@@ -47,7 +49,8 @@ class LanCompanionServer(
         get() = serverSocket?.localPort ?: 0
 
     fun regeneratePairingCode(): String {
-        val next = WearSyncCodec.generatePairingCode()
+        var next = WearSyncCodec.generatePairingCode()
+        while (next == pairingCode) next = WearSyncCodec.generatePairingCode()
         pairingCode = next
         return next
     }
@@ -59,7 +62,15 @@ class LanCompanionServer(
         acceptJob = scope.launch {
             while (isActive && !socket.isClosed) {
                 val client = runCatching { socket.accept() }.getOrNull() ?: break
-                launch { handleClient(client) }
+                launch {
+                    try {
+                        handleClient(client)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // A disconnected client must not cancel the accept loop.
+                    }
+                }
             }
         }
         socket.localPort
@@ -163,29 +174,6 @@ class LanCompanionServer(
         }
     }
 
-    private fun readLineAscii(input: BufferedInputStream): String? {
-        val out = ByteArrayOutputStream(128)
-        while (true) {
-            val b = input.read()
-            if (b == -1) return if (out.size() == 0) null else out.toString(Charsets.UTF_8.name())
-            if (b == '\n'.code) break
-            if (b != '\r'.code) out.write(b)
-            if (out.size() > 8192) break
-        }
-        return out.toString(Charsets.UTF_8.name())
-    }
-
-    private fun readExactBytes(input: BufferedInputStream, length: Int): ByteArray {
-        val buf = ByteArray(length)
-        var offset = 0
-        while (offset < length) {
-            val read = input.read(buf, offset, length - offset)
-            if (read <= 0) break
-            offset += read
-        }
-        return if (offset == length) buf else buf.copyOf(offset)
-    }
-
     private fun writeResponse(output: OutputStream, status: Int, jsonBody: String) {
         val reason = when (status) {
             200 -> "OK"
@@ -229,6 +217,26 @@ class LanCompanionServer(
     }
 }
 
+private fun readLineAscii(input: BufferedInputStream): String? {
+    val out = ByteArrayOutputStream(128)
+    while (out.size() <= 8192) {
+        when (val b = input.read()) {
+            -1 -> return null
+            '\n'.code -> return out.toString(Charsets.UTF_8.name())
+            '\r'.code -> Unit
+            else -> out.write(b)
+        }
+    }
+    error("Invalid LAN header")
+}
+
+private fun readExactBytes(input: BufferedInputStream, length: Int): ByteArray =
+    ByteArray(length).also { java.io.DataInputStream(input).readFully(it) }
+
+internal fun InetAddress.isLanAddress(): Boolean = !isAnyLocalAddress && !isMulticastAddress &&
+    (isSiteLocalAddress || isLinkLocalAddress || isLoopbackAddress ||
+        (address.size == 16 && (address[0].toInt() and 0xfe) == 0xfc))
+
 /**
  * Watch-side zero-GMS LAN HTTP client connecting to a paired phone's [LanCompanionServer].
  */
@@ -236,6 +244,7 @@ class LanSyncClient(
     private val hostProvider: () -> String,
     private val portProvider: () -> Int,
     private val pairingCodeProvider: () -> String,
+    private val context: Context? = null,
 ) : WearPeerTransport {
 
     override val kind: WearTransportKind = WearTransportKind.Lan
@@ -318,31 +327,48 @@ class LanSyncClient(
             require(host.isNotEmpty() && port in 1..65535) { "LAN peer not configured" }
             require(WearSyncCodec.isValidPairingCode(code)) { "Invalid 6-digit pairing code" }
 
-            val url = URL("http://$host:$port$path")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = 5_000
-                readTimeout = 15_000
-                setRequestProperty(LanCompanionServer.HEADER_PAIR_CODE, code)
-                setRequestProperty("Accept", "application/json")
-                if (body != null) {
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            // Wear's default network can be a Bluetooth proxy. Keep the phone's HTTP/1.1
+            // protocol on a local socket, without enabling app-wide cleartext traffic.
+            val manager = context?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            @Suppress("DEPRECATION")
+            val wifi = manager?.let { connectivity ->
+                connectivity.allNetworks.firstOrNull { network ->
+                    connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
                 }
             }
-            try {
-                if (body != null) {
-                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val addresses = wifi?.getAllByName(host) ?: InetAddress.getAllByName(host)
+            val address = addresses.filter { it.isLanAddress() }.minByOrNull { if (it is Inet4Address) 0 else 1 }
+                ?: error("请输入手机的局域网地址")
+            val literal = if (address is Inet4Address) address.hostAddress else "[${address.hostAddress}]"
+            val bytes = body?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
+            val header = buildString {
+                append("$method $path HTTP/1.1\r\nHost: $literal:$port\r\n")
+                append("${LanCompanionServer.HEADER_PAIR_CODE}: $code\r\n")
+                append("Content-Type: application/json; charset=utf-8\r\n")
+                append("Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n")
+            }
+            (wifi?.socketFactory?.createSocket() ?: Socket()).use { socket ->
+                socket.connect(InetSocketAddress(address, port), 5_000)
+                socket.soTimeout = 15_000
+                val output = socket.getOutputStream()
+                output.write(header.toByteArray(Charsets.US_ASCII))
+                output.write(bytes)
+                output.flush()
+                val input = BufferedInputStream(socket.getInputStream())
+                val status = readLineAscii(input)?.split(' ')?.getOrNull(1)?.toIntOrNull()
+                    ?: error("手机未返回有效响应")
+                if (status == 401) error("配对码不正确，请查看手机当前配对码")
+                check(status == 200) { "HTTP $status" }
+                var length = -1
+                while (true) {
+                    val line = readLineAscii(input) ?: error("Incomplete LAN response")
+                    if (line.isEmpty()) break
+                    if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                        length = line.substringAfter(':').trim().toInt()
+                    }
                 }
-                val status = conn.responseCode
-                val stream = if (status in 200..299) conn.inputStream else conn.errorStream
-                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                if (status !in 200..299) {
-                    throw IllegalStateException("HTTP $status: $text")
-                }
-                parse(text)
-            } finally {
-                conn.disconnect()
+                check(length in 0..64 * 1024 * 1024) { "无效或过大的手机响应" }
+                parse(readExactBytes(input, length).toString(Charsets.UTF_8))
             }
         }
     }
@@ -435,9 +461,11 @@ fun findLocalIpv4Address(): String {
     return runCatching {
         NetworkInterface.getNetworkInterfaces().toList()
             .asSequence()
-            .filter { it.isUp && !it.isLoopback }
+            .filter { it.isUp && !it.isLoopback && !it.isPointToPoint }
+            .sortedBy { if (it.name.startsWith("wlan") || it.name.startsWith("wifi")) 0 else 1 }
             .flatMap { it.inetAddresses.toList().asSequence() }
             .filterIsInstance<Inet4Address>()
+            .filter { it.isSiteLocalAddress || it.isLinkLocalAddress }
             .mapNotNull { it.hostAddress }
             .firstOrNull { !it.startsWith("127.") }
             ?: "127.0.0.1"

@@ -1,5 +1,6 @@
 package cn.guoyujie666.music.compose.wear.lyrics
 
+import android.os.SystemClock
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,22 +16,32 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.LongState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
@@ -55,6 +66,8 @@ import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearPlaybackAction
 import cn.guoyujie666.music.compose.wear.WearPlaybackState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 @Composable
 internal fun WearLyricsScreen(
@@ -63,6 +76,8 @@ internal fun WearLyricsScreen(
     onPlaybackAction: ((WearPlaybackAction) -> Unit)?,
     onOpenComments: () -> Unit,
     onOpenLyricsSettings: () -> Unit,
+    positionProvider: (() -> Long?)? = null,
+    isVisible: Boolean = true,
 ) {
     val lines = lyricsState.parsed?.lines.orEmpty()
     val settings = lyricsState.settings
@@ -98,18 +113,56 @@ internal fun WearLyricsScreen(
 
     val listState = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
-    val offset = lyricsState.parsed?.offset ?: 0L
-    val effectivePos = (playback.positionMs + offset).coerceAtLeast(0L)
-    val activeLineIndex = remember(lines, effectivePos) {
-        if (lines.isEmpty()) -1 else LyricHighlightTiming.lineIndexAt(lines, effectivePos)
+    val clock = remember(playback.currentTrack.mediaId, lyricsState.songId, lines) {
+        mutableLongStateOf(playback.positionMs)
+    }
+    // LrcParser already includes the file offset in line.timeMs, including seek targets.
+    val activeLineIndex by remember(clock, lines) {
+        derivedStateOf { if (lines.isEmpty()) -1 else LyricHighlightTiming.lineIndexAt(lines, clock.longValue) }
+    }
+    val hasActiveWords = settings.wordHighlight && !lines.getOrNull(activeLineIndex)?.words.isNullOrEmpty()
+    val latestProvider by rememberUpdatedState(positionProvider)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val anchor = remember(clock, playback.positionMs, playback.isPlaying, playback.playbackSpeed, playback.durationMs) {
+        WearLyricAnchor(playback.positionMs, SystemClock.elapsedRealtime(), playback.playbackSpeed, playback.durationMs)
+    }
+    LaunchedEffect(clock, anchor, playback.isPlaying, isVisible, lifecycle, hasActiveWords) {
+        if (!isVisible || lines.isEmpty()) return@LaunchedEffect
+        if (!playback.isPlaying) {
+            clock.longValue = anchor.positionMs
+            return@LaunchedEffect
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                clock.longValue = anchor.positionAt(SystemClock.elapsedRealtime(), latestProvider?.invoke())
+                delay(if (hasActiveWords) 34L else 100L)
+            }
+        }
     }
 
-    // Header occupies 2 items (title + quick actions), so lyric index maps to activeLineIndex + 2
-    LaunchedEffect(activeLineIndex, lines.size) {
-        if (activeLineIndex >= 0 && activeLineIndex < lines.size) {
-            runCatching {
-                listState.animateScrollToItem(activeLineIndex + 2)
+    // Only user input suspends following. Programmatic centering must not start its own timeout.
+    var browsing by remember(clock) { mutableStateOf(false) }
+    val scrollObserver = remember(clock) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y != 0f) browsing = true
+                return Offset.Zero
             }
+        }
+    }
+    if (browsing) {
+        val scrolling = listState.isScrollInProgress
+        LaunchedEffect(clock, scrolling) {
+            if (!scrolling) {
+                delay(5_000L)
+                browsing = false
+            }
+        }
+    }
+    LaunchedEffect(clock, activeLineIndex, browsing, isVisible) {
+        if (isVisible && !browsing && activeLineIndex >= 0) {
+            // The title and quick actions precede the lyrics.
+            listState.animateScrollToItem(activeLineIndex + 2)
         }
     }
 
@@ -121,7 +174,7 @@ internal fun WearLyricsScreen(
         TransformingLazyColumn(
             state = listState,
             contentPadding = padding,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().nestedScroll(scrollObserver),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -203,10 +256,13 @@ internal fun WearLyricsScreen(
                         WearLyricLineItem(
                             line = line,
                             isActive = isActive,
-                            elapsedInLineMs = (effectivePos - line.timeMs).coerceAtLeast(0L),
+                            clock = clock,
                             settings = settings,
                             onTap = if (settings.tapToSeek && onPlaybackAction != null) {
-                                { onPlaybackAction(WearPlaybackAction.SeekTo(line.timeMs)) }
+                                {
+                                    browsing = false
+                                    onPlaybackAction(WearPlaybackAction.SeekTo(line.timeMs.coerceAtLeast(0L)))
+                                }
                             } else null,
                             modifier = Modifier
                                 .transformedHeight(this, spec)
@@ -223,7 +279,7 @@ internal fun WearLyricsScreen(
 private fun WearLyricLineItem(
     line: LyricLine,
     isActive: Boolean,
-    elapsedInLineMs: Long,
+    clock: LongState,
     settings: WearLyricsSettings,
     onTap: (() -> Unit)?,
     modifier: Modifier = Modifier,
@@ -246,20 +302,12 @@ private fun WearLyricLineItem(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         if (isActive && settings.wordHighlight && !line.words.isNullOrEmpty()) {
-            val annotated = buildAnnotatedString {
-                for (word in line.words!!) {
-                    val frac = LyricHighlightTiming.fadeFractionAt(elapsedInLineMs, word.startTime, word.duration)
-                    val color = lerp(inactiveColor, activeColor, frac)
-                    withStyle(SpanStyle(color = color, fontWeight = FontWeight.SemiBold)) {
-                        append(word.text)
-                    }
-                }
-            }
-            Text(
-                text = annotated,
-                fontSize = settings.fontSize.mainSp.sp,
-                lineHeight = (settings.fontSize.mainSp + 4f).sp,
-                textAlign = TextAlign.Center,
+            WearWordLyricLine(
+                line = line,
+                clock = clock,
+                fontSize = settings.fontSize,
+                dimColor = inactiveColor,
+                activeColor = activeColor,
             )
         } else {
             Text(

@@ -28,6 +28,11 @@ internal class WearPlayerConnection(private val context: Context) {
     private var controller: MediaController? = null
     private var sessionExtras: Bundle = Bundle.EMPTY
 
+    // Read only on the main thread while the lyrics page is visible.
+    fun currentPositionMs(): Long? = controller?.takeIf {
+        it.isConnected && it.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM) && it.currentMediaItem != null
+    }?.currentPosition?.coerceAtLeast(0L)
+
     private val positionTicker = object : Runnable {
         override fun run() {
             val player = controller?.takeIf { it.isPlaying } ?: return

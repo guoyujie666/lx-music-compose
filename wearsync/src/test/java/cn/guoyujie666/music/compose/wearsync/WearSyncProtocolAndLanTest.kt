@@ -4,6 +4,7 @@ import cn.guoyujie666.music.compose.core.model.KnownSources
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.core.model.UserApiInfo
+import java.net.InetAddress
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -111,6 +112,9 @@ class WearSyncProtocolAndLanTest {
             // Wrong pairing code must be rejected with HTTP 401
             val badClient = LanSyncClient({ "127.0.0.1" }, { boundPort }, { "000000" })
             assertTrue(badClient.ping().isFailure)
+            val wrongCode = verifyWearPeer(WearTransportKind.Lan, BluetoothRfcommTransport(), badClient)
+            assertTrue(wrongCode.isFailure)
+            assertTrue(wrongCode.exceptionOrNull()?.message.orEmpty().contains("配对码"))
 
             // Valid 6-digit pairing code succeeds for all RPCs
             val client = LanSyncClient({ "127.0.0.1" }, { boundPort }, { "654321" })
@@ -145,6 +149,11 @@ class WearSyncProtocolAndLanTest {
             val transferred = client.fetchOfflineAudioChunks("off_1") { lastProgress = it }.getOrThrow()
             assertEquals(1f, lastProgress, 0.001f)
             assertArrayEquals(offlineAudio, transferred)
+
+            val nextCode = server.regeneratePairingCode()
+            assertTrue(client.ping().isFailure)
+            val paired = LanSyncClient({ "127.0.0.1" }, { boundPort }, { nextCode })
+            assertEquals("TestPhone", paired.ping().getOrThrow().deviceName)
         } finally {
             server.stop()
         }
@@ -159,5 +168,54 @@ class WearSyncProtocolAndLanTest {
 
         val forcedDl = selectActiveTransport(WearTransportKind.DataLayer, unavailableDl, fakeLan)
         assertNull(forcedDl)
+    }
+
+    @Test
+    fun autoUsesActualHandshakeAndForcedChannelsNeverFallBack(): Unit = runBlocking {
+        val attempted = mutableListOf<WearTransportKind>()
+        fun peer(channel: WearTransportKind, response: Result<PingResponse>) =
+            object : WearPeerTransport by BluetoothRfcommTransport() {
+                override val kind = channel
+                override suspend fun isAvailable() = true
+                override suspend fun ping(): Result<PingResponse> {
+                    attempted += channel
+                    return response
+                }
+            }
+        val dl = WearTransportKind.DataLayer
+        val lan = WearTransportKind.Lan
+        val valid = Result.success(PingResponse(true, "Phone"))
+        val phone = peer(lan, valid)
+        for (response in listOf(
+            Result.failure(IllegalStateException("No RPC listener")),
+            Result.success(PingResponse(false)),
+            Result.success(PingResponse(true, protocolVersion = PingResponse.PROTOCOL_VERSION + 1)),
+        )) {
+            val stale = peer(dl, response)
+            attempted.clear()
+            val verified = verifyWearPeer(WearTransportKind.Auto, stale, phone).getOrThrow()
+            assertEquals(phone, verified.transport)
+            assertEquals(listOf(dl, lan), attempted)
+            attempted.clear()
+            assertTrue(verifyWearPeer(dl, stale, phone).isFailure)
+            assertEquals(listOf(dl), attempted)
+        }
+        attempted.clear()
+        val ready = peer(dl, valid)
+        assertEquals(ready, verifyWearPeer(WearTransportKind.Auto, ready, phone).getOrThrow().transport)
+        assertEquals(listOf(dl), attempted)
+        attempted.clear()
+        assertEquals(phone, verifyWearPeer(lan, ready, phone).getOrThrow().transport)
+        assertEquals(listOf(lan), attempted)
+    }
+
+    @Test
+    fun lanPairingDoesNotSendCodesToPublicOrMulticastAddresses() {
+        for (address in listOf("192.168.1.3", "10.0.0.5", "172.16.1.10", "fd12::7", "fe80::3")) {
+            assertTrue(address, InetAddress.getByName(address).isLanAddress())
+        }
+        for (address in listOf("203.0.113.7", "0.0.0.0", "224.0.0.1", "2001:db8::3", "ff02::1")) {
+            assertFalse(address, InetAddress.getByName(address).isLanAddress())
+        }
     }
 }

@@ -18,6 +18,8 @@ import cn.guoyujie666.music.compose.core.music.SongListItem
 import cn.guoyujie666.music.compose.core.music.SongListTag
 import cn.guoyujie666.music.compose.core.music.TipSearchResult
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -92,24 +94,21 @@ class KwSource @Inject constructor() : MusicSource {
     private val objStrQuoteRegex = Regex("('(?=(,\\s*')))|('(?=:))|((?<=[:,]\\s{0,6})')|((?<=\\{)')|('(?=\\}))")
     private fun objStr2Json(str: String): String = str.replace(objStrQuoteRegex, "\"")
 
-    private fun parseMusic(item: kotlinx.serialization.json.JsonObject): MusicInfo {
-        val name = item["NAME"]?.jsonPrimitive?.content?.let { htmlDecode(it) }
-            ?: item["SONGNAME"]?.jsonPrimitive?.content?.let { htmlDecode(it) }
-            ?: item["name"]?.jsonPrimitive?.content ?: ""
-        val singer = item["ARTIST"]?.jsonPrimitive?.content?.let { fmtSinger(it) }
-            ?: item["artist"]?.jsonPrimitive?.content ?: ""
-        val rid = item["MUSICRID"]?.jsonPrimitive?.content?.removePrefix("MUSIC_")
-            ?: item["musicrid"]?.jsonPrimitive?.content?.removePrefix("MUSIC_") ?: ""
+    private fun parseMusic(item: JsonObject): MusicInfo? {
+        val name = htmlDecode(item.searchText("NAME", "SONGNAME", "name") ?: return null)
+        val singer = fmtSinger(htmlDecode(item.searchText("ARTIST", "artist").orEmpty()))
+        val rid = item.searchText("MUSICRID", "musicrid", "RID", "rid")
+            ?.removePrefix("MUSIC_")?.takeIf { it.isNotBlank() } ?: return null
         val dur = (item["DURATION"]?.jsonPrimitive?.content?.toIntOrNull()
             ?: item["duration"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0)
-        val album = item["ALBUM"]?.jsonPrimitive?.content?.let { htmlDecode(it) }
-            ?: item["album"]?.jsonPrimitive?.content?.let { htmlDecode(it) } ?: ""
-        val albumId = item["ALBUMID"]?.jsonPrimitive?.content
-            ?: item["albumid"]?.jsonPrimitive?.content ?: ""
-
-        val minfo = (item["N_MINFO"]?.jsonPrimitive?.content
-            ?: item["MINFO"]?.jsonPrimitive?.content
-            ?: item["n_minfo"]?.jsonPrimitive?.content ?: "")
+        val album = htmlDecode(item.searchText("ALBUM", "album").orEmpty())
+        val albumId = item.searchText("ALBUMID", "albumid").orEmpty()
+        val pic = item.searchText("pic", "albumpic").searchCover()
+            ?: item.searchText("web_albumpic_short")?.let { path ->
+                path.searchCover() ?: "https://img1.kuwo.cn/star/albumcover/" +
+                    path.trimStart('/').replaceFirst(Regex("^120/"), "500/")
+            }
+        val minfo = item.searchText("N_MINFO", "MINFO", "n_minfo").orEmpty()
         // Filter to standard bitrates only (skip mgg/mflac proprietary formats)
         val qualitys = mutableListOf<MusicQualityType>()
         Regex("level:(\\w+),bitrate:(\\d+),format:(\\w+),size:([\\w.]+)").findAll(minfo).forEach { m ->
@@ -125,24 +124,31 @@ class KwSource @Inject constructor() : MusicSource {
         return MusicInfo(
             id = "kw_$rid", name = name, singer = singer, source = "kw",
             interval = if (dur > 0) "${dur / 60}:${(dur % 60).toString().padStart(2, '0')}" else null,
-            meta = MusicInfoMetaOnline(songId = rid, albumName = album, picUrl = null, qualitys = qualitys, albumId = albumId)
+            meta = MusicInfoMetaOnline(songId = rid, albumName = album, picUrl = pic, qualitys = qualitys, albumId = albumId)
         )
     }
 
     // ── Search ───────────────────────────────────────────────────
 
     override suspend fun searchMusic(keyword: String, page: Int, limit: Int): Result<SearchResult> = runCatching {
-        val url = buildUrl("http://search.kuwo.cn/r.s", mapOf(
+        parseSearch(httpGet(searchUrl(keyword, page, limit)), page, limit)
+    }
+
+    internal fun searchUrl(keyword: String, page: Int, limit: Int): String =
+        buildUrl("https://search.kuwo.cn/r.s", mapOf(
             "client" to "kt", "all" to keyword, "pn" to "${page - 1}", "rn" to "$limit",
             "uid" to "794762570", "ver" to "kwplayer_ar_9.2.2.1", "vipver" to "1",
             "show_copyright_off" to "1", "newver" to "1", "ft" to "music",
             "cluster" to "0", "strategy" to "2012", "encoding" to "utf8",
             "rformat" to "json", "vergerge" to "1", "mobi" to "1", "issubtitle" to "1"
         ))
-        val body = httpGet(url)
-        val obj = json.parseToJsonElement(body).jsonObject
-        val list = obj["abslist"]?.jsonArray?.map { parseMusic(it.jsonObject) } ?: emptyList()
-        SearchResult(list = list, total = obj["TOTAL"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0, page = page, limit = limit)
+
+    internal fun parseSearch(body: String, page: Int, limit: Int): SearchResult {
+        val text = body.removePrefix("\uFEFF").trimStart()
+        val obj = json.parseToJsonElement(if (text.startsWith("{'")) objStr2Json(text) else text).jsonObject
+        val rows = obj["abslist"] as? JsonArray
+        val list = rows.orEmpty().mapNotNull { (it as? JsonObject)?.let(::parseMusic) }
+        return SearchResult(list, obj.searchText("TOTAL")?.toIntOrNull() ?: list.size, page, limit)
     }
 
     override suspend fun tipSearch(keyword: String): Result<TipSearchResult> = runCatching {
@@ -158,7 +164,7 @@ class KwSource @Inject constructor() : MusicSource {
     }
 
     override suspend fun hotSearch(): Result<List<String>> = runCatching {
-        val url = buildUrl("http://hotword.kuwo.cn/hotword.s", mapOf(
+        val url = buildUrl("https://hotword.kuwo.cn/hotword.s", mapOf(
             "prod" to "kwplayer_ar_9.3.0.1", "corp" to "kuwo", "newver" to "2",
             "vipver" to "9.3.0.1", "source" to "kwplayer_ar_9.3.0.1_40.apk",
             "p2p" to "1", "notrace" to "0", "uid" to "0", "plat" to "kwplayer_ar",
@@ -367,6 +373,7 @@ class KwSource @Inject constructor() : MusicSource {
     }
 
     override suspend fun getPic(musicInfo: MusicInfo): Result<String> = runCatching {
+        musicInfo.meta.picUrl.searchCover()?.let { return@runCatching it }
         val url = buildUrl("http://artistpicserver.kuwo.cn/pic.web", mapOf(
             "corp" to "kuwo", "type" to "rid_pic", "pictype" to "500", "size" to "500",
             "rid" to musicInfo.meta.songId

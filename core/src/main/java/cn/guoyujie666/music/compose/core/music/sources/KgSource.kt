@@ -35,21 +35,40 @@ class KgSource @Inject constructor() : MusicSource {
             "keyword" to keyword, "page" to "$page", "pagesize" to "$limit",
             "userid" to "0", "clientver" to "", "platform" to "WebFilter",
             "filter" to "2", "iscorrection" to "1", "privilege_filter" to "0", "area_code" to "1")))
+        parseSearch(body, page, limit)
+    }
+
+    private fun cover(item: JsonObject): String? {
+        val url = item.searchText("Image", "AlbumImage", "imgurl", "image").searchCover()
+            ?: (item["trans_param"] as? JsonObject)?.searchText("union_cover").searchCover()
+        return url?.replace("{size}", "400")
+    }
+
+    internal fun parseSearch(body: String, page: Int, limit: Int): SearchResult {
         val obj = json.parseToJsonElement(body).jsonObject
-        if (obj["error_code"]?.jsonPrimitive?.content != "0") return@runCatching SearchResult()
-        val list = obj["data"]?.jsonObject?.get("lists")?.jsonArray?.map { i ->
-            val it = i.jsonObject
-            val dur = it["Duration"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
-            val name = it["OriSongName"]?.jsonPrimitive?.content ?: it["SongName"]?.jsonPrimitive?.content ?: ""
-            val singer = it["SingerName"]?.jsonPrimitive?.content ?: ""
-            MusicInfo("kg_${it["Audioid"]?.jsonPrimitive?.content}", name, singer, "kg",
+        check(obj.searchText("error_code") == "0") { "Kugou search failed" }
+        val data = obj["data"] as? JsonObject
+        val list = (data?.get("lists") as? JsonArray).orEmpty().mapNotNull { row ->
+            val item = row as? JsonObject ?: return@mapNotNull null
+            val hash = item.searchText("FileHash") ?: return@mapNotNull null
+            val mixId = item.searchText("MixSongID", "ID")
+            val id = item.searchText("Audioid", "AudioID")?.takeUnless { it == "0" } ?: mixId ?: hash
+            val dur = item.searchText("Duration")?.toIntOrNull() ?: 0
+            val name = item.searchText("OriSongName", "SongName") ?: return@mapNotNull null
+            val singer = item.searchText("SingerName").orEmpty()
+            MusicInfo("kg_$id", name, singer, "kg",
                 interval = if (dur > 0) "${dur / 60}:${(dur % 60).toString().padStart(2, '0')}" else null,
-                meta = MusicInfoMetaOnline(songId = it["FileHash"]?.jsonPrimitive?.content ?: "",
-                    albumName = it["AlbumName"]?.jsonPrimitive?.content ?: "",
-                    albumId = it["AlbumID"]?.jsonPrimitive?.content ?: "",
-                    qualitys = parseKgSearchQualitys(it)))
-        } ?: emptyList()
-        SearchResult(list = list, total = obj["data"]?.jsonObject?.get("total")?.jsonPrimitive?.content?.toIntOrNull() ?: 0)
+                meta = MusicInfoMetaOnline(songId = hash, picUrl = cover(item),
+                    albumName = item.searchText("AlbumName").orEmpty(),
+                    albumId = item.searchText("AlbumID").orEmpty(),
+                    extra = buildMap {
+                        put("hash", hash)
+                        // getPic expects the album_audio_id, not the recording's Audioid.
+                        if (mixId != null) put("audioId", mixId)
+                    },
+                    qualitys = parseKgSearchQualitys(item)))
+        }
+        return SearchResult(list, data?.searchText("total")?.toIntOrNull() ?: list.size, page, limit)
     }
 
     override suspend fun hotSearch(): Result<List<String>> = runCatching {
@@ -122,7 +141,7 @@ class KgSource @Inject constructor() : MusicSource {
                 item["authors"]?.jsonArray?.joinToString("/") { it.jsonObject["author_name"]?.jsonPrimitive?.content ?: "" } ?: "", "kg",
                 if (dur > 0) "${dur / 60}:${(dur % 60).toString().padStart(2, '0')}" else null,
                 MusicInfoMetaOnline(songId = item["hash"]?.jsonPrimitive?.content ?: "",
-                    albumName = "",
+                    albumName = "", picUrl = cover(item),
                     qualitys = parseKgLbQualitys(item)))
         }
         SearchResult(list = songs, total = d["total"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0, page = page, limit = limit)
@@ -268,6 +287,7 @@ class KgSource @Inject constructor() : MusicSource {
     }
 
     override suspend fun getPic(m: MusicInfo): Result<String> = runCatching {
+        m.meta.picUrl.searchCover()?.let { return@runCatching it.replace("{size}", "400") }
         val hash = (m.meta as? MusicInfoMetaOnline)?.extra?.get("hash") ?: m.meta.songId
         val audioId = (m.meta as? MusicInfoMetaOnline)?.extra?.get("audioId") ?: ""
         // Old version behavior: if hash is 32-char, use audioId's first segment ("" if missing),
@@ -287,12 +307,7 @@ class KgSource @Inject constructor() : MusicSource {
         }
         val info = obj["data"]?.jsonArray?.getOrNull(0)?.jsonObject?.get("info")?.jsonObject
         android.util.Log.d("KgPic", "info=$info")
-        val image = info?.get("image")?.jsonPrimitive?.content ?: ""
-        val size = info?.get("imgsize")?.jsonArray?.getOrNull(0)?.jsonPrimitive?.content
-        android.util.Log.d("KgPic", "image=$image size=$size")
-        if (image.isNotBlank()) {
-            if (size != null) image.replace("{size}", size) else image
-        } else ""
+        info?.let(::cover).orEmpty()
     }
 
     private fun parseInterval(interval: String): Int {
@@ -327,7 +342,7 @@ class KgSource @Inject constructor() : MusicSource {
             SongListItem(
                 id = "id_${item["specialid"]?.jsonPrimitive?.content ?: ""}",
                 name = item["specialname"]?.jsonPrimitive?.content ?: "",
-                pic = item["img"]?.jsonPrimitive?.contentOrNull ?: item["imgurl"]?.jsonPrimitive?.contentOrNull,
+                pic = item.searchText("img", "imgurl").searchCover()?.replace("{size}", "400"),
                 playCount = parseKgPlayCount(item["total_play_count"]?.jsonPrimitive?.content)
                     ?: item["play_count"]?.jsonPrimitive?.longOrNull ?: 0L,
                 author = item["nickname"]?.jsonPrimitive?.content ?: "",
@@ -442,6 +457,7 @@ class KgSource @Inject constructor() : MusicSource {
                     "kg", if (durSec > 0) "${durSec / 60}:${(durSec % 60).toString().padStart(2, '0')}" else null,
                     MusicInfoMetaOnline(
                         songId = audio["hash"]?.jsonPrimitive?.content ?: "",
+                        picUrl = cover(item) ?: cover(audio) ?: (item["album_info"] as? JsonObject)?.let(::cover),
                         albumName = item["album_name"]?.jsonPrimitive?.content
                             ?: item["album_info"]?.jsonObject?.get("album_name")?.jsonPrimitive?.content ?: "",
                         qualitys = parseKgDetailQualitys(audio)))
@@ -509,7 +525,7 @@ class KgSource @Inject constructor() : MusicSource {
             SongListItem(
                 id = "id_${item["specialid"]?.jsonPrimitive?.content ?: ""}",
                 name = item["specialname"]?.jsonPrimitive?.content ?: "",
-                pic = item["imgurl"]?.jsonPrimitive?.content,
+                pic = cover(item),
                 playCount = item["playcount"]?.jsonPrimitive?.longOrNull ?: 0L,
                 author = item["nickname"]?.jsonPrimitive?.content ?: "",
                 desc = item["intro"]?.jsonPrimitive?.content ?: "",

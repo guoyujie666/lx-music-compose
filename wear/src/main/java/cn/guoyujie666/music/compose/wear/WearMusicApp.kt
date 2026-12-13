@@ -330,6 +330,7 @@ internal data class WearPhase3State(
     val sourceSwitchLoading: Boolean = false,
     val knownOnlineSongs: Map<String, MusicInfo> = emptyMap(),
     val needsCustomSourcePrompt: Boolean = false,
+    val openNowPlaying: Boolean = false,
 ) {
     val activeUserApiName: String?
         get() = userApi.apis.firstOrNull { it.id == userApi.activeId }?.name
@@ -343,6 +344,8 @@ internal data class WearPhase3Callbacks(
     val onReleaseUserApiEngine: () -> Unit = {},
     val onDismissUserApiUpdateAlert: () -> Unit = {},
     val onDismissNoCustomSourcePrompt: () -> Unit = {},
+    val onNowPlayingShown: () -> Unit = {},
+    val watchPositionMs: (() -> Long?)? = null,
     val onEnsureHotSearch: () -> Unit = {},
     val onSearch: (String) -> Unit = {},
     val onSearchLoadMore: () -> Unit = {},
@@ -416,6 +419,7 @@ internal data class WearPhase5Callbacks(
     val onUpdateHostPort: (String, Int) -> Unit = { _, _ -> },
     val onUpdatePairingCode: (String) -> Unit = {},
     val onConnectAndVerify: () -> Unit = {},
+    val onConnectLanAndVerify: () -> Unit = {},
     val onPullSync: () -> Unit = {},
     val onPushSync: () -> Unit = {},
     val onRefreshOfflineCatalog: () -> Unit = {},
@@ -474,6 +478,10 @@ internal fun WearMusicApp(
 
         fun popToPlayer() {
             while (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+        }
+
+        LaunchedEffect(phase3State.openNowPlaying) {
+            if (phase3State.openNowPlaying) popToPlayer()
         }
 
         LaunchedEffect(phase4State.tileLaunchTarget) {
@@ -566,6 +574,9 @@ internal fun WearMusicApp(
                         onOpenComments = { openCommentsFor(currentTrackAsMusicInfo()) },
                         onOpenLyricsSettings = { open(LyricsSettingsRoute) },
                         lyricsState = phase3State.lyrics,
+                        positionProvider = if (isPhoneRemote) null else phase3Callbacks.watchPositionMs,
+                        showNowPlaying = phase3State.openNowPlaying,
+                        onNowPlayingShown = phase3Callbacks.onNowPlayingShown,
                         playbackTarget = phase5State.sync.target,
                         playlistCount = playlistState.playlists.size,
                         downloadedCount = phase4State.downloads.downloadedFiles.size,
@@ -1156,7 +1167,7 @@ internal fun WearMusicApp(
                         onUpdateHostPort = phase5Callbacks.onUpdateHostPort,
                         onUpdatePairingCode = phase5Callbacks.onUpdatePairingCode,
                         onVerifyConnection = {
-                            phase5Callbacks.onConnectAndVerify()
+                            phase5Callbacks.onConnectLanAndVerify()
                             pop()
                         },
                     )
@@ -1231,8 +1242,17 @@ internal fun WearTopLevelPager(
     downloadedCount: Int = 0,
     activeUserApiName: String? = null,
     initialPage: Int = 1,
+    positionProvider: (() -> Long?)? = null,
+    showNowPlaying: Boolean = false,
+    onNowPlayingShown: () -> Unit = {},
 ) {
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 3 })
+    LaunchedEffect(showNowPlaying) {
+        if (showNowPlaying) {
+            pagerState.scrollToPage(1)
+            onNowPlayingShown()
+        }
+    }
     HorizontalPagerScaffold(pagerState = pagerState) {
         HorizontalPager(state = pagerState) { page ->
             AnimatedPage(pageIndex = page, pagerState = pagerState) {
@@ -1266,6 +1286,8 @@ internal fun WearTopLevelPager(
                     else -> WearLyricsScreen(
                         playback = playback,
                         lyricsState = lyricsState,
+                        positionProvider = positionProvider,
+                        isVisible = pagerState.currentPage == page,
                         onPlaybackAction = onPlaybackAction,
                         onOpenComments = onOpenComments,
                         onOpenLyricsSettings = onOpenLyricsSettings,

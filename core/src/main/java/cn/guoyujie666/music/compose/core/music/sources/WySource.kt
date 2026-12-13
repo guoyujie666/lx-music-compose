@@ -217,33 +217,38 @@ class WySource @Inject constructor() : MusicSource {
                         MusicInfoMetaOnline(songId = id,
                             albumName = al?.get("name")?.jsonPrimitive?.content ?: "",
                             albumId = al?.get("id")?.jsonPrimitive?.content ?: "",
-                            picUrl = al?.get("picUrl")?.jsonPrimitive?.content,
+                            picUrl = al?.searchText("picUrl").searchCover(),
                             qualitys = parseWyQuality(base)))
                 }
-                return@runCatching SearchResult(list = list, total = obj["data"]?.jsonObject?.get("totalCount")?.jsonPrimitive?.content?.toIntOrNull() ?: 0)
+                return@runCatching SearchResult(list, obj["data"]?.jsonObject?.searchText("totalCount")?.toIntOrNull() ?: list.size, page, limit)
             }
         } catch (_: Exception) { /* fall through to public API */ }
 
         // Fallback: public API (no quality, but reliable)
         val body = httpPost("https://music.163.com/api/search/get",
             "s=${URLEncoder.encode(keyword, "UTF-8")}&type=1&offset=$offset&limit=$limit&total=true")
+        parsePublicSearch(body, page, limit)
+    }
+
+    internal fun parsePublicSearch(body: String, page: Int, limit: Int): SearchResult {
         val obj = json.parseToJsonElement(body).jsonObject
-        if (obj["code"]?.jsonPrimitive?.content?.toIntOrNull() != 200) return@runCatching SearchResult()
-        val songs = obj["result"]?.jsonObject?.get("songs")?.jsonArray ?: return@runCatching SearchResult()
-        val list = songs.map { it.jsonObject }.map { song ->
+        check(obj.searchText("code") == "200") { "NetEase search failed" }
+        val result = obj["result"] as? JsonObject
+        val songs = result?.get("songs") as? JsonArray
+        val list = songs.orEmpty().filterIsInstance<JsonObject>().mapNotNull { song ->
             val name = song["name"]?.jsonPrimitive?.content ?: ""
             val singer = song["artists"]?.jsonArray?.joinToString("/") { a -> a.jsonObject["name"]?.jsonPrimitive?.content ?: "" } ?: ""
-            val id = song["id"]?.jsonPrimitive?.content ?: ""
-            val album = song["album"]?.jsonObject
+            val id = song.searchText("id") ?: return@mapNotNull null
+            val album = song["album"] as? JsonObject
             val dur = song["duration"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
             MusicInfo(id = "wy_$id", name = name, singer = singer, source = "wy",
                 interval = if (dur > 0) "${dur / 60000}:${((dur % 60000) / 1000).toString().padStart(2, '0')}" else null,
                 meta = MusicInfoMetaOnline(songId = id,
                     albumName = album?.get("name")?.jsonPrimitive?.content ?: "",
-                    albumId = album?.get("id")?.jsonPrimitive?.content ?: ""))
+                    albumId = album?.searchText("id").orEmpty(),
+                    picUrl = album?.searchText("picUrl").searchCover()))
         }
-        val total = obj["result"]?.jsonObject?.get("songCount")?.jsonPrimitive?.content?.toIntOrNull() ?: 0
-        SearchResult(list = list, total = total)
+        return SearchResult(list, result?.searchText("songCount")?.toIntOrNull() ?: list.size, page, limit)
     }
 
     override suspend fun hotSearch(): Result<List<String>> = runCatching {

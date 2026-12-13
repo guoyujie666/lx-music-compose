@@ -132,15 +132,15 @@ class WearDataLayerServerBridge(
     private val scope: CoroutineScope,
     private val handler: WearSyncServerHandler,
 ) {
-    private var listener: MessageClient.RpcService? = null
+    @Volatile private var listener: MessageClient.RpcService? = null
 
-    fun start(): Boolean {
+    fun start(onReady: (Boolean) -> Unit) {
+        stop()
         val gmsAvailable = runCatching {
             GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
         }.getOrDefault(false)
-        if (!gmsAvailable) return false
+        if (!gmsAvailable) return onReady(false)
 
-        stop()
         val rpc = MessageClient.RpcService { _, path, data ->
             val taskSource = com.google.android.gms.tasks.TaskCompletionSource<ByteArray>()
             scope.launch(Dispatchers.IO) {
@@ -187,10 +187,15 @@ class WearDataLayerServerBridge(
             taskSource.task
         }
         listener = rpc
-        return runCatching {
+        runCatching {
             Wearable.getMessageClient(context).addRpcService(rpc, "/lxmusic")
-            true
-        }.getOrDefault(false)
+                .addOnCompleteListener { task ->
+                    if (listener === rpc) onReady(task.isSuccessful)
+                }
+        }.onFailure {
+            listener = null
+            onReady(false)
+        }
     }
 
     fun stop() {

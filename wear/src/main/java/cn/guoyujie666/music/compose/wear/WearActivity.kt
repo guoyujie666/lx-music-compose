@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -46,7 +47,10 @@ import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @AndroidEntryPoint
 class WearActivity : ComponentActivity() {
@@ -70,6 +74,7 @@ class WearActivity : ComponentActivity() {
     private var sourceSwitchAlternatives by mutableStateOf<List<MusicInfo>>(emptyList())
     private var sourceSwitchLoading by mutableStateOf(false)
     private var needsCustomSourcePrompt by mutableStateOf(false)
+    private var openNowPlaying by mutableStateOf(false)
     private var tileLaunchTarget by mutableStateOf<String?>(null)
     private var libraryLoad: Job? = null
     private var onlinePlayJob: Job? = null
@@ -169,6 +174,7 @@ class WearActivity : ComponentActivity() {
                 sourceSwitchLoading = sourceSwitchLoading,
                 knownOnlineSongs = knownOnlineSongs,
                 needsCustomSourcePrompt = needsCustomSourcePrompt,
+                openNowPlaying = openNowPlaying,
             )
 
             val phase3Callbacks = remember(userApiController, discoverController, lyricsController, commentController, player) {
@@ -184,6 +190,8 @@ class WearActivity : ComponentActivity() {
                     onReleaseUserApiEngine = userApiController::releaseIdleEngineNow,
                     onDismissUserApiUpdateAlert = userApiController::dismissUpdateAlert,
                     onDismissNoCustomSourcePrompt = { needsCustomSourcePrompt = false },
+                    onNowPlayingShown = { openNowPlaying = false },
+                    watchPositionMs = player::currentPositionMs,
                     onEnsureHotSearch = discoverController::ensureHotSearchLoaded,
                     onSearch = { query -> discoverController.search(query, reset = true) },
                     onSearchLoadMore = { discoverController.search(discoverController.searchState.value.query, reset = false) },
@@ -286,6 +294,7 @@ class WearActivity : ComponentActivity() {
                     onUpdateHostPort = syncController::updateLanEndpoint,
                     onUpdatePairingCode = syncController::updatePairingCode,
                     onConnectAndVerify = syncController::connectAndVerify,
+                    onConnectLanAndVerify = syncController::connectLanAndVerify,
                     onPullSync = syncController::pullFromPhone,
                     onPushSync = syncController::pushToPhone,
                     onRefreshOfflineCatalog = syncController::fetchPhoneOfflineCatalog,
@@ -340,67 +349,65 @@ class WearActivity : ComponentActivity() {
 
     private fun playOnlineSongsAsync(songs: List<MusicInfo>, startIndex: Int) {
         val target = songs.getOrNull(startIndex) ?: return
-        if (target.isLocal) {
-            playMusicInfoList(songs, startIndex)
-            return
-        }
         onlinePlayJob?.cancel()
-        onlinePlayJob = lifecycleScope.launch {
-            val quality = settingsController.uiState.value.playQuality
-            // When connected to phone, try phone proxy URL resolution first to avoid loading QuickJS on watch.
-            val proxied = syncController.tryProxyResolveUrl(target, quality)
-            if (proxied?.ok == true && !proxied.url.isNullOrBlank()) {
-                val resolvedSong = proxied.resolvedSong ?: target
-                val item = buildOnlineMediaItem(resolvedSong, proxied.url!!)
-                knownOnlineSongs = knownOnlineSongs + (item.mediaId to resolvedSong)
-                player.playItems(listOf(item), 0, shuffle = false)
-                return@launch
-            }
-            when (val resolved = userApiController.resolvePlayableItem(target, quality)) {
-                is WearResolveUrlResult.Resolved -> {
-                    val mediaId = resolved.mediaItem.mediaId
-                    knownOnlineSongs = knownOnlineSongs + (mediaId to resolved.resolvedSong)
-                    player.playItems(listOf(resolved.mediaItem), 0, shuffle = false)
-                }
-                WearResolveUrlResult.NoCustomSource -> {
-                    needsCustomSourcePrompt = true
-                }
-                is WearResolveUrlResult.Failed -> {
-                    Log.w("WearUserApi", "Online play resolve failed: ${resolved.reason}")
-                }
-            }
-        }
+        onlinePlayJob = submitSong(target, playNext = false)
     }
 
     private fun addOnlinePlayNextAsync(song: MusicInfo) {
-        if (song.isLocal) {
-            song.toPlayableMediaItem()?.let(player::addPlayNext)
-            return
+        submitSong(song, playNext = true)
+    }
+
+    private fun submitSong(song: MusicInfo, playNext: Boolean) = lifecycleScope.launch {
+        if (!playNext && !song.isLocal) Toast.makeText(this@WearActivity, R.string.loading, Toast.LENGTH_SHORT).show()
+        val resolved = try {
+            withTimeoutOrNull(45_000L) { resolveSong(song) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("WearUserApi", "Playback resolution failed: ${e.javaClass.simpleName}")
+            null
         }
-        lifecycleScope.launch {
-            val quality = settingsController.uiState.value.playQuality
-            val proxied = syncController.tryProxyResolveUrl(song, quality)
-            if (proxied?.ok == true && !proxied.url.isNullOrBlank()) {
-                val resolvedSong = proxied.resolvedSong ?: song
-                val item = buildOnlineMediaItem(resolvedSong, proxied.url!!)
-                knownOnlineSongs = knownOnlineSongs + (item.mediaId to resolvedSong)
-                player.addPlayNext(item)
+        ensureActive()
+        if (resolved == WearResolveUrlResult.NoCustomSource) {
+            needsCustomSourcePrompt = true
+            return@launch
+        }
+        if (resolved is WearResolveUrlResult.Resolved &&
+            withTimeoutOrNull(3_000L) { player.state.first { it.isReady } } != null
+        ) {
+            val item = resolved.mediaItem
+            val accepted = if (playNext) player.addPlayNext(item) else player.playItems(listOf(item), 0)
+            if (accepted) {
+                knownOnlineSongs = knownOnlineSongs + (item.mediaId to resolved.resolvedSong)
+                if (!playNext) {
+                    if (syncController.uiState.value.target == PlaybackTarget.Phone) {
+                        syncController.setTarget(PlaybackTarget.Watch)
+                    }
+                    openNowPlaying = true
+                }
                 return@launch
             }
-            when (val resolved = userApiController.resolvePlayableItem(song, quality)) {
-                is WearResolveUrlResult.Resolved -> {
-                    val mediaId = resolved.mediaItem.mediaId
-                    knownOnlineSongs = knownOnlineSongs + (mediaId to resolved.resolvedSong)
-                    player.addPlayNext(resolved.mediaItem)
-                }
-                WearResolveUrlResult.NoCustomSource -> {
-                    needsCustomSourcePrompt = true
-                }
-                is WearResolveUrlResult.Failed -> {
-                    Log.w("WearUserApi", "Play-next resolve failed: ${resolved.reason}")
-                }
+        }
+        Toast.makeText(this@WearActivity, R.string.playback_failed, Toast.LENGTH_SHORT).show()
+    }
+
+    private suspend fun resolveSong(song: MusicInfo): WearResolveUrlResult {
+        val quality = settingsController.uiState.value.playQuality
+        if (!song.isLocal) {
+            val proxy = try {
+                withTimeoutOrNull(8_000L) { syncController.tryProxyResolveUrl(song, quality) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null // A disconnected phone must not prevent resolution on the watch.
+            }
+            val url = proxy?.url
+            if (proxy?.ok == true && !url.isNullOrBlank() && Uri.parse(url).scheme in setOf("http", "https")) {
+                val actual = proxy.resolvedSong ?: song
+                return WearResolveUrlResult.Resolved(buildOnlineMediaItem(actual, url), actual, actual.source != song.source)
             }
         }
+        return userApiController.resolvePlayableItem(song, quality)
     }
 
     private fun buildOnlineMediaItem(song: MusicInfo, resolvedUrl: String): MediaItem {

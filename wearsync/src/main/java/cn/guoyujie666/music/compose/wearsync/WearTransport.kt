@@ -70,3 +70,30 @@ suspend fun selectActiveTransport(
         else -> null
     }
 }
+
+data class VerifiedWearPeer(val transport: WearPeerTransport, val ping: PingResponse)
+
+/** Only probe with an idempotent ping. Never replay a command/write on a second transport. */
+suspend fun verifyWearPeer(
+    preferred: WearTransportKind,
+    dataLayer: WearPeerTransport,
+    lan: WearPeerTransport,
+    bluetooth: WearPeerTransport? = null,
+): Result<VerifiedWearPeer> {
+    val candidates = when (preferred) {
+        WearTransportKind.Auto -> listOfNotNull(dataLayer, lan, bluetooth)
+        else -> listOfNotNull(selectActiveTransport(preferred, dataLayer, lan, bluetooth))
+    }
+    var failure: Throwable? = null
+    for (transport in candidates) {
+        if (preferred == WearTransportKind.Auto && !transport.isAvailable()) continue
+        val response = transport.ping()
+        val ping = response.getOrNull()
+        if (ping != null && ping.ok && ping.protocolVersion == PingResponse.PROTOCOL_VERSION) {
+            return Result.success(VerifiedWearPeer(transport, ping))
+        }
+        failure = response.exceptionOrNull() ?: IllegalStateException("手机拒绝连接或协议版本不匹配")
+        if (failure is kotlinx.coroutines.CancellationException) throw failure
+    }
+    return Result.failure(failure ?: IllegalStateException("未找到可用通道，请检查手机互联设置和配对信息"))
+}

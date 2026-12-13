@@ -73,16 +73,27 @@ class PhoneWearSyncManager @Inject constructor(
     )
     val uiState: StateFlow<PhoneWearSyncUiState> = _uiState.asStateFlow()
 
-    init {
-        val dlStarted = dataLayerBridge.start()
-        _uiState.update { it.copy(dataLayerReady = dlStarted) }
+    fun startDataLayer() {
+        dataLayerBridge.start { ready ->
+            _uiState.update { it.copy(dataLayerReady = ready) }
+        }
     }
 
     fun setLanCompanionEnabled(enabled: Boolean) {
         if (enabled) {
             val host = findLocalIpv4Address()
-            val portResult = lanServer.start(WearSyncCodec.DEFAULT_LAN_PORT)
+            if (host == "127.0.0.1") {
+                _uiState.update { it.copy(lastEvent = "未获取到局域网地址，请连接 Wi-Fi 后重试") }
+                return
+            }
+            val portResult = lanServer.start(WearSyncCodec.DEFAULT_LAN_PORT).recoverCatching { failure ->
+                if (failure !is java.net.BindException) throw failure
+                lanServer.start(0).getOrThrow()
+            }
             portResult.onSuccess { port ->
+                if (_uiState.value.preferredChannel == WearTransportKind.DataLayer) {
+                    setPreferredChannel(WearTransportKind.Auto)
+                }
                 nsdDiscovery.registerService("LX-Music-${Build.MODEL.take(12)}", port)
                 _uiState.update {
                     it.copy(
@@ -109,7 +120,17 @@ class PhoneWearSyncManager @Inject constructor(
     }
 
     fun setPreferredChannel(channel: WearTransportKind) {
+        if (channel == _uiState.value.preferredChannel) return
         _uiState.update { it.copy(preferredChannel = channel) }
+        if (channel == WearTransportKind.Lan) {
+            dataLayerBridge.stop()
+            _uiState.update { it.copy(dataLayerReady = false) }
+        } else if (!_uiState.value.dataLayerReady) {
+            startDataLayer()
+        }
+        if (channel == WearTransportKind.DataLayer && _uiState.value.lanEnabled) {
+            setLanCompanionEnabled(false)
+        }
     }
 
     fun setSyncStrategy(strategy: SyncMergeStrategy) {

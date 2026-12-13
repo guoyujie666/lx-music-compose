@@ -49,34 +49,39 @@ class MgSource @Inject constructor() : MusicSource {
         params.entries.joinToString("&") { "${URLEncoder.encode(it.key,"UTF-8")}=${URLEncoder.encode(it.value,"UTF-8")}" }.let { "$base?$it" }
 
     override suspend fun searchMusic(keyword: String, page: Int, limit: Int): Result<SearchResult> = runCatching {
-        val searchSwitch = "%7B%22song%22%3A1%2C%22album%22%3A0%2C%22singer%22%3A0%2C%22tagSong%22%3A1%2C%22mvSong%22%3A0%2C%22bestShow%22%3A1%2C%22songlist%22%3A0%2C%22lyricSong%22%3A0%7D"
-        val url = buildUrl("https://jadeite.migu.cn/music_search/v3/search/searchAll", mapOf(
-            "isCorrect" to "0", "isCopyright" to "1", "searchSwitch" to searchSwitch,
-            "pageSize" to "$limit", "text" to keyword, "pageNo" to "$page", "sort" to "0", "sid" to "USS"))
         val ts = System.currentTimeMillis().toString()
         val sign = md5("${keyword}${signKey}${appToken}${deviceId}${ts}")
-        val body = httpGet(url, sign, ts)
-        val obj = json.parseToJsonElement(body).jsonObject
-        if (obj["code"]?.jsonPrimitive?.content != "000000") return@runCatching SearchResult()
+        parseSearch(httpGet(searchUrl(keyword, page, limit), sign, ts), page, limit)
+    }
 
-        val resultList = obj["songResultData"]?.jsonObject?.get("resultList")?.jsonArray
-            ?: return@runCatching SearchResult()
+    internal fun searchUrl(keyword: String, page: Int, limit: Int): String {
+        val searchSwitch = """{"song":1,"album":0,"singer":0,"tagSong":1,"mvSong":0,"bestShow":1,"songlist":0,"lyricSong":0}"""
+        return buildUrl("https://jadeite.migu.cn/music_search/v3/search/searchAll", mapOf(
+            "isCorrect" to "0", "isCopyright" to "1", "searchSwitch" to searchSwitch,
+            "pageSize" to "$limit", "text" to keyword, "pageNo" to "$page", "sort" to "0", "sid" to "USS"))
+    }
+
+    internal fun parseSearch(body: String, page: Int, limit: Int): SearchResult {
+        val obj = json.parseToJsonElement(body).jsonObject
+        check(obj.searchText("code") == "000000") { "Migu search failed" }
+        val result = obj["songResultData"] as? JsonObject
+        val resultList = result?.get("resultList") as? JsonArray
         val seen = mutableSetOf<String>()
-        val list = resultList.flatMap { sub -> sub.jsonArray.map { it.jsonObject } }.mapNotNull { data ->
-            val cid = data["copyrightId"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            if (cid in seen) return@mapNotNull null
-            seen.add(cid)
-            val name = data["name"]?.jsonPrimitive?.content ?: ""
-            val singer = data["singerList"]?.jsonArray?.joinToString("/") { it.jsonObject["name"]?.jsonPrimitive?.content ?: "" } ?: ""
-            val dur = data["duration"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
-            val qs = parseMgQualitys(data)
-            MusicInfo("mg_$cid", name, singer, "mg",
-                if(dur>0)"${dur/60}:${(dur%60).toString().padStart(2,'0')}" else null,
-                MusicInfoMetaOnline(songId=cid, albumName=data["album"]?.jsonPrimitive?.content?:"",
-                    albumId=data["albumId"]?.jsonPrimitive?.content?:"", qualitys = qs))
+        val list = resultList.orEmpty().flatMap { if (it is JsonArray) it else listOf(it) }.mapNotNull { row ->
+            val data = row as? JsonObject ?: return@mapNotNull null
+            val cid = data.searchText("copyrightId") ?: return@mapNotNull null
+            val name = data.searchText("name", "songName") ?: return@mapNotNull null
+            if (!seen.add(cid)) return@mapNotNull null
+            val singer = (data["singerList"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.searchText("name") }
+                ?.joinToString("/")?.takeIf { it.isNotBlank() } ?: data.searchText("singer", "singerName").orEmpty()
+            val dur = data.searchText("duration")?.toIntOrNull() ?: 0
+            val pic = data.searchText("mediumPic", "largePic", "smallPic", "imgUrl").searchCover()
+                ?: (data["albumImgs"] as? JsonArray)?.firstNotNullOfOrNull { (it as? JsonObject)?.searchText("img").searchCover() }
+            MusicInfo("mg_$cid", name, singer, "mg", if (dur > 0) HttpUtils.formatPlayTime(dur) else null,
+                MusicInfoMetaOnline(songId = cid, albumName = data.searchText("album", "albumName").orEmpty(),
+                    albumId = data.searchText("albumId").orEmpty(), picUrl = pic, qualitys = parseMgQualitys(data)))
         }
-        val total = obj["songResultData"]?.jsonObject?.get("totalCount")?.jsonPrimitive?.content?.toIntOrNull() ?: 0
-        SearchResult(list, total)
+        return SearchResult(list, result?.searchText("totalCount")?.toIntOrNull() ?: list.size, page, limit)
     }
 
     override suspend fun hotSearch(): Result<List<String>> = runCatching {
@@ -369,9 +374,9 @@ class MgSource @Inject constructor() : MusicSource {
 
     /** Parse qualitys from audioFormats or newRateFormats (ported from mg/musicInfo.js filterMusicInfoList). */
     private fun parseMgQualitys(item: JsonObject): List<MusicQualityType> {
-        val formats = item["audioFormats"]?.jsonArray ?: item["newRateFormats"]?.jsonArray ?: return emptyList()
+        val formats = item["audioFormats"] as? JsonArray ?: item["newRateFormats"] as? JsonArray ?: return emptyList()
         return formats.mapNotNull { af ->
-            val ft = af.jsonObject["formatType"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val ft = (af as? JsonObject)?.searchText("formatType") ?: return@mapNotNull null
             val type = when (ft) { "PQ" -> "128k"; "HQ" -> "320k"; "SQ" -> "flac"; "ZQ24" -> "flac24bit"; else -> return@mapNotNull null }
             val size = af.jsonObject["asize"]?.jsonPrimitive?.content
                 ?: af.jsonObject["isize"]?.jsonPrimitive?.content

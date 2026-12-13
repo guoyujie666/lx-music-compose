@@ -31,7 +31,7 @@ import cn.guoyujie666.music.compose.wearsync.WearDataLayerTransport
 import cn.guoyujie666.music.compose.wearsync.WearPeerTransport
 import cn.guoyujie666.music.compose.wearsync.WearSyncCodec
 import cn.guoyujie666.music.compose.wearsync.WearTransportKind
-import cn.guoyujie666.music.compose.wearsync.selectActiveTransport
+import cn.guoyujie666.music.compose.wearsync.verifyWearPeer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
@@ -47,6 +47,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal data class WearSyncUiState(
     val target: PlaybackTarget = PlaybackTarget.Watch,
@@ -133,10 +135,23 @@ internal class WearSyncController @Inject constructor(
     private val _uiState = MutableStateFlow(loadInitialState())
     val uiState: StateFlow<WearSyncUiState> = _uiState.asStateFlow()
 
-    private val lanClient = LanSyncClient(
-        hostProvider = { _uiState.value.lanHost },
-        portProvider = { _uiState.value.lanPort },
-        pairingCodeProvider = { _uiState.value.pairingCode },
+    private val handshake = Mutex()
+
+    // Bind an operation to one endpoint, even if the pairing screen changes during I/O.
+    private fun WearSyncUiState.lanClient() = LanSyncClient(
+        hostProvider = { lanHost },
+        portProvider = { lanPort },
+        pairingCodeProvider = { pairingCode },
+        context = context,
+    )
+
+    private fun WearSyncUiState.samePeer(other: WearSyncUiState) =
+        preferredChannel == other.preferredChannel && lanHost == other.lanHost &&
+            lanPort == other.lanPort && pairingCode == other.pairingCode
+
+    private fun WearSyncUiState.disconnected() = copy(
+        activeChannel = null, connectedDeviceName = null, statusMessage = null,
+        remotePlayback = RemotePlaybackState(), phoneOfflineCatalog = emptyList(),
     )
 
     private var remotePollJob: Job? = null
@@ -180,8 +195,9 @@ internal class WearSyncController @Inject constructor(
     }
 
     fun setPreferredChannel(channel: WearTransportKind) {
+        if (channel == _uiState.value.preferredChannel) return
         prefs.edit().putString(KEY_CHANNEL, channel.name).apply()
-        _uiState.update { it.copy(preferredChannel = channel) }
+        _uiState.update { it.disconnected().copy(preferredChannel = channel) }
     }
 
     fun cycleChannel() {
@@ -208,13 +224,13 @@ internal class WearSyncController @Inject constructor(
         val cleanHost = host.trim()
         val safePort = port.coerceIn(1, 65535)
         prefs.edit().putString(KEY_LAN_HOST, cleanHost).putInt(KEY_LAN_PORT, safePort).apply()
-        _uiState.update { it.copy(lanHost = cleanHost, lanPort = safePort) }
+        _uiState.update { it.disconnected().copy(lanHost = cleanHost, lanPort = safePort) }
     }
 
     fun updatePairingCode(code: String) {
-        val digits = code.filter { it.isDigit() }.take(6)
+        val digits = code.filter { it in '0'..'9' }.take(6)
         prefs.edit().putString(KEY_PAIR_CODE, digits).apply()
-        _uiState.update { it.copy(pairingCode = digits) }
+        _uiState.update { it.disconnected().copy(pairingCode = digits) }
     }
 
     fun startLanScan() {
@@ -232,44 +248,21 @@ internal class WearSyncController @Inject constructor(
         stopLanScan()
     }
 
+    fun connectLanAndVerify() {
+        stopLanScan()
+        setPreferredChannel(WearTransportKind.Lan)
+        connectAndVerify()
+    }
+
     fun connectAndVerify() {
         scope.launch {
             _uiState.update { it.copy(isSyncing = true, statusMessage = null) }
-            val transport = resolveTransport()
-            if (transport == null) {
-                _uiState.update {
-                    it.copy(
-                        isSyncing = false,
-                        activeChannel = null,
-                        connectedDeviceName = null,
-                        statusMessage = "未找到可用通道",
-                    )
-                }
-                return@launch
+            val transport = try {
+                resolveTransport(verify = true)
+            } finally {
+                _uiState.update { it.copy(isSyncing = false) }
             }
-            transport.ping().fold(
-                onSuccess = { ping ->
-                    _uiState.update {
-                        it.copy(
-                            isSyncing = false,
-                            activeChannel = transport.kind,
-                            connectedDeviceName = ping.deviceName.ifBlank { "Phone" },
-                            statusMessage = "已连接 ${ping.deviceName}",
-                        )
-                    }
-                    refreshRemoteStateNow()
-                },
-                onFailure = { err ->
-                    _uiState.update {
-                        it.copy(
-                            isSyncing = false,
-                            activeChannel = null,
-                            connectedDeviceName = null,
-                            statusMessage = err.message?.take(64) ?: "连接失败",
-                        )
-                    }
-                },
-            )
+            if (transport != null) refreshRemoteStateNow()
         }
     }
 
@@ -289,7 +282,7 @@ internal class WearSyncController @Inject constructor(
         scope.launch {
             val transport = resolveTransport() ?: return@launch
             transport.sendCommand(command).onSuccess { remote ->
-                _uiState.update { it.copy(remotePlayback = remote, activeChannel = transport.kind) }
+                _uiState.update { if (it.activeChannel == transport.kind) it.copy(remotePlayback = remote) else it }
             }
         }
     }
@@ -322,7 +315,6 @@ internal class WearSyncController @Inject constructor(
                     _uiState.update {
                         it.copy(
                             isSyncing = false,
-                            activeChannel = transport.kind,
                             statusMessage = "已同步 $listCount 个歌单 · ${bundle.customScripts.size} 个音源",
                         )
                     }
@@ -350,7 +342,6 @@ internal class WearSyncController @Inject constructor(
                     _uiState.update {
                         it.copy(
                             isSyncing = false,
-                            activeChannel = transport.kind,
                             statusMessage = if (ok) "已推送至手机" else "手机端拒绝写入",
                         )
                     }
@@ -445,20 +436,50 @@ internal class WearSyncController @Inject constructor(
 
     private suspend fun refreshRemoteStateNow() {
         val transport = resolveTransport() ?: return
+        val peer = _uiState.value
         transport.fetchRemoteState().onSuccess { remote ->
-            _uiState.update { it.copy(remotePlayback = remote, activeChannel = transport.kind) }
+            _uiState.update { if (it.samePeer(peer) && it.activeChannel == transport.kind) it.copy(remotePlayback = remote) else it }
         }.onFailure {
-            Log.d(TAG, "Remote state poll failed: ${it.message}")
+            Log.d(TAG, "Remote state poll failed: ${it.javaClass.simpleName}")
+            _uiState.update { state ->
+                if (state.samePeer(peer) && state.activeChannel == transport.kind) {
+                    state.disconnected().copy(statusMessage = "手机连接已中断")
+                } else state
+            }
         }
     }
 
-    private suspend fun resolveTransport(): WearPeerTransport? =
-        selectActiveTransport(
-            preferred = _uiState.value.preferredChannel,
-            dataLayer = dataLayerTransport,
-            lan = lanClient,
-            bluetooth = bluetoothTransport,
+    private suspend fun resolveTransport(verify: Boolean = false): WearPeerTransport? = handshake.withLock {
+        val peer = _uiState.value
+        if (!verify && peer.isConnected) {
+            when (peer.activeChannel) {
+                WearTransportKind.DataLayer -> return@withLock dataLayerTransport
+                WearTransportKind.Lan -> return@withLock peer.lanClient()
+                else -> Unit
+            }
+        }
+        val result = verifyWearPeer(
+            peer.preferredChannel, dataLayerTransport, peer.lanClient(), bluetoothTransport,
         )
+        val verified = result.getOrNull()
+        _uiState.update { state ->
+            when {
+                !state.samePeer(peer) -> state
+                verified == null -> state.disconnected().copy(
+                    statusMessage = result.exceptionOrNull()?.message?.take(64) ?: "连接失败",
+                )
+                else -> {
+                    val name = verified.ping.deviceName.ifBlank { "Phone" }
+                    state.copy(
+                        activeChannel = verified.transport.kind,
+                        connectedDeviceName = name,
+                        statusMessage = if (verify) "已连接 $name" else state.statusMessage,
+                    )
+                }
+            }
+        }
+        verified?.transport?.takeIf { _uiState.value.samePeer(peer) }
+    }
 
     private fun buildLocalSyncBundle(strategy: SyncMergeStrategy): SyncBundlePayload {
         val userLists = songListManager.lists.value.map {
