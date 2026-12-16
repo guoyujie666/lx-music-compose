@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -73,6 +74,9 @@ import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearPlaybackAction
 import cn.guoyujie666.music.compose.wear.WearPlaybackState
+import cn.guoyujie666.music.compose.wear.WearPlayerAppearance
+import cn.guoyujie666.music.compose.wear.WearPlayerBackdrop
+import cn.guoyujie666.music.compose.wear.rememberWearPlayerAppearance
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -84,6 +88,23 @@ internal fun WearLyricsScreen(
     onPlaybackAction: ((WearPlaybackAction) -> Unit)?,
     positionProvider: (() -> Long?)? = null,
     isVisible: Boolean = true,
+    appearance: WearPlayerAppearance = rememberWearPlayerAppearance(playback),
+) {
+    MaterialTheme(colorScheme = appearance.colors) {
+        Box(Modifier.fillMaxSize()) {
+            WearPlayerBackdrop(appearance, Modifier.matchParentSize(), lyrics = true)
+            WearLyricsContent(playback, lyricsState, onPlaybackAction, positionProvider, isVisible)
+        }
+    }
+}
+
+@Composable
+private fun WearLyricsContent(
+    playback: WearPlaybackState,
+    lyricsState: WearLyricsUiState,
+    onPlaybackAction: ((WearPlaybackAction) -> Unit)?,
+    positionProvider: (() -> Long?)?,
+    isVisible: Boolean,
 ) {
     val lines = lyricsState.parsed?.lines.orEmpty()
     val settings = lyricsState.settings
@@ -258,6 +279,7 @@ internal fun WearLyricsScreen(
                         WearLyricLineItem(
                             line = line,
                             isActive = isActive,
+                            isSung = LyricHighlightTiming.isSungLine(index, activeLineIndex, settings.wordHighlight),
                             glow = if (isActive && !browsing) activeShadow else Shadow.None,
                             clock = clock,
                             settings = settings,
@@ -284,6 +306,7 @@ internal fun WearLyricsScreen(
 private fun WearLyricLineItem(
     line: LyricLine,
     isActive: Boolean,
+    isSung: Boolean,
     glow: Shadow,
     clock: LongState,
     settings: WearLyricsSettings,
@@ -291,11 +314,12 @@ private fun WearLyricLineItem(
     modifier: Modifier = Modifier,
 ) {
     val activeColor = MaterialTheme.colorScheme.primary
-    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
-    val subColor = if (isActive) {
+    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.74f)
+    val highlighted = isActive || isSung
+    val subColor = if (highlighted) {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
     }
 
     Column(
@@ -324,7 +348,7 @@ private fun WearLyricLineItem(
                 fontSize = settings.fontSize.mainSp.sp,
                 lineHeight = (settings.fontSize.mainSp + 4f).sp,
                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isActive) activeColor else inactiveColor,
+                color = if (highlighted) activeColor else inactiveColor,
                 textAlign = TextAlign.Center,
             )
         }

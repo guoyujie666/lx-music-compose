@@ -223,8 +223,10 @@ fun LyricView(
             itemsIndexed(lyrics, key = { index, line -> "lyric:$index:${line.timeMs}" }, contentType = { _, _ -> "lyric" }) { index, line ->
                 val isPlaybackLine = index == activeLineIndex
                 val isActive = isPlaybackLine && !previewVisible
+                val isSung = LyricHighlightTiming.isSungLine(index, activeLineIndex, showWordHighlight)
+                val highlighted = isActive || isSung
                 val color by animateColorAsState(
-                    targetValue = if (isActive) activeColor
+                    targetValue = if (highlighted) activeColor
                                   else MaterialTheme.colorScheme.onSurfaceVariant,
                     animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()
                 )
@@ -236,10 +238,13 @@ fun LyricView(
                 // In line mode, highlight with the main lyric line.
                 val lastWord = line.words?.lastOrNull()
                 val lastWordEnd = lastWord?.let { line.timeMs + it.startTime + it.duration } ?: Long.MAX_VALUE
-                val translationHighlighted by remember(line, isActive, showWordHighlight, lyricTime) {
+                val translationHighlighted by remember(line, highlighted, isSung, showWordHighlight, lyricTime) {
                     derivedStateOf {
-                        if (showWordHighlight && lastWord != null) lyricTime() >= lastWordEnd - 500
-                        else isActive
+                        when {
+                            isSung -> true
+                            showWordHighlight && lastWord != null -> lyricTime() >= lastWordEnd - 500
+                            else -> highlighted
+                        }
                     }
                 }
                 val transTarget = if (translationHighlighted) activeColor
@@ -249,7 +254,7 @@ fun LyricView(
                     animationSpec = MaterialTheme.motionScheme.slowEffectsSpec()
                 )
                 val romaColor = when {
-                    isActive -> activeColor
+                    highlighted -> activeColor
                     else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                 }
 
@@ -285,7 +290,7 @@ fun LyricView(
                     if (wordTimed) {
                         WordLyricLine(
                             line = line, currentTime = lyricTime, isActive = isActive,
-                            isPast = index < activeLineIndex,
+                            isPast = isSung,
                             highlightStyle = wordHighlightStyle,
                             fontSize = fontSize, fontWeight = fontWeight,
                             dimColor = colors.onSurfaceVariant,

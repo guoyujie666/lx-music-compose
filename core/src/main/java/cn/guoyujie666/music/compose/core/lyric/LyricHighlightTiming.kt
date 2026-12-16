@@ -2,6 +2,10 @@ package cn.guoyujie666.music.compose.core.lyric
 
 /** Stateless timing calculations for lyric drawing, without per-call allocations. */
 object LyricHighlightTiming {
+    /** Only completed lines stay lit in word mode. The current line draws its own word progress. */
+    fun isSungLine(index: Int, activeIndex: Int, wordHighlight: Boolean): Boolean =
+        wordHighlight && index in 0 until activeIndex
+
     /**
      * Returns the last line at or before [timeMs] from lines sorted by timeMs.
      * Empty input and times before the first line return 0, matching the lyric UI.

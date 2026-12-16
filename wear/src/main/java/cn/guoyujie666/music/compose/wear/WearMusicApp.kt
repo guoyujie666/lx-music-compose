@@ -574,6 +574,7 @@ internal fun WearMusicApp(
                         onOpenSettings = { open(SettingsHomeRoute) },
                         onOpenSync = { open(SyncHomeRoute) },
                         lyricsState = phase3State.lyrics,
+                        coverColorsEnabled = phase4State.settings.coverColorsEnabled,
                         positionProvider = if (isPhoneRemote) null else phase3Callbacks.watchPositionMs,
                         showNowPlaying = phase3State.openNowPlaying,
                         onNowPlayingShown = phase3Callbacks.onNowPlayingShown,
@@ -1227,6 +1228,7 @@ internal fun WearTopLevelPager(
     onOpenSettings: () -> Unit = {},
     onOpenSync: () -> Unit = {},
     lyricsState: WearLyricsUiState = WearLyricsUiState(),
+    coverColorsEnabled: Boolean = true,
     playbackTarget: PlaybackTarget = PlaybackTarget.Watch,
     playlistCount: Int = 2,
     downloadedCount: Int = 0,
@@ -1236,6 +1238,7 @@ internal fun WearTopLevelPager(
     showNowPlaying: Boolean = false,
     onNowPlayingShown: () -> Unit = {},
 ) {
+    val appearance = rememberWearPlayerAppearance(playback, coverColorsEnabled)
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 3 })
     LaunchedEffect(showNowPlaying) {
         if (showNowPlaying) {
@@ -1267,6 +1270,7 @@ internal fun WearTopLevelPager(
                         activeUserApiName = activeUserApiName,
                     )
                     1 -> NowPlayingScreen(
+                        appearance = appearance,
                         playback = playback,
                         onPlaybackAction = onPlaybackAction,
                         onOpenMore = onOpenMore,
@@ -1274,6 +1278,7 @@ internal fun WearTopLevelPager(
                         onOpenLibrary = onOpenLocalLibrary,
                     )
                     else -> WearLyricsScreen(
+                        appearance = appearance,
                         playback = playback,
                         lyricsState = lyricsState,
                         positionProvider = positionProvider,

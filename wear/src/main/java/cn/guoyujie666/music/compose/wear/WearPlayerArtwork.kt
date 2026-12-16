@@ -16,9 +16,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.wear.compose.material3.ColorScheme
@@ -26,6 +29,7 @@ import androidx.wear.compose.material3.MaterialTheme
 import cn.guoyujie666.music.compose.playerappearance.LxFallbackThemeSeed
 import cn.guoyujie666.music.compose.playerappearance.PLAYER_ARTWORK_SIZE
 import cn.guoyujie666.music.compose.playerappearance.PlayerArtwork
+import cn.guoyujie666.music.compose.playerappearance.PlayerArtworkBackdrop
 import cn.guoyujie666.music.compose.playerappearance.createPlayerArtwork
 import cn.guoyujie666.music.compose.playerappearance.lxMaterialScheme
 import cn.guoyujie666.music.compose.playerappearance.lxSystemThemeSeed
@@ -47,11 +51,47 @@ private const val TRACK_THUMBNAIL_SIZE = 96
 private val watchArtworkCache by lazy { LruCache<String, PlayerArtwork>(6) }
 private val watchThumbnailCache by lazy { LruCache<String, ImageBitmap>(48) }
 
-/** Optional preview/test hook to inject deterministic track thumbnails without disk/network I/O. */
+/** Optional preview/test hook to inject deterministic track covers and thumbnails without disk/network I/O. */
 internal val LocalWearArtworkOverride = staticCompositionLocalOf<(String?) -> ImageBitmap?> { { null } }
 
+internal data class WearPlayerAppearance(
+    val artwork: PlayerArtwork?,
+    val colors: ColorScheme,
+    val playerSurface: Color,
+)
+
+// Resolve once per pager so both pages use the same decoded cover during a swipe.
 @Composable
-internal fun rememberWearPlayerArtwork(artworkUri: String?): PlayerArtwork? {
+internal fun rememberWearPlayerAppearance(
+    playback: WearPlaybackState,
+    coverColorsEnabled: Boolean = true,
+): WearPlayerAppearance {
+    val artwork = rememberWearPlayerArtwork(
+        playback.currentTrack?.artworkUri ?: playback.currentMediaId?.takeIf(::isLocalAudioReference),
+    )
+    val seed = artwork?.seed?.takeIf { coverColorsEnabled }
+    val colors = rememberWearPlayerColors(seed)
+    return remember(artwork, colors, seed) {
+        val surface = seed?.let { lerp(colors.surfaceContainer, Color(it), 0.32f) } ?: colors.surfaceContainer
+        WearPlayerAppearance(artwork, colors, surface)
+    }
+}
+
+@Composable
+internal fun WearPlayerBackdrop(appearance: WearPlayerAppearance, modifier: Modifier, lyrics: Boolean = false) {
+    // Use the palette surface without the extra seed tint behind small lyric text.
+    PlayerArtworkBackdrop(
+        artwork = appearance.artwork,
+        surface = if (lyrics) appearance.colors.surfaceContainer else appearance.playerSurface,
+        modifier = modifier,
+        scrimStrength = if (lyrics) 0.96f else 0.76f,
+    )
+}
+
+@Composable
+private fun rememberWearPlayerArtwork(artworkUri: String?): PlayerArtwork? {
+    val override = LocalWearArtworkOverride.current(artworkUri)
+    if (override != null) return remember(override) { createPlayerArtwork(override.asAndroidBitmap(), blurSigma = 4f) }
     val context = LocalContext.current
     val key = remember(artworkUri) { onlineCoverUrl(artworkUri) ?: artworkUri?.takeIf(::isLocalAudioReference) }
     var artwork by remember(context, key) { mutableStateOf(key?.let(watchArtworkCache::get)) }

@@ -6,6 +6,21 @@ import org.junit.Test
 
 class LyricHighlightTimingTest {
     @Test
+    fun sungLinesFollowWordModeAndRewindWithThePlayhead() {
+        val lines = linesAt(1_000L, 3_000L, 5_000L)
+        fun sung(time: Long, enabled: Boolean = true): List<Int> {
+            val active = LyricHighlightTiming.lineIndexAt(lines, time)
+            return lines.indices.filter { LyricHighlightTiming.isSungLine(it, active, enabled) }
+        }
+        assertEquals(emptyList<Int>(), sung(0))
+        assertEquals(listOf(0), sung(3_000))
+        assertEquals(listOf(0, 1), sung(5_000))
+        assertEquals(emptyList<Int>(), sung(5_000, enabled = false))
+        assertEquals(emptyList<Int>(), sung(2_999))
+        assertEquals(false, LyricHighlightTiming.isSungLine(0, -1, true))
+    }
+
+    @Test
     fun lineIndexAt_selectsTheLastStartedLineAcrossBoundariesAndGaps() {
         val lines = linesAt(1_000L, 3_000L, 5_000L)
 

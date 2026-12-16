@@ -22,14 +22,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
-import cn.guoyujie666.music.compose.playerappearance.PlayerArtworkBackdrop
 import com.google.android.horologist.audio.ui.material3.components.actions.SettingsButton
 import com.google.android.horologist.audio.ui.material3.components.actions.SettingsButtonDefaults
 import com.google.android.horologist.audio.ui.material3.components.actions.VolumeButton
@@ -51,11 +48,8 @@ internal fun NowPlayingScreen(
     onOpenMore: () -> Unit,
     onOpenVolume: () -> Unit,
     onOpenLibrary: () -> Unit,
+    appearance: WearPlayerAppearance = rememberWearPlayerAppearance(playback),
 ) {
-    val artwork = rememberWearPlayerArtwork(
-        playback.currentTrack?.artworkUri ?: playback.currentMediaId?.takeIf(::isLocalAudioReference),
-    )
-    val playerColors = rememberWearPlayerColors(artwork?.seed)
     val trackPosition = remember(playback.currentTrack, playback.positionMs, playback.durationMs) {
         val duration = playback.durationMs
         val progress = playback.progress
@@ -80,7 +74,7 @@ internal fun NowPlayingScreen(
     }
     val enabled = playback.currentTrack != null && onPlaybackAction != null
 
-    MaterialTheme(colorScheme = playerColors) {
+    MaterialTheme(colorScheme = appearance.colors) {
         val isWatch = LocalWatchWindow.current
         ScreenScaffold { _ ->
             HorologistPlayerScreen(
@@ -140,13 +134,7 @@ internal fun NowPlayingScreen(
                     )
                 },
                 background = {
-                    PlayerArtworkBackdrop(
-                        artwork = artwork,
-                        surface = artwork?.seed?.let { lerp(playerColors.surfaceContainer, Color(it), 0.32f) }
-                            ?: playerColors.surfaceContainer,
-                        scrimStrength = 0.76f,
-                        modifier = Modifier.matchParentSize(),
-                    )
+                    WearPlayerBackdrop(appearance, Modifier.matchParentSize())
                 },
             )
         }
