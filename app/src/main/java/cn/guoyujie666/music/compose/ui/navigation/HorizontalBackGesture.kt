@@ -1,11 +1,16 @@
 package cn.guoyujie666.music.compose.ui.navigation
 
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
@@ -21,6 +26,9 @@ import androidx.navigationevent.compose.NavigationEventState
 import androidx.navigationevent.compose.rememberNavigationEventState
 import cn.guoyujie666.music.compose.core.model.BackGestureSettings
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 internal val LocalBackGestures = compositionLocalOf { BackGestureSettings() }
 
@@ -50,20 +58,22 @@ internal fun Modifier.horizontalBackGesture(
     route: NavKey?,
 ): Modifier {
     if (!enabled) return this
-    val input = remember(dispatcher) { HorizontalBackInput(dispatcher) }
+    val scope = rememberCoroutineScope()
+    val input = remember(dispatcher, route) { HorizontalBackInput(dispatcher) }
     DisposableEffect(dispatcher, input) {
         dispatcher.addInput(input)
         onDispose {
-            input.finish(commit = false)
+            input.dispose()
             dispatcher.removeInput(input)
         }
     }
 
-    return pointerInput(input, route) {
+    return pointerInput(input) {
         awaitEachGesture {
             // Leave the down event alone, so taps and vertical scrolling still reach their targets.
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            if (down.type != PointerType.Touch) return@awaitEachGesture
+            // A new drag must not reuse a preview that is still returning to its origin.
+            if (down.type != PointerType.Touch || input.active) return@awaitEachGesture
             val slop = viewConfiguration.touchSlop
             try {
                 while (true) {
@@ -82,7 +92,7 @@ internal fun Modifier.horizontalBackGesture(
                     if (!change.pressed) {
                         if (input.active) {
                             change.consume()
-                            input.finish(commit = progress >= returnFraction)
+                            if (progress >= returnFraction) input.commit()
                         }
                         break
                     }
@@ -105,28 +115,65 @@ internal fun Modifier.horizontalBackGesture(
                     )
                 }
             } finally {
-                input.finish(commit = false)
+                input.cancelPreview(scope)
             }
         }
     }
 }
 
 private class HorizontalBackInput(private val dispatcher: NavigationEventDispatcher) : NavigationEventInput() {
-    var active: Boolean = false
-        private set
+    private var lastEvent: NavigationEvent? = null
+    val active: Boolean get() = lastEvent != null
+    private var rollback: Job? = null
 
     fun start(event: NavigationEvent): Boolean {
         if (!dispatcher.isEnabled || dispatcher.transitionState.value is NavigationEventTransitionState.InProgress) return false
         dispatchOnBackStarted(event)
-        active = true
+        lastEvent = event
         return true
     }
 
-    fun progress(event: NavigationEvent) = dispatchOnBackProgressed(event)
+    fun progress(event: NavigationEvent) {
+        lastEvent = event
+        dispatchOnBackProgressed(event)
+    }
 
-    fun finish(commit: Boolean) {
+    fun commit() {
+        lastEvent = null
+        dispatchOnBackCompleted()
+    }
+
+    fun cancelPreview(scope: CoroutineScope) {
+        val event = lastEvent ?: return
+        // Keep NavDisplay seeking until it has drawn the exact origin. Ending the
+        // gesture at a non-zero fraction can seed the next slide with a stale offset.
+        rollback = scope.launch {
+            try {
+                animate(event.progress, 0f, animationSpec = tween(120, easing = LinearOutSlowInEasing)) { value, _ ->
+                    dispatchOnBackProgressed(
+                        NavigationEvent(
+                            swipeEdge = NavigationEvent.EDGE_NONE,
+                            progress = value,
+                            touchX = event.touchX,
+                            touchY = event.touchY,
+                        )
+                    )
+                }
+                withFrameNanos { }
+            } finally {
+                cancel()
+            }
+        }
+    }
+
+    private fun cancel() {
         if (!active) return
-        active = false
-        if (commit) dispatchOnBackCompleted() else dispatchOnBackCancelled()
+        lastEvent = null
+        dispatchOnBackCancelled()
+    }
+
+    fun dispose() {
+        rollback?.cancel()
+        cancel()
     }
 }

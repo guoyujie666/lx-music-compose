@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -18,6 +19,9 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.ui.NavDisplay
+import androidx.navigation3.ui.NavDisplayTransitionEffects
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
@@ -65,11 +69,15 @@ class HorizontalBackGestureUiTest {
             enabled = true
         }
         swipePage(right = false)
-        compose.runOnIdle { assertEquals(0, pops) }
+        // Only the next swipe belongs to the back gesture.
+        val tapsBeforeBack = compose.runOnIdle {
+            assertEquals(0, pops)
+            taps
+        }
         swipePage(right = true)
         compose.runOnIdle {
             assertEquals(1, pops)
-            assertEquals(0, taps)
+            assertEquals(tapsBeforeBack, taps)
             enabled = false
         }
         swipePage(right = true)
@@ -98,6 +106,76 @@ class HorizontalBackGestureUiTest {
         }
         page.performTouchInput { up() }
         compose.runOnIdle { assertEquals(0, pops) }
+    }
+
+    @Test
+    fun dragsSettleFlushWithTheViewport() = checkPageBounds(shared = false)
+
+    @Test
+    fun dragsSettleFlushWithSharedBackground() = checkPageBounds(shared = true)
+
+    private fun checkPageBounds(shared: Boolean) {
+        val stack = mutableStateListOf("home", "theme")
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
+                Box(Modifier.fillMaxSize().testTag("viewport").horizontalBackGesture(
+                    owner.navigationEventDispatcher, stack.size > 1, null,
+                )) {
+                    NavDisplay(
+                        backStack = stack,
+                        transitionEffects = NavDisplayTransitionEffects(dimAmount = 0f, blockInputDuringTransition = true),
+                        predictivePopTransitionSpec = { slidePages(direction = 1, shared = shared) },
+                        entryProvider = { key ->
+                            NavEntry(key) { Box(Modifier.fillMaxSize().testTag(key)) }
+                        },
+                    )
+                }
+            }
+        }
+        val viewport = compose.onNodeWithTag("viewport")
+        fun assertAligned(tag: String) {
+            val expected = viewport.fetchSemanticsNode().boundsInRoot
+            val actual = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+            assertEquals(expected.left, actual.left, 0f)
+            assertEquals(expected.right, actual.right, 0f)
+        }
+        fun drag(fraction: Float) {
+            viewport.performTouchInput {
+                down(Offset(width * .2f, center.y))
+                moveTo(Offset(width * (.2f + fraction), center.y))
+            }
+            repeat(5) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.waitForIdle()
+            }
+            viewport.performTouchInput { up() }
+            compose.waitForIdle()
+        }
+        assertAligned("theme")
+        compose.mainClock.autoAdvance = false
+        drag(.20f)
+        val theme = compose.onNodeWithTag("theme")
+        val origin = viewport.fetchSemanticsNode().positionInRoot.x
+        var previous = theme.fetchSemanticsNode().positionInRoot.x - origin
+        assertTrue("The preview should follow the drag", previous > 0f)
+        repeat(12) {
+            compose.mainClock.advanceTimeByFrame()
+            val offset = theme.fetchSemanticsNode().positionInRoot.x - origin
+            assertTrue("Cancel moved from $previous to $offset", offset in 0f..previous)
+            previous = offset
+        }
+        compose.mainClock.advanceTimeBy(800)
+        assertAligned("theme")
+        // A second drag during rollback must not inherit the first drag's offset.
+        drag(.10f)
+        compose.mainClock.advanceTimeByFrame()
+        drag(.18f)
+        compose.mainClock.advanceTimeBy(800)
+        assertAligned("theme")
+        drag(.42f)
+        compose.mainClock.advanceTimeBy(800)
+        assertAligned("home")
+        compose.runOnIdle { assertEquals(listOf("home"), stack.toList()) }
     }
 
     @Test

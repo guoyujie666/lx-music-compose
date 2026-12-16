@@ -58,7 +58,7 @@ private fun Scene<NavKey>.playerFromMini(): Boolean =
     entries.lastOrNull()?.metadata?.get(PLAYER_FROM_MINI) == true
 
 // With transparent entries the two foregrounds must meet at the moving edge, not overlap.
-private fun slidePages(direction: Int, shared: Boolean) =
+internal fun slidePages(direction: Int, shared: Boolean) =
     (if (shared) slideInHorizontally(tween(300, easing = LinearEasing)) { -direction * it }
      else EnterTransition.None) togetherWith
         slideOutHorizontally(tween(300, easing = LinearEasing)) { direction * it }
