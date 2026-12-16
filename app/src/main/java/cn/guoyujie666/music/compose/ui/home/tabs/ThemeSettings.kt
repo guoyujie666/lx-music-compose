@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.guoyujie666.music.compose.core.model.PlayerCoverAnimation
 import cn.guoyujie666.music.compose.core.model.AppearanceMode
 import cn.guoyujie666.music.compose.core.model.ThemeColorSettings
 import cn.guoyujie666.music.compose.core.model.ThemeColorSource
@@ -112,6 +113,12 @@ internal fun ThemeSettings(viewModel: SettingsViewModel) {
     }
     val styleLabel = t("theme_color_style")
     val specLabel = t("theme_color_spec")
+    val transitionLabel = t("theme_cover_transition")
+    val transitionOptions = listOf(
+        PlayerCoverAnimation.Zoom to t("theme_cover_zoom"),
+        PlayerCoverAnimation.Flip to t("theme_cover_flip"),
+        PlayerCoverAnimation.Random to t("theme_cover_random"),
+    )
     val coverLabel = t("theme_cover_colors")
     val coverDescription = t("theme_cover_colors_desc")
     val backgroundLabel = t("theme_dynamic_background")
@@ -131,6 +138,8 @@ internal fun ThemeSettings(viewModel: SettingsViewModel) {
     }
     Column(Modifier.padding(top = 12.dp)) {
         SettingsGroup {
+            choice(transitionLabel, transitionOptions, settings.playerCoverAnimation,
+                onSelect = viewModel::updatePlayerCoverAnimation)
             toggle(coverLabel, coverDescription, themeColors.coverColorsEnabled) { enabled ->
                 viewModel.updateThemeColors { copy(coverColorsEnabled = enabled) }
             }

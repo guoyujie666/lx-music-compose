@@ -1,5 +1,6 @@
 package cn.guoyujie666.music.compose.ui.navigation
 
+import cn.guoyujie666.music.compose.core.model.PlayerCoverAnimation
 import cn.guoyujie666.music.compose.ui.navigation.PlayerTransitionRoute.HOME
 import cn.guoyujie666.music.compose.ui.navigation.PlayerTransitionRoute.OTHER
 import cn.guoyujie666.music.compose.ui.navigation.PlayerTransitionRoute.PLAYER
@@ -13,6 +14,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerCoverTransitionTest {
+    @Test fun onlyRandomModeDrawsAnAnimationOnOpen() {
+        assertFalse(PlayerCoverAnimation.Zoom.useFlip { error("Unexpected draw") })
+        assertTrue(PlayerCoverAnimation.Flip.useFlip { error("Unexpected draw") })
+        assertTrue(PlayerCoverAnimation.Random.useFlip { true })
+        assertFalse(PlayerCoverAnimation.Random.useFlip { false })
+    }
+
+    @Test fun bothCoversAgreeOnFlipDirectionDuringPushAndPop() {
+        for (opening in listOf(true, false)) {
+            val start = if (opening) 0f else 1f
+            val end = 1f - start
+            assertEquals(start, playerCoverFlipTarget(expanded = opening, visible = false), 0f)
+            assertEquals(start, playerCoverFlipTarget(expanded = !opening, visible = true), 0f)
+            assertEquals(end, playerCoverFlipTarget(expanded = opening, visible = true), 0f)
+            assertEquals(end, playerCoverFlipTarget(expanded = !opening, visible = false), 0f)
+        }
+    }
+
+    @Test fun flipSwitchesFacesEdgeOnAndKeepsArtworkUpright() {
+        assertEquals(0f, playerCoverRotationY(0f), 0f)
+        assertEquals(45f, playerCoverRotationY(0.25f), 0f)
+        assertEquals(-90f, playerCoverRotationY(0.5f), 0f)
+        assertEquals(-45f, playerCoverRotationY(0.75f), 0f)
+        assertEquals(0f, playerCoverRotationY(1f), 0f)
+    }
+
     @Test fun onlyMiniPlayerPushUsesTheCover() {
         assertTrue(usesPlayerCoverTransition(HOME, PLAYER, fromMiniPlayer = true, coverSettled = true))
         assertFalse(usesPlayerCoverTransition(HOME, PLAYER, fromMiniPlayer = false, coverSettled = true))

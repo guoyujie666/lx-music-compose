@@ -4,6 +4,17 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
+enum class PlayerCoverAnimation {
+    Zoom, Flip, Random;
+
+    fun useFlip(coinToss: () -> Boolean = { kotlin.random.Random.nextBoolean() }): Boolean = when (this) {
+        Zoom -> false
+        Flip -> true
+        Random -> coinToss()
+    }
+}
+
+@Serializable
 data class BackGestureSettings(
     val predictiveBackEnabled: Boolean = true,
     val horizontalBackEnabled: Boolean = false,
@@ -28,6 +39,9 @@ data class AppSetting(
 
     @SerialName("common.backGestures")
     val backGestures: BackGestureSettings = BackGestureSettings(),
+
+    @SerialName("appearance.playerCoverAnimation")
+    val playerCoverAnimation: PlayerCoverAnimation = PlayerCoverAnimation.Zoom,
 
     // === Common ===
     @SerialName("common.langId")

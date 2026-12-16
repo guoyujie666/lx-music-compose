@@ -73,12 +73,14 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
     val sharedBackground = LocalThemeColors.current.usesSharedBackground
 
     // Keep the outgoing player's selection available until the pop transition finishes.
+    val flipCover = rememberSaveable { mutableStateOf(false) }
     val coverSettled = rememberSaveable { mutableStateOf(true) }
     val sharedScope = this
 
     CompositionLocalProvider(
         LocalNavigator provides navigator,
         LocalPlayerSharedTransition provides sharedScope,
+        LocalPlayerCoverFlip provides flipCover.value,
         LocalBackGestures provides backGestures,
     ) {
         val onBack: () -> Unit = navigator::pop
@@ -93,7 +95,9 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
                 // Keep the keys used by Navigation3 1.1 when restoring saved page state.
                 entry<HomeRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(PLAYER_TRANSITION_ROLE to PlayerTransitionRoute.HOME)) {
                     ArtworkPage {
-                        HomeScreen(navigator = navigator, onOpenPlayer = {
+                        HomeScreen(navigator = navigator, onOpenPlayer = { useFlip ->
+                            // Keep the same choice through recomposition, back previews and pop.
+                            flipCover.value = useFlip
                             coverSettled.value = true
                             navigator.push(PlayDetailRoute(fromMiniPlayer = true))
                         })

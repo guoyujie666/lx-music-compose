@@ -3,6 +3,7 @@ package cn.guoyujie666.music.compose.ui.home.viewmodel
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cn.guoyujie666.music.compose.core.model.PlayerCoverAnimation
 import cn.guoyujie666.music.compose.core.model.AppearanceMode
 import cn.guoyujie666.music.compose.core.model.BackGestureSettings
 import cn.guoyujie666.music.compose.core.model.AppSetting
@@ -145,6 +146,10 @@ class SettingsViewModel @Inject constructor(
 
     fun updateThemeColors(block: ThemeColorSettings.() -> ThemeColorSettings) {
         viewModelScope.launch { settingsManager.updateThemeColors(block) }
+    }
+
+    fun updatePlayerCoverAnimation(animation: PlayerCoverAnimation) {
+        viewModelScope.launch { settingsManager.updatePlayerCoverAnimation(animation) }
     }
 
     fun updateBackGestures(block: BackGestureSettings.() -> BackGestureSettings) {

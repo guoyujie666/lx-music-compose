@@ -94,7 +94,7 @@ internal val LocalMiniPlayerBottomPadding = staticCompositionLocalOf { 0.dp }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun HomeScreen(navigator: Navigator, onOpenPlayer: () -> Unit) {
+fun HomeScreen(navigator: Navigator, onOpenPlayer: (useFlip: Boolean) -> Unit) {
     val player: PlayerViewModel = hiltViewModel()
     val preferences: SettingsViewModel = hiltViewModel()
     val settings by preferences.settings.collectAsStateWithLifecycle()
@@ -208,7 +208,7 @@ fun HomeScreen(navigator: Navigator, onOpenPlayer: () -> Unit) {
                     HomeMiniPlayer(
                         player = player,
                         allowSeek = settings.allowProgressBarSeek,
-                        onOpenPlayer = onOpenPlayer,
+                        onOpenPlayer = { onOpenPlayer(settings.playerCoverAnimation.useFlip()) },
                         modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { playerHeight = it.height }
                             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal))
                             .padding(horizontal = 12.dp, vertical = 6.dp).widthIn(max = 640.dp),

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import cn.guoyujie666.music.compose.core.model.PlayerCoverAnimation
 import cn.guoyujie666.music.compose.core.model.AppSetting
 import cn.guoyujie666.music.compose.core.model.AppearanceMode
 import cn.guoyujie666.music.compose.core.model.BackGestureSettings
@@ -57,6 +58,7 @@ class SettingsManager @Inject constructor(
         private val KEY_DYNAMIC_BACKGROUND = booleanPreferencesKey("appearance.colors.dynamicBackground")
         private val KEY_DYNAMIC_COVER_COLORS = booleanPreferencesKey("appearance.colors.dynamicCoverColors")
         private val KEY_SHARE_BACKGROUND = booleanPreferencesKey("appearance.colors.shareBackground")
+        private val KEY_PLAYER_COVER_ANIMATION = stringPreferencesKey("appearance.playerCoverAnimation")
         private val KEY_PREDICTIVE_BACK = booleanPreferencesKey("common.backGestures.predictiveBackEnabled")
         private val KEY_HORIZONTAL_BACK = booleanPreferencesKey("common.backGestures.horizontalBackEnabled")
         private val defaultBackGestures = BackGestureSettings()
@@ -186,6 +188,9 @@ class SettingsManager @Inject constructor(
         AppSetting(
             version = prefs[KEY_VERSION] ?: "2.0.0",
             appearanceMode = AppearanceMode.fromStorage(prefs[APPEARANCE_MODE_KEY]),
+            playerCoverAnimation = PlayerCoverAnimation.entries.firstOrNull {
+                it.name == prefs[KEY_PLAYER_COVER_ANIMATION]
+            } ?: PlayerCoverAnimation.Zoom,
             backGestures = readBackGestures(prefs),
             themeColors = readThemeColors(prefs),
             langId = prefs[KEY_LANG_ID],
@@ -298,6 +303,10 @@ class SettingsManager @Inject constructor(
         prefs[KEY_SHARE_BACKGROUND] = settings.shareBackground
     }
 
+    suspend fun updatePlayerCoverAnimation(animation: PlayerCoverAnimation) {
+        context.dataStore.edit { it[KEY_PLAYER_COVER_ANIMATION] = animation.name }
+    }
+
     suspend fun updateBackGestures(block: BackGestureSettings.() -> BackGestureSettings) {
         context.dataStore.edit { prefs -> writeBackGestures(prefs, readBackGestures(prefs).block()) }
     }
@@ -324,6 +333,7 @@ class SettingsManager @Inject constructor(
 
     suspend fun restoreSettings(update: AppSetting) = context.dataStore.edit { prefs ->
         prefs[APPEARANCE_MODE_KEY] = update.appearanceMode.storageValue
+        prefs[KEY_PLAYER_COVER_ANIMATION] = update.playerCoverAnimation.name
         writeBackGestures(prefs, update.backGestures)
         writeThemeColors(prefs, update.themeColors)
         writeSettings(prefs, update)
