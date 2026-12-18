@@ -460,8 +460,34 @@ class PlayerController @Inject constructor(
     /** Remove songs from the default list (试听列表) by IDs */
     fun removeFromDefaultList(ids: Set<String>) {
         defaultList.removeAll { it.id in ids }
+        onListSongsRemoved("default", ids)
         saveDefaultList()
         _defaultListVersion.value++
+    }
+
+    /** Keep the playing queue in sync with single and multi-delete operations. */
+    fun onListSongsRemoved(removedFrom: String, ids: Set<String>) {
+        if (ids.isEmpty() || listId != removedFrom) return
+        val current = _currentMusicInfo.value ?: return
+        val previous = musicList
+        val anchor = _playInfo.value.playerPlayIndex
+        val remaining = previous.filterNot { it.id in ids }
+        if (remaining.size == previous.size) return
+        musicList = remaining
+        tempPlayList.removeAll { it.listId == removedFrom && it.musicInfo.id in ids }
+        clearPlayedList()
+        if (remaining.isEmpty()) {
+            stop()
+            return
+        }
+        // Keep the last surviving predecessor as the anchor when the current song is gone.
+        val newIndex = previous.take(anchor + 1).count { it.id !in ids } - 1
+        _playInfo.update { it.copy(playerPlayIndex = newIndex) }
+        if (current.listId == removedFrom && current.musicInfo.id in ids) {
+            playNext(isAuto = false)
+        } else {
+            savePlayState(force = true)
+        }
     }
 
     /** Add songs to default list (试听列表) without playing — used for import */
@@ -841,14 +867,9 @@ class PlayerController @Inject constructor(
         val seek = pendingSeek?.takeIf { it.matches(musicInfo) }
         pendingSeek = seek
         val start = seek?.positionMs ?: 0L
-        val duration = parseIntervalMs(musicInfo.interval)
-        _progress.value = PlaybackProgress(
-            nowPlayTime = start,
-            maxPlayTime = duration,
-            progress = if (duration > 0) (start.toFloat() / duration).coerceIn(0f, 1f) else 0f,
-            nowPlayTimeStr = formatTime(start),
-            maxPlayTimeStr = formatTime(duration)
-        )
+        val initial = initialProgress(musicInfo, start)
+        val duration = initial.maxPlayTime
+        _progress.value = initial
         _lyricLines.value = emptyList()
         val initialPic = loadCachedPic(musicInfo.id)?.takeIf(String::isNotBlank)
             ?: musicInfo.meta.picUrl?.takeIf(String::isNotBlank)
@@ -1061,8 +1082,22 @@ class PlayerController @Inject constructor(
         if (requestId == playbackRequestId) _lyricLines.value = lines
     }
 
+    private fun initialProgress(musicInfo: MusicInfo, start: Long): PlaybackProgress {
+        val duration = parseIntervalMs(musicInfo.interval)
+        return PlaybackProgress(
+            nowPlayTime = start,
+            maxPlayTime = duration,
+            progress = if (duration > 0) (start.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+            nowPlayTimeStr = formatTime(start),
+            maxPlayTimeStr = formatTime(duration)
+        )
+    }
+
     private fun setPlayMusicInfo(listId: String, musicInfo: MusicInfo, isTempPlay: Boolean = false) {
         pendingSeek = null
+        // Never publish a new song with the previous song's elapsed time, even while
+        // the old Media3 timeline is retained for the notification during URL lookup.
+        _progress.value = initialProgress(musicInfo, 0L)
         _currentMusicInfo.value = PlayMusicInfo(musicInfo, listId, isTempPlay)
         // Temporary items keep the main queue's position as their return point.
         if (!isTempPlay) {

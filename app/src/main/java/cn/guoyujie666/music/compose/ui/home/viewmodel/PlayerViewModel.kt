@@ -131,6 +131,7 @@ class PlayerViewModel @Inject constructor(
     fun playSong(song: MusicInfo) = playerController.playFromDefault(song)
     fun playInList(listId: String, list: List<MusicInfo>, index: Int) = playerController.playInList(listId, list, index)
     fun getDefaultList(): List<MusicInfo> = playerController.getDefaultList()
+    fun onListSongsRemoved(listId: String, ids: Set<String>) = playerController.onListSongsRemoved(listId, ids)
     fun removeFromDefaultList(ids: Set<String>) = playerController.removeFromDefaultList(ids)
     fun addToDefaultList(songs: List<MusicInfo>) = playerController.addToDefaultList(songs)
     fun sortDefaultList(songs: List<MusicInfo>) = playerController.replaceDefaultList(songs)

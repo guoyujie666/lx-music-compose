@@ -496,7 +496,7 @@ class WearScreenshotTest {
             currentMediaId = samplePlaylistSongs.first().id,
             isPlaying = true,
             canPlay = true,
-            onPlaySongs = { _, _ -> true },
+            onPlaySongs = { _, _, _ -> true },
             onRemoveSong = {},
             onOpenSongDetail = {},
             onOpenManage = {},
@@ -512,7 +512,7 @@ class WearScreenshotTest {
             currentMediaId = null,
             isPlaying = false,
             canPlay = true,
-            onPlaySongs = { _, _ -> false },
+            onPlaySongs = { _, _, _ -> false },
             onRemoveSong = {},
             onOpenSongDetail = {},
             onOpenManage = {},
@@ -778,6 +778,7 @@ class WearScreenshotTest {
             onPlaySongs = { _, _ -> },
             onPlayNext = {},
             onOpenSongDetail = {},
+            onPlayAll = { _, _ -> },
             onToggleCollect = {},
             onSyncCollected = {},
             onLoadMore = {},
@@ -870,6 +871,7 @@ class WearScreenshotTest {
         )
         cn.guoyujie666.music.compose.wear.lyrics.WearLyricsScreen(
             playback = activePlayback.copy(positionMs = 87_500L),
+            positionProvider = { 87_500L },
             lyricsState = cn.guoyujie666.music.compose.wear.lyrics.WearLyricsUiState(
                 songId = "wy:wy_blue_hour",
                 parsed = parsed,
@@ -1070,6 +1072,7 @@ class WearScreenshotTest {
             onToggleAudioOffload = {},
             onToggleStartupAutoPlay = {},
             onToggleSavePlayTime = {},
+            onSelectTrialPosition = {},
             onToggleAutoSkipFailed = {},
         )
     }

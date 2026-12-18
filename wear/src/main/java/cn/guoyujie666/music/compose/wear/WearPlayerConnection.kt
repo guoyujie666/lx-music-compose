@@ -253,6 +253,7 @@ internal class WearPlayerConnection(private val context: Context) {
 
         playback.value = WearPlaybackState(
             currentTrack = track,
+            currentOnlineSong = item?.onlineSong(),
             queue = List(player.mediaItemCount) { player.getMediaItemAt(it).toWearTrack() },
             currentQueueIndex = player.currentMediaItemIndex.takeIf { track != null },
             isPlaying = player.isPlaying,

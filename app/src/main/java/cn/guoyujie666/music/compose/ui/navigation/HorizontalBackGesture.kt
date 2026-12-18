@@ -6,7 +6,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -18,9 +21,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.navigation3.runtime.NavKey
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
+import androidx.navigationevent.NavigationEventDispatcherOwner
+import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.NavigationEventInput
 import androidx.navigationevent.NavigationEventTransitionState
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.NavigationEventState
 import androidx.navigationevent.compose.rememberNavigationEventState
@@ -42,12 +48,53 @@ internal fun <T : NavigationEventInfo> rememberBackGestureState(
     predictiveBackEnabled: Boolean,
     onBack: () -> Unit,
 ): NavigationEventState<T> {
-    // NavDisplay remembers observers of its initial state. Keep that object for its entire lifetime
-    // and send progress to a separate handler when predictive animation is disabled.
+    // The system can cancel at a nonzero fraction. Give NavDisplay its own input so
+    // both system and app gestures can render the exact origin before going idle.
+    val parent = checkNotNull(LocalNavigationEventDispatcherOwner.current).navigationEventDispatcher
+    val owner = remember {
+        object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher()
+        }
+    }
     val preview = rememberNavigationEventState(currentInfo, backInfo)
-    val completion = rememberNavigationEventState(currentInfo, backInfo)
-    NavigationBackHandler(preview, isBackEnabled = canGoBack && predictiveBackEnabled, onBackCompleted = onBack)
-    NavigationBackHandler(completion, isBackEnabled = canGoBack && !predictiveBackEnabled, onBackCompleted = onBack)
+    CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
+        NavigationBackHandler(preview, onBackCompleted = onBack)
+    }
+    val scope = rememberCoroutineScope()
+    val enabled = rememberUpdatedState(predictiveBackEnabled)
+    val complete = rememberUpdatedState(onBack)
+    val input = remember { HorizontalBackInput(owner.navigationEventDispatcher) }
+    val handler = remember(parent) {
+        object : NavigationEventHandler<T>(currentInfo, canGoBack) {
+            override fun onBackStarted(event: NavigationEvent) {
+                input.dispose()
+                if (enabled.value) input.start(event)
+            }
+
+            override fun onBackProgressed(event: NavigationEvent) {
+                if (input.active) input.progress(event)
+            }
+
+            override fun onBackCancelled() = input.cancelPreview(scope)
+
+            override fun onBackCompleted() {
+                if (input.active) input.commit() else complete.value()
+            }
+        }
+    }
+    SideEffect {
+        handler.setInfo(currentInfo, backInfo)
+        handler.isBackEnabled = canGoBack
+    }
+    DisposableEffect(parent, input) {
+        owner.navigationEventDispatcher.addInput(input)
+        parent.addHandler(handler)
+        onDispose {
+            handler.remove()
+            input.dispose()
+            owner.navigationEventDispatcher.removeInput(input)
+        }
+    }
     return preview
 }
 
@@ -145,6 +192,10 @@ private class HorizontalBackInput(private val dispatcher: NavigationEventDispatc
 
     fun cancelPreview(scope: CoroutineScope) {
         val event = lastEvent ?: return
+        if (event.progress <= 0f) {
+            cancel()
+            return
+        }
         // Keep NavDisplay seeking until it has drawn the exact origin. Ending the
         // gesture at a non-zero fraction can seed the next slide with a stale offset.
         rollback = scope.launch {
@@ -152,7 +203,7 @@ private class HorizontalBackInput(private val dispatcher: NavigationEventDispatc
                 animate(event.progress, 0f, animationSpec = tween(120, easing = LinearOutSlowInEasing)) { value, _ ->
                     dispatchOnBackProgressed(
                         NavigationEvent(
-                            swipeEdge = NavigationEvent.EDGE_NONE,
+                            swipeEdge = event.swipeEdge,
                             progress = value,
                             touchX = event.touchX,
                             touchY = event.touchY,
@@ -161,7 +212,8 @@ private class HorizontalBackInput(private val dispatcher: NavigationEventDispatc
                 }
                 withFrameNanos { }
             } finally {
-                cancel()
+                // A second gesture may have replaced the one whose rollback was cancelled.
+                if (lastEvent === event) cancel()
             }
         }
     }

@@ -416,6 +416,48 @@ class PlayerControllerTest {
     }
 
     @Test
+    fun deletingCurrentAndEarlierSongsStartsNextAtZeroEvenDuringUrlLookup() = regression {
+        createController()
+        controller.playInList("main", listOf(a, b, c), 1)
+        runCurrent()
+        controller.seekTo(74_000L)
+        val gate = urlGate()
+        coEvery { source.getMusicUrl(c, any()) } coAnswers { gate.await() }
+        controller.onListSongsRemoved("main", setOf(a.id, b.id))
+        runCurrent()
+        assertCurrent(c)
+        assertEquals(0L, controller.progress.value.nowPlayTime)
+        assertEquals(0f, controller.progress.value.progress, 0f)
+        assertEquals(0L, savedState["time"])
+        assertEquals(0L, controller.lyricPlaybackPosition())
+        gate.complete(Result.success("https://example.com/c"))
+        runCurrent()
+        assertEquals(0L, loads.last().startPositionMs)
+        controller.playPrev()
+        runCurrent()
+        assertCurrent(c)
+        controller.onListSongsRemoved("main", setOf(c.id))
+        assertNull(controller.currentMusicInfo.value)
+    }
+
+    @Test
+    fun removingAnotherSongPreservesTimeAndRemovingLastTrialSongWrapsToFirst() = regression {
+        createController()
+        controller.addToDefaultList(listOf(a, b, c))
+        controller.playInList("default", controller.getDefaultList(), 2)
+        runCurrent()
+        controller.seekTo(31_000L)
+        controller.removeFromDefaultList(setOf(b.id))
+        assertEquals(31_000L, controller.progress.value.nowPlayTime)
+        controller.removeFromDefaultList(setOf(c.id))
+        assertCurrent(a)
+        assertEquals(0L, controller.progress.value.nowPlayTime)
+        runCurrent()
+        assertEquals(0L, loads.last().startPositionMs)
+        assertEquals(listOf(a), controller.getDefaultList())
+    }
+
+    @Test
     fun seekOfLoadedSongDoesNotBecomeNextSongsStartPosition() = regression {
         createController()
         controller.playInList("main", listOf(a, b), 0)

@@ -622,6 +622,7 @@ internal fun WearOnlinePlaylistScreen(
     onPlaySongs: (List<MusicInfo>, Int) -> Unit,
     onPlayNext: (MusicInfo) -> Unit,
     onOpenSongDetail: (MusicInfo) -> Unit,
+    onPlayAll: (List<MusicInfo>, Int) -> Unit,
     onToggleCollect: () -> Unit,
     onSyncCollected: () -> Unit,
     onLoadMore: () -> Unit,
@@ -675,7 +676,7 @@ internal fun WearOnlinePlaylistScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     FilledTonalButton(
-                        onClick = { if (uiState.songs.isNotEmpty()) onPlaySongs(uiState.songs, 0) },
+                        onClick = { if (uiState.songs.isNotEmpty()) onPlayAll(uiState.songs, 0) },
                         enabled = uiState.songs.isNotEmpty(),
                         modifier = Modifier.weight(1f),
                         transformation = SurfaceTransformation(spec),

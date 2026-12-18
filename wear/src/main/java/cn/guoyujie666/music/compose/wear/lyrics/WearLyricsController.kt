@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.LruCache
 import cn.guoyujie666.music.compose.core.lyric.LrcParser
 import cn.guoyujie666.music.compose.core.lyric.ParsedLyric
+import cn.guoyujie666.music.compose.core.model.LyricInfo
 import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaLocal
@@ -18,6 +19,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -62,6 +64,7 @@ internal class WearLyricsController @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cache = LruCache<String, ParsedLyric>(16)
+    private val recentLyrics = RecentLyricsCache(context.cacheDir)
     private val prefs = context.getSharedPreferences("wear_lyrics", Context.MODE_PRIVATE)
     private val _uiState = MutableStateFlow(WearLyricsUiState(settings = WearLyricsSettings(
         wordHighlight = prefs.getBoolean("wordHighlight", false),
@@ -97,7 +100,15 @@ internal class WearLyricsController @Inject constructor(
 
         _uiState.update { it.copy(songId = cacheKey, parsed = null, isLoading = true) }
         fetchJob = scope.launch {
-            val parsed = try {
+            // Show saved lyrics before waiting for a network request after process death.
+            val saved = if (song.isLocal) null else recentLyrics.read(cacheKey)?.let { info ->
+                runCatching { lrcParser.fromLyricInfo(info) }.getOrNull()?.takeIf { it.lines.isNotEmpty() }
+            }
+            ensureActive()
+            if (saved != null) {
+                _uiState.update { if (it.songId == cacheKey) it.copy(parsed = saved, isLoading = false) else it }
+            }
+            val fetched = try {
                 fetchParsedLyric(song)
             } catch (e: CancellationException) {
                 throw e
@@ -105,9 +116,8 @@ internal class WearLyricsController @Inject constructor(
                 null
             }
             ensureActive()
-            if (parsed != null && parsed.lines.isNotEmpty()) {
-                cache.put(cacheKey, parsed)
-            }
+            val parsed = fetched?.takeIf { it.lines.isNotEmpty() } ?: saved
+            if (parsed != null) cache.put(cacheKey, parsed)
             _uiState.update { cur ->
                 if (cur.songId != cacheKey) cur
                 else cur.copy(parsed = parsed, isLoading = false)
@@ -151,17 +161,20 @@ internal class WearLyricsController @Inject constructor(
         // 2. Built-in metadata source lyric
         val builtIn = aggregateSearch.getSource(song.source)
         val builtInLyric = runCatching { builtIn?.getLyric(song)?.getOrNull() }.getOrNull()
-        if (builtInLyric != null && builtInLyric.lyric.isNotBlank()) {
-            return lrcParser.parse(builtInLyric.lyric, builtInLyric.tlyric, builtInLyric.rlyric, builtInLyric.lxlyric)
-        }
+        parseOnline(song, builtInLyric)?.let { return it }
 
         // 3. Fallback to active custom JS source bridge if loaded
         val userBridge = sourceRegistry.getAllSources().firstOrNull { it is UserApiSourceBridge }
         val userLyric = runCatching { userBridge?.getLyric(song)?.getOrNull() }.getOrNull()
-        if (userLyric != null && userLyric.lyric.isNotBlank()) {
-            return lrcParser.parse(userLyric.lyric, userLyric.tlyric, userLyric.rlyric, userLyric.lxlyric)
-        }
+        return parseOnline(song, userLyric)
+    }
 
-        return null
+    private suspend fun parseOnline(song: MusicInfo, info: LyricInfo?): ParsedLyric? {
+        currentCoroutineContext().ensureActive()
+        if (info == null || info.lyric.isBlank()) return null
+        val parsed = lrcParser.fromLyricInfo(info)
+        if (parsed.lines.isEmpty()) return null
+        recentLyrics.write("${song.source}:${song.id}", info)
+        return parsed
     }
 }

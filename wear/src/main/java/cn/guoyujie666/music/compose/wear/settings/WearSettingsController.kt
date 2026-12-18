@@ -35,6 +35,7 @@ internal data class WearSettingsUiState(
     val startupAutoPlay: Boolean = false,
     val savePlayTime: Boolean = true,
     val autoSkipFailedTrack: Boolean = true,
+    val trialSongsAtTop: Boolean = false,
     val sourceNameType: String = "alias",
     val coverColorsEnabled: Boolean = true,
     val appearanceMode: AppearanceMode = AppearanceMode.Dark,
@@ -74,6 +75,7 @@ internal class WearSettingsController @Inject constructor(
                 _uiState.update { cur ->
                     cur.copy(
                         playQuality = setting.playQuality,
+                        trialSongsAtTop = setting.listAddMusicLocationType == "top",
                         startupAutoPlay = setting.startupAutoPlay,
                         savePlayTime = setting.isSavePlayTime,
                         sourceNameType = setting.sourceNameType,
@@ -92,6 +94,10 @@ internal class WearSettingsController @Inject constructor(
             val usage = cacheManager.currentUsageBytes()
             _uiState.update { it.copy(cacheUsageBytes = usage, cacheLimitMb = cacheManager.cacheLimitMb()) }
         }
+    }
+
+    fun setTrialSongsAtTop(enabled: Boolean) {
+        updateCoreSetting { it.copy(listAddMusicLocationType = if (enabled) "top" else "bottom") }
     }
 
     fun setPlayQuality(quality: Quality) {

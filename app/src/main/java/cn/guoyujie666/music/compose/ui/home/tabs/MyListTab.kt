@@ -239,16 +239,7 @@ fun MyListTab(modifier: Modifier = Modifier, isActivePage: Boolean = true) {
             playerVM.removeFromDefaultList(ids)
         } else {
             userListVM.removeSongs(activeListId, ids)
-        }
-        // If deleting the currently playing song, skip to next
-        if (currentMusicListId == activeListId && currentMusicId in ids) {
-            val remaining = if (activeListId == "default") playerVM.getDefaultList()
-                else userListVM.getSongs(activeListId)
-            if (remaining.isEmpty()) {
-                playerVM.stop()
-            } else {
-                playerVM.playNext()
-            }
+            playerVM.onListSongsRemoved(activeListId, ids)
         }
         selectedIds = emptySet()
         rangeStartId = null

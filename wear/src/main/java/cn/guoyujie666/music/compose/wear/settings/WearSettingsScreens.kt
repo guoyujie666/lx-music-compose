@@ -202,6 +202,7 @@ internal fun WearPlaybackSettingsScreen(
     onToggleStartupAutoPlay: (Boolean) -> Unit,
     onToggleSavePlayTime: (Boolean) -> Unit,
     onToggleAutoSkipFailed: (Boolean) -> Unit,
+    onSelectTrialPosition: (Boolean) -> Unit,
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
@@ -269,6 +270,23 @@ internal fun WearPlaybackSettingsScreen(
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     label = { Text(stringResource(R.string.setting_auto_skip_failed), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            item {
+                ListSubHeader(
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                ) { Text(stringResource(R.string.setting_trial_position)) }
+            }
+            items(listOf(true, false), key = { "trial_top_$it" }) { top ->
+                RadioButton(
+                    selected = uiState.trialSongsAtTop == top,
+                    onSelect = { onSelectTrialPosition(top) },
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = { Text(stringResource(if (top) R.string.setting_trial_top else R.string.setting_trial_bottom)) },
                 )
             }
             item {

@@ -2,8 +2,12 @@ package cn.guoyujie666.music.compose.wear
 
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import cn.guoyujie666.music.compose.core.model.KnownSources
+import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -31,6 +35,7 @@ internal data class PersistedWearTrack(
     val artist: String = "",
     val album: String = "",
     val artworkUri: String? = null,
+    val onlineSong: MusicInfo? = null,
 )
 
 @Serializable
@@ -65,6 +70,31 @@ internal class WearPlaybackStateStore(context: Context) {
     }
 }
 
+private const val EXTRA_ONLINE_SONG = "lx.onlineSong"
+private val songJson = Json { ignoreUnknownKeys = true }
+
+// Media3 sends metadata extras to reconnecting controllers, unlike a process-local tag.
+internal fun MediaItem.withOnlineSong(song: MusicInfo?): MediaItem {
+    if (song == null || song.isLocal || song.id != mediaId) return this
+    val extras = mediaMetadata.extras?.let { Bundle(it) } ?: Bundle()
+    extras.putString(EXTRA_ONLINE_SONG, songJson.encodeToString(MusicInfo.serializer(), song))
+    return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
+}
+
+internal fun MediaItem.onlineSong(): MusicInfo? {
+    val encoded = mediaMetadata.extras?.getString(EXTRA_ONLINE_SONG) ?: return null
+    return runCatching { songJson.decodeFromString(MusicInfo.serializer(), encoded) }.getOrNull()
+        ?.takeIf { it.id == mediaId && !it.isLocal }
+}
+
+private fun PersistedWearTrack.legacyOnlineSong(): MusicInfo? {
+    if (Uri.parse(uri).scheme !in listOf("http", "https")) return null
+    val source = mediaId.substringBefore('_')
+    val songId = mediaId.substringAfter('_', "")
+    if (source !in KnownSources.allOnline || songId.isBlank()) return null
+    return MusicInfo(mediaId, title, artist, source, meta = MusicInfoMetaOnline(songId, album, artworkUri))
+}
+
 internal fun PersistedWearTrack.toMediaItem(): MediaItem = MediaItem.Builder()
     .setMediaId(mediaId)
     .setUri(Uri.parse(uri))
@@ -77,6 +107,7 @@ internal fun PersistedWearTrack.toMediaItem(): MediaItem = MediaItem.Builder()
             .build(),
     )
     .build()
+    .withOnlineSong(onlineSong ?: legacyOnlineSong())
 
 internal fun MediaItem.toPersistedWearTrack(): PersistedWearTrack? {
     val uriStr = localConfiguration?.uri?.toString() ?: mediaId.takeIf { it.isNotBlank() } ?: return null
@@ -87,6 +118,7 @@ internal fun MediaItem.toPersistedWearTrack(): PersistedWearTrack? {
         artist = mediaMetadata.artist?.toString().orEmpty(),
         album = mediaMetadata.albumTitle?.toString().orEmpty(),
         artworkUri = mediaMetadata.artworkUri?.toString(),
+        onlineSong = onlineSong(),
     )
 }
 

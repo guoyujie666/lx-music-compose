@@ -71,7 +71,7 @@ class WearActivity : ComponentActivity() {
     private var storageRoots by mutableStateOf<List<WearStorageRoot>>(emptyList())
     private var hasAllFilesAccess by mutableStateOf(false)
     private var lastBackupResult by mutableStateOf<WearBackupActionResult?>(null)
-    private var knownOnlineSongs by mutableStateOf<Map<String, MusicInfo>>(emptyMap())
+    private var onlineSongs by mutableStateOf<Map<String, MusicInfo>>(emptyMap())
     private var sourceSwitchOrigin by mutableStateOf<MusicInfo?>(null)
     private var sourceSwitchAlternatives by mutableStateOf<List<MusicInfo>>(emptyList())
     private var sourceSwitchLoading by mutableStateOf(false)
@@ -113,6 +113,11 @@ class WearActivity : ComponentActivity() {
             val settingsState by settingsController.uiState.collectAsStateWithLifecycle()
             val syncState by syncController.uiState.collectAsStateWithLifecycle()
 
+            val knownOnlineSongs = remember(onlineSongs, playback.currentOnlineSong) {
+                val restored = playback.currentOnlineSong
+                if (restored != null && restored.id !in onlineSongs) onlineSongs + (restored.id to restored)
+                else onlineSongs
+            }
             val remoteTrack = syncState.remotePlayback.currentTrack
             LaunchedEffect(syncState.target, remoteTrack, playback.currentMediaId, playback.currentTrack, knownOnlineSongs, playlistState, library) {
                 if (syncState.target == PlaybackTarget.Phone) {
@@ -147,7 +152,7 @@ class WearActivity : ComponentActivity() {
                 val cover = userApiController.resolveArtwork(song) ?: return@LaunchedEffect
                 ensureActive()
                 if (knownOnlineSongs[song.id] == song) {
-                    knownOnlineSongs = knownOnlineSongs + (song.id to song.copy(meta = meta.copy(picUrl = cover)))
+                    onlineSongs = onlineSongs + (song.id to song.copy(meta = meta.copy(picUrl = cover)))
                 }
             }
             val decoratedPlayback = remember(playback.currentTrack, playback.queue, knownOnlineSongs) {
@@ -259,7 +264,8 @@ class WearActivity : ComponentActivity() {
                     onRetryComments = commentController::retry,
                     onStartSourceSwitch = ::startSourceSwitch,
                     onSelectAlternativeSource = { alt -> playOnlineSongsAsync(listOf(alt), 0) },
-                    onPlayOnlineSongs = ::playOnlineSongsAsync,
+                    onPlayTrialSong = { songs, index -> playOnlineSongsAsync(songs, index, recordTrial = true) },
+                    onPlayOnlineSongs = { songs, index -> playOnlineSongsAsync(songs, index) },
                     onAddOnlinePlayNext = ::addOnlinePlayNextAsync,
                 )
             }
@@ -295,6 +301,7 @@ class WearActivity : ComponentActivity() {
                         downloadController.refreshDownloadedFiles()
                         settingsController.refreshCacheUsage()
                     },
+                    onSelectTrialPosition = settingsController::setTrialSongsAtTop,
                     onSelectPlayQuality = settingsController::setPlayQuality,
                     onToggleAudioOffload = { enabled ->
                         settingsController.setAudioOffload(enabled)
@@ -369,26 +376,33 @@ class WearActivity : ComponentActivity() {
         }
     }
 
-    private fun playMusicInfoList(songs: List<MusicInfo>, startIndex: Int): Boolean {
+    private fun playMusicInfoList(songs: List<MusicInfo>, startIndex: Int, recordTrial: Boolean): Boolean {
         if (startIndex !in songs.indices) return false
         val targetId = songs[startIndex].id
         val playable = songs.mapNotNull { song -> song.toPlayableMediaItem()?.let { song.id to it } }
         if (playable.isEmpty()) return false
-        val mappedIndex = playable.indexOfFirst { it.first == targetId }.takeIf { it >= 0 } ?: 0
-        return player.playItems(playable.map { it.second }, mappedIndex, shuffle = false)
+        val mappedIndex = playable.indexOfFirst { it.first == targetId }
+        if (mappedIndex < 0) return false
+        val accepted = player.playItems(playable.map { it.second }, mappedIndex, shuffle = false)
+        if (accepted && recordTrial) recordTrialPlay(songs[startIndex])
+        return accepted
     }
 
-    private fun playOnlineSongsAsync(songs: List<MusicInfo>, startIndex: Int) {
+    private fun recordTrialPlay(song: MusicInfo) {
+        libraryController.recordTrialPlay(song, settingsController.uiState.value.trialSongsAtTop)
+    }
+
+    private fun playOnlineSongsAsync(songs: List<MusicInfo>, startIndex: Int, recordTrial: Boolean = false) {
         val target = songs.getOrNull(startIndex) ?: return
         onlinePlayJob?.cancel()
-        onlinePlayJob = submitSong(target, playNext = false)
+        onlinePlayJob = submitSong(target, playNext = false, recordTrial = recordTrial)
     }
 
     private fun addOnlinePlayNextAsync(song: MusicInfo) {
         submitSong(song, playNext = true)
     }
 
-    private fun submitSong(song: MusicInfo, playNext: Boolean) = lifecycleScope.launch {
+    private fun submitSong(song: MusicInfo, playNext: Boolean, recordTrial: Boolean = false) = lifecycleScope.launch {
         if (!playNext && !song.isLocal) Toast.makeText(this@WearActivity, R.string.loading, Toast.LENGTH_SHORT).show()
         val resolved = try {
             withTimeoutOrNull(45_000L) { resolveSong(song) }
@@ -406,10 +420,11 @@ class WearActivity : ComponentActivity() {
         if (resolved is WearResolveUrlResult.Resolved &&
             withTimeoutOrNull(3_000L) { player.state.first { it.isReady } } != null
         ) {
-            val item = resolved.mediaItem
+            val item = resolved.mediaItem.withOnlineSong(resolved.resolvedSong)
             val accepted = if (playNext) player.addPlayNext(item) else player.playItems(listOf(item), 0)
             if (accepted) {
-                knownOnlineSongs = knownOnlineSongs + (item.mediaId to resolved.resolvedSong)
+                if (recordTrial) recordTrialPlay(song)
+                onlineSongs = onlineSongs + (item.mediaId to resolved.resolvedSong)
                 if (!playNext) {
                     if (syncController.uiState.value.target == PlaybackTarget.Phone) {
                         syncController.setTarget(PlaybackTarget.Watch)

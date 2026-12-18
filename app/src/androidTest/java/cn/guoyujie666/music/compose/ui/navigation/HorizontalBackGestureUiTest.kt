@@ -1,5 +1,8 @@
 package cn.guoyujie666.music.compose.ui.navigation
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -20,8 +23,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.scene.SceneInfo
+import androidx.navigation3.scene.SinglePaneSceneStrategy
+import androidx.navigation3.scene.rememberSceneState
 import androidx.navigation3.ui.NavDisplay
 import androidx.navigation3.ui.NavDisplayTransitionEffects
+import androidx.navigation3.ui.defaultTransitionSpec
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
@@ -114,24 +121,50 @@ class HorizontalBackGestureUiTest {
     @Test
     fun dragsSettleFlushWithSharedBackground() = checkPageBounds(shared = true)
 
-    private fun checkPageBounds(shared: Boolean) {
-        val stack = mutableStateListOf("home", "theme")
+    @Test
+    fun systemRightCancelThenHorizontalDragSettlesFlush() =
+        checkPageBounds(shared = true, systemEdge = NavigationEvent.EDGE_RIGHT)
+
+    @Test
+    fun systemLeftCancelThenHorizontalDragSettlesFlush() =
+        checkPageBounds(shared = false, systemEdge = NavigationEvent.EDGE_LEFT)
+
+    @Test
+    fun horizontalDragDuringSystemRollbackDoesNotKeepAnOffset() =
+        checkPageBounds(shared = true, systemEdge = NavigationEvent.EDGE_RIGHT, waitAfterCancel = 32L)
+
+    private fun checkPageBounds(shared: Boolean, systemEdge: Int? = null, waitAfterCancel: Long = 800L) {
+        val stack = mutableStateListOf("home")
         compose.setContent {
             CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
                 Box(Modifier.fillMaxSize().testTag("viewport").horizontalBackGesture(
                     owner.navigationEventDispatcher, stack.size > 1, null,
                 )) {
+                    val back: () -> Unit = { stack.removeAt(stack.lastIndex) }
+                    val scene = rememberSceneState(
+                        entries = stack.map { key -> NavEntry(key) { Box(Modifier.fillMaxSize().testTag(key)) } },
+                        sceneStrategies = listOf(SinglePaneSceneStrategy()),
+                        sceneDecoratorStrategies = emptyList(),
+                        sharedTransitionScope = null,
+                        onBack = back,
+                    )
+                    val display = rememberBackGestureState(
+                        SceneInfo(scene.currentScene), scene.previousScenes.map { SceneInfo(it) },
+                        canGoBack = stack.size > 1, predictiveBackEnabled = true, onBack = back,
+                    )
                     NavDisplay(
-                        backStack = stack,
+                        sceneState = scene, navigationEventState = display,
                         transitionEffects = NavDisplayTransitionEffects(dimAmount = 0f, blockInputDuringTransition = true),
-                        predictivePopTransitionSpec = { slidePages(direction = 1, shared = shared) },
-                        entryProvider = { key ->
-                            NavEntry(key) { Box(Modifier.fillMaxSize().testTag(key)) }
+                        transitionSpec = {
+                            if (shared) slidePages(-1, true) else defaultTransitionSpec<String>().invoke(this)
                         },
+                        popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+                        predictivePopTransitionSpec = { slidePages(direction = if (it == NavigationEvent.EDGE_RIGHT) -1 else 1, shared = shared) },
                     )
                 }
             }
         }
+        compose.runOnIdle { stack.add("theme") }
         val viewport = compose.onNodeWithTag("viewport")
         fun assertAligned(tag: String) {
             val expected = viewport.fetchSemanticsNode().boundsInRoot
@@ -153,6 +186,25 @@ class HorizontalBackGestureUiTest {
         }
         assertAligned("theme")
         compose.mainClock.autoAdvance = false
+        if (systemEdge != null) {
+            val system = TestBackInput()
+            compose.runOnIdle {
+                owner.navigationEventDispatcher.addInput(system)
+                system.start(systemEdge)
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            }
+            repeat(6) { compose.mainClock.advanceTimeByFrame() }
+            assertTrue(compose.onNodeWithTag("theme").fetchSemanticsNode().positionInRoot.x != 0f)
+            compose.runOnIdle {
+                system.cancel()
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            }
+            compose.mainClock.advanceTimeBy(waitAfterCancel)
+            drag(.14f)
+            compose.mainClock.advanceTimeBy(800)
+            assertAligned("theme")
+            compose.runOnIdle { owner.navigationEventDispatcher.removeInput(system) }
+        }
         drag(.20f)
         val theme = compose.onNodeWithTag("theme")
         val origin = viewport.fetchSemanticsNode().positionInRoot.x
@@ -238,9 +290,9 @@ class HorizontalBackGestureUiTest {
     }
 
     private class TestBackInput : NavigationEventInput() {
-        fun start() {
-            dispatchOnBackStarted(NavigationEvent(swipeEdge = NavigationEvent.EDGE_LEFT))
-            dispatchOnBackProgressed(NavigationEvent(progress = 0.3f, swipeEdge = NavigationEvent.EDGE_LEFT))
+        fun start(edge: Int = NavigationEvent.EDGE_LEFT) {
+            dispatchOnBackStarted(NavigationEvent(swipeEdge = edge))
+            dispatchOnBackProgressed(NavigationEvent(progress = 0.3f, swipeEdge = edge))
         }
 
         fun cancel() = dispatchOnBackCancelled()

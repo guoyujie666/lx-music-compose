@@ -254,6 +254,7 @@ internal data class WearTrack(
 
 internal data class WearPlaybackState(
     val currentTrack: WearTrack? = null,
+    val currentOnlineSong: MusicInfo? = null,
     val queue: List<WearTrack> = emptyList(),
     val currentQueueIndex: Int? = null,
     val isPlaying: Boolean = false,
@@ -311,7 +312,7 @@ internal data class WearPlaylistCallbacks(
     val onSortPlaylist: (String, WearSortField, WearSortOrder) -> Unit = { _, _, _ -> },
     val onSaveReorder: (String, List<MusicInfo>) -> Unit = { _, _ -> },
     val onCleanDuplicates: (String, Set<Int>) -> Unit = { _, _ -> },
-    val onPlayPlaylistSongs: (List<MusicInfo>, Int) -> Boolean = { _, _ -> false },
+    val onPlayPlaylistSongs: (List<MusicInfo>, Int, Boolean) -> Boolean = { _, _, _ -> false },
     val onAddMusicPlayNext: (MusicInfo) -> Boolean = { false },
     val onExportBackup: (WearBackupKind, File, String?) -> Unit = { _, _, _ -> },
     val onImportBackup: (File) -> Unit = {},
@@ -375,6 +376,7 @@ internal data class WearPhase3Callbacks(
     val onRetryComments: (CommentSort) -> Unit = {},
     val onStartSourceSwitch: (MusicInfo) -> Unit = {},
     val onSelectAlternativeSource: (MusicInfo) -> Unit = {},
+    val onPlayTrialSong: (List<MusicInfo>, Int) -> Unit = { _, _ -> },
     val onPlayOnlineSongs: (List<MusicInfo>, Int) -> Unit = { _, _ -> },
     val onAddOnlinePlayNext: (MusicInfo) -> Unit = {},
 )
@@ -398,6 +400,7 @@ internal data class WearPhase4Callbacks(
     val onToggleAudioOffload: (Boolean) -> Unit = {},
     val onToggleStartupAutoPlay: (Boolean) -> Unit = {},
     val onToggleSavePlayTime: (Boolean) -> Unit = {},
+    val onSelectTrialPosition: (Boolean) -> Unit = {},
     val onToggleAutoSkipFailed: (Boolean) -> Unit = {},
     val onSelectSourceNameType: (String) -> Unit = {},
     val onToggleCoverColors: (Boolean) -> Unit = {},
@@ -663,13 +666,15 @@ internal fun WearMusicApp(
                             currentMediaId = playback.currentMediaId,
                             isPlaying = playback.isPlaying,
                             canPlay = playback.isReady,
-                            onPlaySongs = { songs, index ->
+                            onPlaySongs = { songs, index, single ->
+                                val record = single && key.listId != ListIds.DEFAULT
                                 val target = songs.getOrNull(index)
                                 if (target != null && !target.isLocal) {
-                                    phase3Callbacks.onPlayOnlineSongs(songs, index)
+                                    if (record) phase3Callbacks.onPlayTrialSong(songs, index)
+                                    else phase3Callbacks.onPlayOnlineSongs(songs, index)
                                     true
                                 } else {
-                                    val played = playlistCallbacks.onPlayPlaylistSongs(songs, index)
+                                    val played = playlistCallbacks.onPlayPlaylistSongs(songs, index, record)
                                     if (played) popToPlayer()
                                     played
                                 }
@@ -940,9 +945,7 @@ internal fun WearMusicApp(
                         onSwitchTab = phase3Callbacks.onSwitchSearchTab,
                         onCycleSource = phase3Callbacks.onCycleSearchSource,
                         onClearHistory = phase3Callbacks.onClearSearchHistory,
-                        onPlaySong = { songs, index ->
-                            phase3Callbacks.onPlayOnlineSongs(songs, index)
-                        },
+                        onPlaySong = phase3Callbacks.onPlayTrialSong,
                         onPlayNext = phase3Callbacks.onAddOnlinePlayNext,
                         onOpenSongDetail = { song ->
                             inspectedSong = song
@@ -977,12 +980,13 @@ internal fun WearMusicApp(
                         uiState = phase3State.onlinePlaylist,
                         currentMediaId = playback.currentMediaId,
                         isPlaying = playback.isPlaying,
-                        onPlaySongs = phase3Callbacks.onPlayOnlineSongs,
+                        onPlaySongs = phase3Callbacks.onPlayTrialSong,
                         onPlayNext = phase3Callbacks.onAddOnlinePlayNext,
                         onOpenSongDetail = { song ->
                             inspectedSong = song
                             open(SongDetailRoute)
                         },
+                        onPlayAll = phase3Callbacks.onPlayOnlineSongs,
                         onToggleCollect = phase3Callbacks.onToggleCollectOnlinePlaylist,
                         onSyncCollected = phase3Callbacks.onSyncCollectedOnlinePlaylist,
                         onLoadMore = phase3Callbacks.onLoadMoreOnlinePlaylist,
@@ -1007,7 +1011,7 @@ internal fun WearMusicApp(
                         uiState = phase3State.leaderboard,
                         currentMediaId = playback.currentMediaId,
                         isPlaying = playback.isPlaying,
-                        onPlaySongs = phase3Callbacks.onPlayOnlineSongs,
+                        onPlaySongs = phase3Callbacks.onPlayTrialSong,
                         onPlayNext = phase3Callbacks.onAddOnlinePlayNext,
                         onOpenSongDetail = { song ->
                             inspectedSong = song
@@ -1112,6 +1116,7 @@ internal fun WearMusicApp(
                         onToggleAudioOffload = phase4Callbacks.onToggleAudioOffload,
                         onToggleStartupAutoPlay = phase4Callbacks.onToggleStartupAutoPlay,
                         onToggleSavePlayTime = phase4Callbacks.onToggleSavePlayTime,
+                        onSelectTrialPosition = phase4Callbacks.onSelectTrialPosition,
                         onToggleAutoSkipFailed = phase4Callbacks.onToggleAutoSkipFailed,
                     )
                 }

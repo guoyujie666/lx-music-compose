@@ -307,6 +307,9 @@
     <string name="settings_storage">存储与缓存</string>
     <string name="settings_about">关于</string>
 
+    <string name="setting_trial_position">试听列表添加位置</string>
+    <string name="setting_trial_top">添加到顶部</string>
+    <string name="setting_trial_bottom">添加到底部</string>
     <string name="setting_play_quality">默认播放音质</string>
     <string name="setting_audio_offload">Audio Offload 省电</string>
     <string name="setting_audio_offload_sub">手表硬件卸载降低功耗</string>

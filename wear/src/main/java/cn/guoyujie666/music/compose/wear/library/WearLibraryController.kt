@@ -27,6 +27,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal fun trialSongsAfterPlay(songs: List<MusicInfo>, song: MusicInfo, atTop: Boolean): List<MusicInfo> {
+    val rest = songs.filterNot { it.id == song.id }
+    return if (atTop) listOf(song) + rest else rest + song
+}
+
 @Singleton
 internal class WearLibraryController @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -132,6 +137,15 @@ internal class WearLibraryController @Inject constructor(
         }
         refreshNow()
         return !currentlyLoved
+    }
+
+    fun recordTrialPlay(song: MusicInfo, atTop: Boolean) {
+        val current = songListManager.getSongs(ListIds.DEFAULT)
+        val updated = trialSongsAfterPlay(current, song, atTop)
+        if (updated != current) {
+            songListManager.setSongs(ListIds.DEFAULT, updated)
+            refreshNow()
+        }
     }
 
     fun addSongsToPlaylist(targetListId: String, songs: List<MusicInfo>): Int {

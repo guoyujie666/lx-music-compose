@@ -67,7 +67,7 @@ internal fun PlaylistDetailScreen(
     currentMediaId: String?,
     isPlaying: Boolean,
     canPlay: Boolean,
-    onPlaySongs: (List<MusicInfo>, Int) -> Boolean,
+    onPlaySongs: (songs: List<MusicInfo>, index: Int, single: Boolean) -> Boolean,
     onRemoveSong: (String) -> Unit,
     onOpenSongDetail: (MusicInfo) -> Unit,
     onOpenManage: () -> Unit,
@@ -158,7 +158,7 @@ internal fun PlaylistDetailScreen(
                 ) {
                     FilledTonalButton(
                         onClick = {
-                            val ok = onPlaySongs(visibleSongs, 0)
+                            val ok = onPlaySongs(visibleSongs, 0, false)
                             unplayableHintVisible = !ok
                         },
                         enabled = canPlay && visibleSongs.isNotEmpty(),
@@ -274,7 +274,7 @@ internal fun PlaylistDetailScreen(
                         WearTrackRow(
                             track = song.toWearTrack(),
                             onClick = {
-                                val ok = onPlaySongs(visibleSongs, index)
+                                val ok = onPlaySongs(visibleSongs, index, true)
                                 unplayableHintVisible = !ok
                             },
                             enabled = canPlay,

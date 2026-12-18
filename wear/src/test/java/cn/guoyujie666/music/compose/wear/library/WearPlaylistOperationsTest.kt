@@ -150,6 +150,24 @@ class WearPlaylistOperationsTest {
         assertEquals(listOf("1", "2"), filterPlaylistSongs(songs, "   ").map { it.id })
     }
 
+    @Test fun trialPlayMovesOnlyTheSelectedSongToTheConfiguredEnd() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val lists = SongListManager(context)
+        val controller = WearLibraryController(context, lists, BackupManager(context, lists), SettingsManager(context))
+        val first = onlineSong("wy_1", "One", "A")
+        val second = onlineSong("wy_2", "Two", "B")
+        val local = localSong("local", "Three", "C")
+        controller.recordTrialPlay(first, atTop = false)
+        controller.recordTrialPlay(second, atTop = false)
+        controller.recordTrialPlay(local, atTop = true)
+        assertEquals(listOf(local, first, second), controller.uiState.value.songsOf(ListIds.DEFAULT))
+        val updated = second.copy(name = "Updated title")
+        controller.recordTrialPlay(updated, atTop = true)
+        assertEquals(listOf(updated, local, first), lists.getSongs(ListIds.DEFAULT))
+        controller.recordTrialPlay(updated, atTop = false)
+        assertEquals(listOf(local, first, updated), lists.getSongs(ListIds.DEFAULT))
+    }
+
     @Test
     fun exportsAndImportsLxmcBackupRoundTripThroughController(): Unit = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
