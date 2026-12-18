@@ -1,12 +1,8 @@
 name: Android CI
-run-name: ${{ github.event.inputs.publish_release == 'true' && 'Android Release' || 'Android CI' }} · ${{ github.ref_name }}
+run-name: ${{ github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish_release) && 'Android Release' || 'Android CI' }} · ${{ github.ref_name }}
 
-# 默认只做 CI：构建 + 校验签名 + 按架构逐个上传 artifact。
-# GitHub Release 不会自动创建，必须手动勾选发布开关。
-#
-# 触发方式：
-#   1. 推送 v* 标签        → CI（构建 + 校验 + artifact），不发 Release
-#   2. 手动 workflow_dispatch → 选分支构建；勾选 publish_release 且 ref 为 v* 标签时才创建 Release
+# 推送 v* 标签时构建双端，签名校验通过后直接发布。
+# 手动运行默认仅构建。需要补发时，选择标签并勾选发布开关。
 on:
   workflow_dispatch:
     inputs:
@@ -20,7 +16,7 @@ on:
           - phone
           - wear
       publish_release:
-        description: '构建通过后创建 GitHub Release（ref 必须是 v* 标签）'
+        description: '手动补发 GitHub Release（请选择标签）'
         required: false
         default: false
         type: boolean
@@ -29,9 +25,9 @@ on:
       - 'v*'
 
 concurrency:
-  # 同一标签的签名检查与正式发布可以同时运行，同类重复任务仍去重。
-  group: android-ci-${{ github.ref }}-${{ github.event.inputs.publish_release == 'true' && 'release' || 'build' }}
-  cancel-in-progress: true
+  # 发布与手动构建互不取消，同一标签的发布串行执行。
+  group: android-ci-${{ github.ref }}-${{ (github.event_name == 'push' || inputs.publish_release) && 'release' || 'build' }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish_release }}
 
 permissions:
   contents: write
@@ -39,7 +35,10 @@ permissions:
 jobs:
   build:
     name: Signed build (phone + wear)
+    if: github.event.deleted != true
     runs-on: ubuntu-latest
+    env:
+      PUBLISH_RELEASE: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || inputs.publish_release == true) }}
     # 签名材料是 environment 级机密，必须声明环境才能读到 secrets.* 的值
     environment: android-release
     timeout-minutes: 90
@@ -50,12 +49,10 @@ jobs:
         with:
           fetch-depth: 1
 
-      # 本工作流同时发布在默认分支上用于让 Actions 页面列出它，
-      # 真正的 Compose 工程在 dev 分支，这里先挡住误在 master 上触发的情况。
       - name: Check project layout
         run: |
           if [ ! -f gradlew ]; then
-            echo "::error::${{ github.ref_name }} 分支没有根目录 gradlew，本工作流面向 dev 分支。请在 Run workflow 里选择 dev，或推送 v* 标签触发。"
+            echo "::error::当前提交缺少根目录 gradlew，无法构建。"
             exit 1
           fi
 
@@ -163,15 +160,21 @@ jobs:
           collect() {
             local src="$1" dst="$2"
             if [ ! -f "$src" ]; then
+              if [ "$PUBLISH_RELEASE" = true ]; then
+                echo "::error::发布缺少安装包 $src"
+                exit 1
+              fi
               echo "::warning::未产出 $src，跳过"
               return 0
             fi
             cp "$src" "$dst"
             echo "$(basename "$dst")  $(du -h "$dst" | cut -f1)"
           }
-          for abi in arm64-v8a armeabi-v7a x86 x86_64 universal; do
-            collect "app/build/outputs/apk/release/app-$abi-release.apk" "dist/LX-Phone-$abi.apk"
-          done
+          if [ "$TARGETS" != wear ]; then
+            for abi in arm64-v8a armeabi-v7a x86 x86_64 universal; do
+              collect "app/build/outputs/apk/release/app-$abi-release.apk" "dist/LX-Phone-$abi.apk"
+            done
+          fi
           if [ "$TARGETS" != phone ]; then
             for abi in armeabi-v7a arm64-v8a universal; do
               apk="wear/build/outputs/apk/release/wear-$abi-release.apk"
@@ -264,10 +267,10 @@ jobs:
       - name: Warn when release was requested without a tag
         if: inputs.publish_release == true && !startsWith(github.ref, 'refs/tags/')
         run: |
-          echo "::warning::publish_release 已勾选，但当前 ref 是 ${{ github.ref_name }} 而不是 v* 标签，Release 已跳过。请重新运行并在右上角 Use workflow from 里选择目标标签。"
+          echo "::warning::手动发布需要选择标签，已跳过分支上的发布步骤。"
 
       - name: Prepare release notes and APK versions
-        if: inputs.publish_release == true && startsWith(github.ref, 'refs/tags/')
+        if: env.PUBLISH_RELEASE == 'true'
         run: |
           set -euo pipefail
           AAPT2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
@@ -287,7 +290,7 @@ jobs:
           ' CHANGELOG.md >> release-notes.md
 
       - name: Publish GitHub Release
-        if: inputs.publish_release == true && startsWith(github.ref, 'refs/tags/')
+        if: env.PUBLISH_RELEASE == 'true'
         uses: softprops/action-gh-release@v2
         with:
           name: ${{ github.ref_name }}
