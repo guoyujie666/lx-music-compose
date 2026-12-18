@@ -7,11 +7,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
-import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.io.encoding.Base64
 
 @Singleton
 class WySource @Inject constructor() : MusicSource {
@@ -113,7 +113,7 @@ class WySource @Inject constructor() : MusicSource {
     }
 
     private fun rsaNoPadding(data: ByteArray): ByteArray {
-        val keyBytes = Base64.getDecoder().decode(
+        val keyBytes = Base64.decode(
             wePublicKeyPem.replace("-----BEGIN PUBLIC KEY-----", "")
                 .replace("-----END PUBLIC KEY-----", "").replace("\n", ""))
         val keySpec = java.security.spec.X509EncodedKeySpec(keyBytes)
@@ -142,13 +142,13 @@ class WySource @Inject constructor() : MusicSource {
         // RN: aesEncrypt(btoa(text), btoa(presetKey), btoa(iv))
         //   → native module base64-decodes all inputs → encrypts raw text bytes
         val inner = aesCbcPkcs7(textBytes, wePresetKey, weIv)
-        val innerB64 = Base64.getEncoder().encodeToString(inner)
+        val innerB64 = Base64.encode(inner)
 
         // Outer: AES-CBC(innerB64 bytes, secretKey bytes, iv)
         // RN: aesEncrypt(btoa(innerB64), btoa(secretKey), btoa(iv))
         //   → native module base64-decodes all inputs → encrypts innerB64 bytes
         val outer = aesCbcPkcs7(innerB64.toByteArray(Charsets.UTF_8), secretKey.toByteArray(Charsets.UTF_8), weIv)
-        val params = Base64.getEncoder().encodeToString(outer)
+        val params = Base64.encode(outer)
 
         // encSecKey: rsaEncrypt(Buffer.from(secretKey).reverse(), publicKey).toString('hex')
         //   → raw reversed secretKey bytes, left-padded to 128, RSA/ECB/NoPadding → hex
@@ -409,14 +409,12 @@ class WySource @Inject constructor() : MusicSource {
      * Parse YRC format lyric to (clean lyric, lxlyric).
      * YRC format: [startMs,durationMs](0,1)word1(startMs,durationMs,1)word2...
      */
-    private fun parseYrcLyric(yrcText: String?): Pair<String, String>? {
+    internal fun parseYrcLyric(yrcText: String?): Pair<String, String>? {
         if (yrcText.isNullOrBlank()) return null
         val lrcLines = mutableListOf<String>()
         val lxlrcLines = mutableListOf<String>()
         val lineTimeRegex = Regex("""^\[(\d+),\d+]""")
-        val wordTimeRegex = Regex("""\((\d+),\d+,\d+\)""")
         val wordTimeAll = Regex("""(\(\d+,\d+,\d+\))""")
-        val msRegex3 = Regex("""\[\d+:\d+\.\d{3}]""")
 
         for (line in yrcText.split("\n")) {
             val trimmed = line.trim()
@@ -431,7 +429,7 @@ class WySource @Inject constructor() : MusicSource {
             val timeStr = formatYrcTime(startMs)
             if (timeStr.isEmpty()) continue
 
-            var words = trimmed.replace(lineTimeRegex, "")
+            val words = trimmed.replace(lineTimeRegex, "")
             // Clean lyric: remove word timing
             lrcLines.add("$timeStr${words.replace(wordTimeAll, "")}")
 
@@ -443,8 +441,7 @@ class WySource @Inject constructor() : MusicSource {
                 val wordDur = m.groupValues[2].toLong()
                 "<${maxOf(0, wordStart - startMs)},$wordDur>"
             }
-            val wordArr = words.split(Regex("""\(\d+,\d+,\d+\)""")).toMutableList()
-            if (wordArr.isNotEmpty()) wordArr.removeFirst() // first element is empty
+            val wordArr = words.split(wordTimeAll).drop(1)
             val newWords = convertedTimes.zip(wordArr).joinToString("") { (time, w) -> "$time$w" }
             lxlrcLines.add("$timeStr$newWords")
         }

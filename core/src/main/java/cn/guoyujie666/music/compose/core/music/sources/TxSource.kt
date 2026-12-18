@@ -10,9 +10,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.security.MessageDigest
-import java.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.io.encoding.Base64
 
 @Singleton
 class TxSource @Inject constructor() : MusicSource {
@@ -76,7 +76,7 @@ class TxSource @Inject constructor() : MusicSource {
             val h = hash.substring(i*2, i*2+2).toInt(16)
             xorBytes[i] = (h xor xorVals[i]).toByte()
         }
-        val b64 = Base64.getEncoder().encodeToString(xorBytes).replace("/","").replace("+","").replace("=","")
+        val b64 = Base64.encode(xorBytes).replace("/","").replace("+","").replace("=","")
         return "zzc${part1}${b64}${part2}".lowercase()
     }
 
@@ -291,7 +291,7 @@ class TxSource @Inject constructor() : MusicSource {
     }
 
     /** Parse QRC lyric lines into (clean lyric, lxlyric). QRC line format: [startMs,durationMs](start,dur)word... */
-    private fun parseQrcLines(text: String): Pair<String, String>? {
+    internal fun parseQrcLines(text: String): Pair<String, String>? {
         if (text.isBlank()) return null
         val lrcLines = mutableListOf<String>()
         val lxlrcLines = mutableListOf<String>()
@@ -319,7 +319,7 @@ class TxSource @Inject constructor() : MusicSource {
                 "<${maxOf(0, m.groupValues[1].toLong() - startMs)},${m.groupValues[2]}"
             }
             val wordArr = words.split(wordTimeSplit).toMutableList()
-            if (wordArr.isNotEmpty() && wordArr[0].isEmpty()) wordArr.removeFirst()
+            if (wordArr.firstOrNull() == "") wordArr.removeAt(0)
             val newWords = convertedTimes.zip(wordArr).joinToString("") { (t, w) -> "$t>$w" }
             lxlrcLines.add("${timeStr}${newWords}")
         }
@@ -327,9 +327,9 @@ class TxSource @Inject constructor() : MusicSource {
     }
 
     /** Fix time tags in translation/romaji to match main lyric timestamps. */
-    private fun fixTimeTag(tlrcText: String, lrcText: String): String {
-        val tlrcLines = tlrcText.split("\n").toMutableList()
-        val lrcLines = lrcText.split("\n").toMutableList()
+    internal fun fixTimeTag(tlrcText: String, lrcText: String): String {
+        val tlrcLines = tlrcText.lineSequence()
+        val lrcLines = lrcText.lineSequence().iterator()
         val newLrc = mutableListOf<String>()
         val lineTimeRegex = Regex("""^\[(\d+:\d+\.\d+)]""")
 
@@ -338,8 +338,8 @@ class TxSource @Inject constructor() : MusicSource {
             val words = line.replace(lineTimeRegex, "").trim()
             if (words.isEmpty() || words == "//") continue
             val t1 = parseTimeMs(result.groupValues[1])
-            while (lrcLines.isNotEmpty()) {
-                val lrcLine = lrcLines.removeFirst()
+            while (lrcLines.hasNext()) {
+                val lrcLine = lrcLines.next()
                 val lrcResult = lineTimeRegex.find(lrcLine) ?: continue
                 val t2 = parseTimeMs(lrcResult.groupValues[1])
                 if (kotlin.math.abs(t1 - t2) < 100) {

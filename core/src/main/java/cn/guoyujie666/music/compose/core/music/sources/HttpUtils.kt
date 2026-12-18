@@ -14,9 +14,9 @@ import kotlinx.serialization.json.Json
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
-import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
+import kotlin.io.encoding.Base64
 
 /**
  * Shared HTTP and crypto utilities for music source SDKs.
@@ -85,9 +85,9 @@ object HttpUtils {
 
     /** AES-128-ECB encrypt with base64 key (kw leaderboard specific) */
     fun aesEncryptEcbBase64(data: String, keyBase64: String): String {
-        val key = Base64.getDecoder().decode(keyBase64)
+        val key = Base64.withPadding(Base64.PaddingOption.PRESENT_OPTIONAL).decode(keyBase64)
         val encrypted = aesEncryptEcb(data.toByteArray(Charsets.UTF_8), key)
-        return Base64.getEncoder().encodeToString(encrypted)
+        return Base64.encode(encrypted)
     }
 
     /** XOR cipher with repeating key (kw lyric specific) */
@@ -101,7 +101,7 @@ object HttpUtils {
     /** XOR + base64 (kw lyric request params) */
     fun xorEncryptToBase64(input: String, key: String): String {
         val xored = xorCipher(input.toByteArray(Charsets.UTF_8), key)
-        return Base64.getEncoder().encodeToString(xored)
+        return Base64.encode(xored)
     }
 
     /** HTML entity decode */

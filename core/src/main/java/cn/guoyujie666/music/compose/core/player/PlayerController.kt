@@ -749,7 +749,7 @@ class PlayerController @Inject constructor(
      */
     fun playNext(isAuto: Boolean = true) {
         if (tempPlayList.isNotEmpty()) {
-            val next = tempPlayList.removeFirst()
+            val next = tempPlayList.removeAt(0)
             setPlayMusicInfo(next.listId, next.musicInfo, isTempPlay = true)
             handlePlay()
             return
