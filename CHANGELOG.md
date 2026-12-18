@@ -6,6 +6,27 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [2.0.2](https://github.com/guoyujie666/lx-music-compose/releases/tag/v2.0.2)
+
+手机和手表统一使用版本名 2.0.2，版本码 100005。
+
+### 播放与歌词
+
+- 修复 Android 14 及以下系统加载网易云音乐、QQ 音乐逐字歌词或对齐翻译时间时可能闪退的问题。
+- 修复在旧版 Android 上切换到「稍后播放」队列时可能闪退的问题。
+- 修复 Android 7 上部分音源请求的 Base64 编码兼容性问题。
+
+### 手表兼容性
+
+- 手表端最低系统要求从 Android 11（API 30）降至 Android 8.0（API 26）。
+- 适配旧系统的本地音乐扫描、文件夹分组、内嵌封面读取和播放器连接。读取音乐和导出备份时按需申请存储权限。
+
+### 更新与崩溃诊断
+
+- 手机和手表可在「设置 → 关于」分别开关自动检查更新。默认开启，发现新版本时提醒，下载安装由你决定。
+- 发生未捕获的 Java 或 Kotlin 异常时，应用会尝试立即打开独立的崩溃堆栈页，支持一键复制设备、系统和堆栈信息。若系统阻止打开，下次回到应用时会补显示。
+- 「设置 → 关于」可查看和清空本机最近 5 条崩溃记录。「崩溃测试」经确认后会触发真实崩溃并中断播放。
+
 ## [2.0.1](https://github.com/guoyujie666/lx-music-compose/releases/tag/v2.0.1)
 
 LX Music Compose 首个正式版。手机和手表统一使用版本名 2.0.1，版本码 100004。

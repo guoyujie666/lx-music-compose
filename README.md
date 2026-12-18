@@ -25,7 +25,7 @@
 已支持的平台：
 
 - 手机端支持 Android 7.0（API 24）及以上
-- 手表端支持 Wear OS 3（API 30）及以上
+- 手表端最低要求 Android 8.0（API 26）的手表系统
 
 ***注：目前没有计划支持 iOS 和 HarmonyOS NEXT**。*<br>
 *桌面版项目地址：<https://github.com/lyswhut/lx-music-desktop>*<br>
@@ -74,7 +74,9 @@
 
 ### Wear OS 独立播放器
 
-`:wear` 是独立的手表应用模块，使用 [Wear Compose Material 3](https://developer.android.com/training/wearables/compose)，支持 Wear OS 3（API 30）及以上。将音频放入手表的 `Music/` 目录并等待系统完成索引，在「正在播放」页打开「本地音乐」，授权读取音频后点选曲目。队列、系统媒体控制和后台播放由手表自己的 Media3 会话处理，无需连接手机。支持媒体外放的手表可直接用内置扬声器播放。断开耳机时会自动暂停，点播放即可继续。
+`:wear` 是独立的手表应用模块，使用 [Wear Compose Material 3](https://developer.android.com/training/wearables/compose)。当前 Horologist、Wear Tiles 和 ProtoLayout 依赖要求最低 API 26（Android 8.0）。手表系统还需声明 `android.hardware.type.watch`。
+
+将音频放入手表的 `Music/` 目录并等待系统完成索引，在「正在播放」页打开「本地音乐」，授权读取音频后点选曲目。队列、系统媒体控制和后台播放由手表自己的 Media3 会话处理，无需连接手机。支持媒体外放的手表可直接用内置扬声器播放。断开耳机时会自动暂停，点播放即可继续。
 
 手表端通过 [CN Wear Overlay](https://github.com/Star-ZER0/cnwearoverlay) 适配部分小米、OPPO 和安卓华为手表的表冠滚动与触觉反馈，无需另装模块。系统禁止读取动态配色时，应用使用默认配色。缺少 Google 环境模式组件时，应用保持交互模式，无法接收系统的息屏更新。具体机型和系统版本限制见[兼容说明](https://github.com/Star-ZER0/cnwearoverlay/blob/1.3.1/docs/compatibility.md)。
 
@@ -104,7 +106,7 @@
 
 「设置 → 关于 → 崩溃测试」确认后会触发真实崩溃并中断播放，供验证记录和复制功能。
 
-手机和手表共用版本配置。发布正式版时，请递增根目录 `gradle.properties` 中的 `lxVersionCode` 并更新 `lxVersionName`。Android CI 发布流程会从各端通用版 APK 读取版本信息，并提取 `CHANGELOG.md` 中对应版本的更新日志。手动编辑 Release 说明时，请保留手机端的 `<!-- lx-phone 100004 2.0.1 -->` 和手表端的 `<!-- lx-wear 100004 2.0.1 -->` 等版本标记。检查更新会跳过草稿、预发布、缺少本端标记或缺少兼容安装包的版本。
+手机和手表共用版本配置。发布正式版时，请递增根目录 `gradle.properties` 中的 `lxVersionCode` 并更新 `lxVersionName`。Android CI 发布流程会从各端通用版 APK 读取版本信息，并提取 `CHANGELOG.md` 中对应版本的更新日志。手动编辑 Release 说明时，请保留手机端的 `<!-- lx-phone 100005 2.0.2 -->` 和手表端的 `<!-- lx-wear 100005 2.0.2 -->` 等版本标记。检查更新会跳过草稿、预发布、缺少本端标记或缺少兼容安装包的版本。
 
 手机端的「设置 → 同步设置」包含「手表同步」和「服务器同步」。使用局域网配对时，请将两台设备连接到同一可信 Wi-Fi，在「手表同步」中开启「局域网配对」，再从手表的「手机协同」页选择手机并输入六位配对码。
 
