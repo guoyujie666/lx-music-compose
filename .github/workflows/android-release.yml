@@ -1,5 +1,5 @@
 name: Android CI
-run-name: Android CI
+run-name: ${{ github.event.inputs.publish_release == 'true' && 'Android Release' || 'Android CI' }} · ${{ github.ref_name }}
 
 # 默认只做 CI：构建 + 校验签名 + 按架构逐个上传 artifact。
 # GitHub Release 不会自动创建，必须手动勾选发布开关。
@@ -29,7 +29,8 @@ on:
       - 'v*'
 
 concurrency:
-  group: android-ci-${{ github.ref }}
+  # 同一标签的签名检查与正式发布可以同时运行，同类重复任务仍去重。
+  group: android-ci-${{ github.ref }}-${{ github.event.inputs.publish_release == 'true' && 'release' || 'build' }}
   cancel-in-progress: true
 
 permissions:
