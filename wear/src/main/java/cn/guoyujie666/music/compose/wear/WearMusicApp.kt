@@ -89,6 +89,8 @@ import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsSettings
 import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsSettingsScreen
 import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsUiState
 import cn.guoyujie666.music.compose.wear.settings.WearAboutScreen
+import cn.guoyujie666.music.compose.wear.settings.WearUpdate
+import cn.guoyujie666.music.compose.wear.settings.WearUpdateScreen
 import cn.guoyujie666.music.compose.wear.settings.WearAppearanceSettingsScreen
 import cn.guoyujie666.music.compose.wear.settings.WearPlaybackSettingsScreen
 import cn.guoyujie666.music.compose.wear.settings.WearScreenType
@@ -227,6 +229,9 @@ internal data object StorageSettingsRoute : NavKey
 
 @Serializable
 internal data object AboutRoute : NavKey
+
+@Serializable
+internal data object CheckUpdatesRoute : NavKey
 
 @Serializable
 internal data object SyncHomeRoute : NavKey
@@ -388,6 +393,7 @@ internal data class WearPhase4State(
 )
 
 internal data class WearPhase4Callbacks(
+    val checkUpdates: suspend (Boolean) -> WearUpdate = { WearUpdate.Failed },
     val onDownloadSong: (MusicInfo) -> Unit = {},
     val onDownloadSongs: (List<MusicInfo>) -> Unit = {},
     val onCancelDownloadTask: (String) -> Unit = {},
@@ -1149,7 +1155,10 @@ internal fun WearMusicApp(
                     )
                 }
                 entry<AboutRoute> {
-                    WearAboutScreen(versionName = phase4State.settings.versionName)
+                    WearAboutScreen(versionName = phase4State.settings.versionName, onCheckUpdates = { open(CheckUpdatesRoute) })
+                }
+                entry<CheckUpdatesRoute> {
+                    WearUpdateScreen(checkUpdates = phase4Callbacks.checkUpdates)
                 }
                 entry<SyncHomeRoute> {
                     WearSyncHomeScreen(

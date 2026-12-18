@@ -39,6 +39,7 @@ import cn.guoyujie666.music.compose.wear.library.toMusicInfo
 import cn.guoyujie666.music.compose.wear.library.toPlayableMediaItem
 import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsController
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
+import cn.guoyujie666.music.compose.wear.settings.WearUpdateChecker
 import cn.guoyujie666.music.compose.wear.sync.WearSyncController
 import cn.guoyujie666.music.compose.wear.sync.lyricSong
 import cn.guoyujie666.music.compose.wear.system.LxWearTileService
@@ -62,6 +63,7 @@ class WearActivity : ComponentActivity() {
     @Inject internal lateinit var lyricsController: WearLyricsController
     @Inject internal lateinit var commentController: WearCommentController
     @Inject internal lateinit var downloadController: WearDownloadController
+    @Inject internal lateinit var updateChecker: WearUpdateChecker
     @Inject internal lateinit var settingsController: WearSettingsController
     @Inject internal lateinit var syncController: WearSyncController
 
@@ -278,6 +280,7 @@ class WearActivity : ComponentActivity() {
 
             val phase4Callbacks = remember(downloadController, settingsController, player) {
                 WearPhase4Callbacks(
+                    checkUpdates = updateChecker::check,
                     onDownloadSong = { song ->
                         lifecycleScope.launch {
                             if (downloadController.enqueueSong(song) == WearEnqueueDownloadResult.NoCustomSource) {

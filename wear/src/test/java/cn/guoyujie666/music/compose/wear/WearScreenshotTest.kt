@@ -18,7 +18,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -124,6 +130,7 @@ class WearScreenshotTest {
     private fun captureWear(
         name: String,
         sourceNameType: String = "alias",
+        beforeCapture: () -> Unit = {},
         content: @Composable () -> Unit,
     ) {
         composeRule.mainClock.autoAdvance = false
@@ -138,6 +145,7 @@ class WearScreenshotTest {
             }
         }
         composeRule.mainClock.advanceTimeBy(320L)
+        beforeCapture()
         composeRule.onRoot().captureRoboImage("src/test/snapshots/images/$name.png")
     }
 
@@ -901,7 +909,19 @@ class WearScreenshotTest {
     }
 
     @Test
-    fun p3_10_commentsHot() = captureWear("p3_10_comments_hot") {
+    fun p3_10_commentsHot() = captureWear("p3_10_comments_hot") { SampleComments() }
+
+    @Test
+    fun p3_12_commentReplies() = captureWear("p3_12_comment_replies", beforeCapture = {
+        composeRule.onNodeWithText("星河漫游者").performClick()
+        composeRule.mainClock.advanceTimeBy(320L)
+        composeRule.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("wear-comments-hot")))
+            .performScrollToIndex(2)
+        composeRule.mainClock.advanceTimeBy(500L)
+    }) { SampleComments() }
+
+    @Composable
+    private fun SampleComments() {
         val hotComments = listOf(
             cn.guoyujie666.music.compose.core.music.CommentItem(
                 id = "c1",
@@ -920,6 +940,8 @@ class WearScreenshotTest {
                         userName = "晚风",
                         content = "同感，这首的鼓点太适合配速了。",
                         time = "1小时前",
+                        location = "杭州",
+                        images = listOf("https://example.com/art/golden_dusk.jpg"),
                         likes = 24,
                     ),
                 ),
@@ -1115,7 +1137,19 @@ class WearScreenshotTest {
     fun p4_09_settingsAbout() = captureWear("p4_09_settings_about") {
         cn.guoyujie666.music.compose.wear.settings.WearAboutScreen(
             versionName = "0.2.1",
+            onCheckUpdates = {},
         )
+    }
+
+    @Test
+    fun p4_10_wearUpdate() = captureWear("p4_10_wear_update") {
+        cn.guoyujie666.music.compose.wear.settings.WearUpdateScreen {
+            cn.guoyujie666.music.compose.wear.settings.WearUpdate.Available(
+                version = "0.3.0",
+                notes = "评论回复支持查看配图。\n修复图片预览时无法侧滑返回的问题。",
+                downloadUrl = "https://example.com/LX-Wear-universal.apk",
+            )
+        }
     }
 
     // -------------------------------------------------------------------------

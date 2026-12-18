@@ -5,7 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -25,13 +28,17 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.GestureInclusion
+import androidx.wear.compose.foundation.pager.PagerDefaults
 import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
@@ -55,10 +62,14 @@ internal fun WearCommentImagePreviewScreen(
     initialScale: Float = 1f,
 ) {
     if (images.isEmpty()) return
+    if (images.size == 1) {
+        ZoomableImagePage(images.first(), 1, 1, initialScale)
+        return
+    }
     val clampedStart = initialIndex.coerceIn(0, images.lastIndex)
     val pagerState = rememberPagerState(initialPage = clampedStart, pageCount = { images.size })
 
-    WearHorizontalPager(pagerState) { page ->
+    WearHorizontalPager(pagerState, PreviewGestures) { page ->
         ZoomableImagePage(
             imageUrl = images[page],
             pageNumber = page + 1,
@@ -66,6 +77,14 @@ internal fun WearCommentImagePreviewScreen(
             initialScale = initialScale,
         )
     }
+}
+
+// Unlike a regular pager, a gallery may open directly on any image.
+private object PreviewGestures : GestureInclusion {
+    fun startsAtEdge(x: Float, width: Int) = x <= width * PagerDefaults.LeftEdgeZoneFraction
+
+    override fun ignoreGestureStart(offset: Offset, layoutCoordinates: LayoutCoordinates): Boolean =
+        startsAtEdge(offset.x, layoutCoordinates.size.width)
 }
 
 @Composable
@@ -80,6 +99,17 @@ private fun ZoomableImagePage(
     var scale by remember(imageUrl, initialScale) { mutableFloatStateOf(initialScale.coerceIn(1f, 4f)) }
     var offset by remember(imageUrl) { mutableStateOf(Offset.Zero) }
     val focusRequester = remember { FocusRequester() }
+    var edgeGesture by remember { mutableStateOf(false) }
+    val transform = rememberTransformableState { _, zoom, pan, _ ->
+        scale = (scale * zoom).coerceIn(1f, 4f)
+        val limit = 160f * (scale - 1f)
+        offset = if (scale > 1.02f) {
+            Offset(
+                x = (offset.x + pan.x).coerceIn(-limit, limit),
+                y = (offset.y + pan.y).coerceIn(-limit, limit),
+            )
+        } else Offset.Zero
+    }
 
     LaunchedEffect(imageUrl) {
         runCatching { focusRequester.requestFocus() }
@@ -118,20 +148,13 @@ private fun ZoomableImagePage(
                     )
                 }
                 .pointerInput(imageUrl) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val nextScale = (scale * zoom).coerceIn(1f, 4f)
-                        scale = nextScale
-                        offset = if (nextScale > 1.02f) {
-                            val limit = 160f * (nextScale - 1f)
-                            Offset(
-                                x = (offset.x + pan.x).coerceIn(-limit, limit),
-                                y = (offset.y + pan.y).coerceIn(-limit, limit),
-                            )
-                        } else {
-                            Offset.Zero
-                        }
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        edgeGesture = PreviewGestures.startsAtEdge(down.position.x, size.width)
                     }
-                },
+                }
+                // Let the pager and the navigation host own ordinary one-finger drags.
+                .transformable(state = transform, canPan = { !edgeGesture && scale > 1.02f }),
             contentAlignment = Alignment.Center,
         ) {
             val imageModifier = Modifier

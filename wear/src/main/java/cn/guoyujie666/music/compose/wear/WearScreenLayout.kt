@@ -24,9 +24,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.GestureInclusion
 import androidx.wear.compose.foundation.LocalReduceMotion
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.foundation.pager.HorizontalPager
+import androidx.wear.compose.foundation.pager.PagerDefaults
 import androidx.wear.compose.foundation.pager.PagerState
 import androidx.wear.compose.material3.AnimatedPage
 import androidx.wear.compose.material3.Button
@@ -89,7 +91,11 @@ internal fun WearTimeText(source: TimeSource) {
 }
 
 @Composable
-internal fun WearHorizontalPager(state: PagerState, content: @Composable (Int) -> Unit) {
+internal fun WearHorizontalPager(
+    state: PagerState,
+    gestureInclusion: GestureInclusion = PagerDefaults.gestureInclusion(state),
+    content: @Composable (Int) -> Unit,
+) {
     val round = LocalConfiguration.current.isScreenRound
     HorizontalPagerScaffold(
         pagerState = state,
@@ -97,7 +103,7 @@ internal fun WearHorizontalPager(state: PagerState, content: @Composable (Int) -
             if (round) HorizontalPageIndicator(state) else FlatPageIndicator(state)
         },
     ) {
-        HorizontalPager(state = state) { page ->
+        HorizontalPager(state = state, gestureInclusion = gestureInclusion) { page ->
             if (round) {
                 AnimatedPage(pageIndex = page, pagerState = state) { content(page) }
             } else {

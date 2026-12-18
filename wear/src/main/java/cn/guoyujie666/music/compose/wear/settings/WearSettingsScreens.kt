@@ -1,11 +1,9 @@
 package cn.guoyujie666.music.compose.wear.settings
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -26,9 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
@@ -625,66 +621,4 @@ internal fun WearStorageSettingsScreen(
             onClearCache()
         },
     )
-}
-
-@Composable
-internal fun WearAboutScreen(
-    versionName: String,
-) {
-    val state = rememberTransformingLazyColumnState()
-    val spec = rememberTransformationSpec()
-
-    ScreenScaffold(
-        modifier = Modifier.testTag("wear-settings-about"),
-        scrollState = state,
-        scrollIndicator = { CaptureAwareScrollIndicator(state) },
-    ) { padding ->
-        TransformingLazyColumn(
-            state = state,
-            contentPadding = padding,
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            item {
-                ListHeader(
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                ) { Text(stringResource(R.string.settings_about)) }
-            }
-            item {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_waveform),
-                        contentDescription = null,
-                        modifier = Modifier.size(26.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleSmall,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        text = stringResource(R.string.about_version, versionName),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        text = stringResource(R.string.about_desc),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
-        }
-    }
 }

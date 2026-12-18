@@ -6,11 +6,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Comment
@@ -22,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,7 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
-import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.material3.ButtonDefaults
@@ -166,6 +169,7 @@ private fun CommentTabPage(
         return
     }
 
+    var expanded by rememberSaveable(sort) { mutableStateOf(emptyList<String>()) }
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
 
@@ -221,13 +225,33 @@ private fun CommentTabPage(
                     }
                 }
                 else -> {
-                    items(pageState.items, key = { it.id.ifBlank { "${it.userName}_${it.time}_${it.content.hashCode()}" } }) { comment ->
-                        WearCommentCard(
-                            comment = comment,
-                            transformation = SurfaceTransformation(spec),
-                            onOpenImages = onOpenImages,
-                            modifier = Modifier.transformedHeight(this, spec),
-                        )
+                    pageState.items.forEach { comment ->
+                        val id = comment.id.ifBlank { "${comment.userName}_${comment.time}_${comment.content.hashCode()}" }
+                        val showReplies = id in expanded
+                        item(key = "comment:$id") {
+                            WearCommentCard(
+                                comment = comment,
+                                transformation = SurfaceTransformation(spec),
+                                onOpenImages = onOpenImages,
+                                repliesExpanded = showReplies,
+                                onToggleReplies = {
+                                    expanded = if (showReplies) expanded - id else expanded + id
+                                },
+                                modifier = Modifier.transformedHeight(this, spec),
+                            )
+                        }
+                        // Separate lazy items keep long threads scrollable on a small display.
+                        if (showReplies) {
+                            itemsIndexed(comment.replies, key = { index, _ -> "reply:$index:$id" }) { _, reply ->
+                                WearCommentCard(
+                                    comment = reply,
+                                    transformation = SurfaceTransformation(spec),
+                                    onOpenImages = onOpenImages,
+                                    isReply = true,
+                                    modifier = Modifier.padding(start = 10.dp).transformedHeight(this, spec),
+                                )
+                            }
+                        }
                     }
                     if (pageState.hasMore) {
                         item {
@@ -259,15 +283,20 @@ private fun WearCommentCard(
     transformation: SurfaceTransformation,
     onOpenImages: (List<String>, Int) -> Unit,
     modifier: Modifier = Modifier,
+    isReply: Boolean = false,
+    repliesExpanded: Boolean = false,
+    onToggleReplies: () -> Unit = {},
 ) {
-    var repliesExpanded by remember(comment.id) { mutableStateOf(false) }
-
     Card(
-        onClick = {
-            if (comment.replies.isNotEmpty()) repliesExpanded = !repliesExpanded
-        },
+        onClick = { if (!isReply && comment.replies.isNotEmpty()) onToggleReplies() },
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isReply) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            },
+        ),
         transformation = transformation,
     ) {
         Column(
@@ -279,6 +308,7 @@ private fun WearCommentCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (isReply) CommentAvatar(comment)
                 Text(
                     text = comment.userName.ifBlank { "User" },
                     style = MaterialTheme.typography.labelMedium,
@@ -310,14 +340,14 @@ private fun WearCommentCard(
 
             val metaLine = listOfNotNull(
                 comment.time.takeIf(String::isNotBlank),
-                comment.location?.takeIf(String::isNotBlank),
+                comment.location?.trim()?.takeIf(String::isNotBlank),
             ).joinToString(" · ")
             if (metaLine.isNotEmpty()) {
                 Text(
                     text = metaLine,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                    maxLines = 1,
+                    maxLines = if (isReply) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -337,7 +367,7 @@ private fun WearCommentCard(
                 )
             }
 
-            if (comment.replies.isNotEmpty()) {
+            if (!isReply && comment.replies.isNotEmpty()) {
                 Text(
                     text = stringResource(
                         if (repliesExpanded) R.string.comments_replies_collapse else R.string.comments_replies_expand,
@@ -346,25 +376,31 @@ private fun WearCommentCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primaryDim,
                 )
-                if (repliesExpanded) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        comment.replies.take(5).forEach { reply ->
-                            Text(
-                                text = "${reply.userName}: ${reply.content}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
             }
+        }
+    }
+}
+
+@Composable
+private fun CommentAvatar(comment: CommentItem) {
+    Box(
+        modifier = Modifier.padding(end = 5.dp).size(20.dp).clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        val name = comment.userName.trim()
+        Text(
+            text = if (name.isEmpty()) "?" else name.substring(0, name.offsetByCodePoints(0, 1)),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        if (!comment.avatar.isNullOrBlank()) {
+            AsyncImage(
+                model = comment.avatar,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
         }
     }
 }
@@ -376,12 +412,13 @@ private fun CommentImageGrid(
 ) {
     val context = LocalContext.current
     val overrideProvider = LocalWearArtworkOverride.current
-    val displayImages = images.take(3)
-    Row(
+    FlowRow(
+        maxItemsInEachRow = 3,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        displayImages.forEachIndexed { index, url ->
+        images.forEachIndexed { index, url ->
             val overrideBmp = overrideProvider(url)
             Box(
                 modifier = Modifier

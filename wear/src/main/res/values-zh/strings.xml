@@ -351,7 +351,16 @@
     <string name="quality_flac24bit">FLAC Hi-Res</string>
 
     <string name="about_version">版本 %1$s</string>
-    <string name="about_desc">Wear M3 独立手表版\n不内置可播放音源</string>
+    <string name="about_repository">项目仓库</string>
+    <string name="about_check_updates">检查更新</string>
+    <string name="update_available">发现新版本 %1$s</string>
+    <string name="update_notes">更新日志</string>
+    <string name="update_download">下载安装包</string>
+    <string name="update_current">已是最新版本</string>
+    <string name="update_no_release">暂无适用的手表正式版</string>
+    <string name="update_failed">检查更新失败</string>
+    <string name="update_proxy">通过 GH-Proxy 重试</string>
+    <string name="about_scan_link">用手机扫码打开</string>
 
     <string name="tile_label">洛雪音乐</string>
     <string name="tile_description">一键继续播放或直达我的收藏、本地音乐与歌单</string>

@@ -1,0 +1,90 @@
+package cn.guoyujie666.music.compose.wear
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import cn.guoyujie666.music.compose.wear.settings.REPOSITORY
+import cn.guoyujie666.music.compose.wear.settings.WearAboutScreen
+import cn.guoyujie666.music.compose.wear.settings.WearUpdate
+import cn.guoyujie666.music.compose.wear.settings.WearUpdateScreen
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], qualifiers = "zh-rCN-w192dp-h240dp-notround-xhdpi")
+class WearUpdateUiTest {
+    @get:Rule val compose = createComposeRule()
+    private val opened = mutableListOf<String>()
+    private val handler = object : UriHandler {
+        override fun openUri(uri: String) { opened += uri }
+    }
+
+    private fun tap(label: String) {
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+        compose.onNodeWithText(label).performClick()
+    }
+
+    @Test fun updateCheckStaysInAppAndRepositoryOpensGitHub() {
+        var checking = false
+        compose.setContent {
+            CompositionLocalProvider(LocalUriHandler provides handler) {
+                WearMusicScaffold(isWatch = true) {
+                    WearAboutScreen("0.2.1", onCheckUpdates = { checking = true })
+                }
+            }
+        }
+        tap("项目仓库")
+        tap("检查更新")
+        assertEquals(listOf(REPOSITORY), opened)
+        assertTrue(checking)
+    }
+
+    @Test fun retryViaProxyShowsNotesAndOnlyOpensApkOnTap() {
+        val calls = mutableListOf<Boolean>()
+        val url = "$REPOSITORY/releases/download/v3/LX-Wear-universal.apk"
+        compose.setContent {
+            CompositionLocalProvider(LocalUriHandler provides handler) {
+                WearMusicScaffold(isWatch = true) {
+                    WearUpdateScreen { viaProxy ->
+                        calls += viaProxy
+                        if (!viaProxy) error("network")
+                        WearUpdate.Available("0.3.0", "优化歌词", url)
+                    }
+                }
+            }
+        }
+        tap("通过 GH-Proxy 重试")
+        compose.onNodeWithText("发现新版本 0.3.0").assertExists()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("优化歌词"))
+        assertEquals(listOf(false, true), calls)
+        assertTrue(opened.isEmpty())
+        tap("下载安装包")
+        assertEquals(listOf(url), opened)
+    }
+
+    @Test fun noBrowserFallsBackToScanDialog() {
+        val unavailable = object : UriHandler {
+            override fun openUri(uri: String) { throw IllegalArgumentException("no browser") }
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalUriHandler provides unavailable) {
+                WearMusicScaffold(isWatch = true) {
+                    WearAboutScreen("0.2.1", onCheckUpdates = {})
+                }
+            }
+        }
+        tap("项目仓库")
+        compose.onNodeWithText("用手机扫码打开").assertExists()
+    }
+}

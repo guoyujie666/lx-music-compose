@@ -127,6 +127,7 @@ dependencies {
     // Coil3 for artwork/thumbnails
     implementation("io.coil-kt.coil3:coil-compose:3.6.3")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
+    implementation("com.google.zxing:core:3.5.4")
 
     // Wear Compose Material 3, Horologist Material 3, Ongoing Activity & ProtoLayout Material 3 Tile (no phone Material3)
     val wearCompose = "1.7.2"

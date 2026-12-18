@@ -354,7 +354,16 @@
     <string name="quality_flac24bit">FLAC Hi-Res</string>
 
     <string name="about_version">Version %1$s</string>
-    <string name="about_desc">Wear Material 3 watch edition\nNo built-in playable sources</string>
+    <string name="about_repository">Repository</string>
+    <string name="about_check_updates">Check for updates</string>
+    <string name="update_available">New version %1$s</string>
+    <string name="update_notes">Release notes</string>
+    <string name="update_download">Download APK</string>
+    <string name="update_current">Up to date</string>
+    <string name="update_no_release">No compatible Wear release found</string>
+    <string name="update_failed">Could not check for updates</string>
+    <string name="update_proxy">Retry via GH-Proxy</string>
+    <string name="about_scan_link">Scan with phone</string>
 
     <string name="tile_label">LX Music</string>
     <string name="tile_description">Resume playback or jump to Favorites, Local Music, and Playlists</string>
