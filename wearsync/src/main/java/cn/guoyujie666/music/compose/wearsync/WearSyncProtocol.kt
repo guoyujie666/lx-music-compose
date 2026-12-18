@@ -3,7 +3,6 @@ package cn.guoyujie666.music.compose.wearsync
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.UserApiInfo
 import java.security.MessageDigest
-import java.util.Base64
 import kotlin.random.Random
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -182,98 +181,7 @@ object WearSyncCodec {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    fun splitAudioIntoChunks(
-        transferId: String,
-        fileName: String,
-        bytes: ByteArray,
-        chunkSize: Int = DEFAULT_CHUNK_BYTES,
-    ): List<AudioChunkPayload> {
-        require(chunkSize > 0) { "chunkSize must be positive" }
-        val sha = sha256Hex(bytes)
-        if (bytes.isEmpty()) {
-            return listOf(
-                AudioChunkPayload(
-                    transferId = transferId,
-                    fileName = fileName,
-                    chunkIndex = 0,
-                    totalChunks = 1,
-                    totalBytes = 0L,
-                    sha256Hex = sha,
-                    base64Data = "",
-                ),
-            )
-        }
-        val totalChunks = (bytes.size + chunkSize - 1) / chunkSize
-        val encoder = Base64.getEncoder()
-        return (0 until totalChunks).map { index ->
-            val start = index * chunkSize
-            val end = minOf(start + chunkSize, bytes.size)
-            val slice = bytes.copyOfRange(start, end)
-            AudioChunkPayload(
-                transferId = transferId,
-                fileName = fileName,
-                chunkIndex = index,
-                totalChunks = totalChunks,
-                totalBytes = bytes.size.toLong(),
-                sha256Hex = sha,
-                base64Data = encoder.encodeToString(slice),
-            )
-        }
-    }
-
     const val DEFAULT_CHUNK_BYTES = 48 * 1024
     const val DEFAULT_LAN_PORT = 18426
     const val NSD_SERVICE_TYPE = "_lxmusicwear._tcp."
-}
-
-/**
- * Reassembles chunked offline audio payloads and verifies SHA-256 integrity on completion.
- */
-class AudioChunkAssembler(
-    val transferId: String,
-    val fileName: String,
-    val totalChunks: Int,
-    val expectedSha256: String,
-) {
-    private val chunks = arrayOfNulls<ByteArray>(totalChunks.coerceAtLeast(1))
-    private var receivedCount = 0
-
-    val progress: Float
-        get() = if (chunks.isEmpty()) 1f else receivedCount.toFloat() / chunks.size.toFloat()
-
-    val isComplete: Boolean
-        get() = receivedCount >= chunks.size
-
-    fun accept(payload: AudioChunkPayload): Boolean {
-        if (payload.transferId != transferId) return false
-        if (payload.chunkIndex !in chunks.indices) return false
-        if (chunks[payload.chunkIndex] == null) {
-            chunks[payload.chunkIndex] = if (payload.base64Data.isEmpty()) {
-                ByteArray(0)
-            } else {
-                Base64.getDecoder().decode(payload.base64Data)
-            }
-            receivedCount++
-        }
-        return true
-    }
-
-    fun assembleAndVerify(): Result<ByteArray> {
-        if (!isComplete) {
-            return Result.failure(IllegalStateException("Incomplete chunks: $receivedCount/${chunks.size}"))
-        }
-        val totalSize = chunks.sumOf { it?.size ?: 0 }
-        val result = ByteArray(totalSize)
-        var offset = 0
-        for (chunk in chunks) {
-            val data = chunk ?: ByteArray(0)
-            System.arraycopy(data, 0, result, offset, data.size)
-            offset += data.size
-        }
-        val actualSha = WearSyncCodec.sha256Hex(result)
-        if (expectedSha256.isNotBlank() && !actualSha.equals(expectedSha256, ignoreCase = true)) {
-            return Result.failure(IllegalStateException("SHA-256 mismatch: expected=$expectedSha256 actual=$actualSha"))
-        }
-        return Result.success(result)
-    }
 }

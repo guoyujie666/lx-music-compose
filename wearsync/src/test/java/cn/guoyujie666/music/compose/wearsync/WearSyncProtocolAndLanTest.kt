@@ -4,6 +4,9 @@ import cn.guoyujie666.music.compose.core.model.KnownSources
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.core.model.UserApiInfo
+import java.io.DataInputStream
+import java.io.File
+import java.io.RandomAccessFile
 import java.net.InetAddress
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -11,31 +14,77 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class WearSyncProtocolAndLanTest {
+    @get:Rule val temp = TemporaryFolder()
 
     @Test
-    fun pairingCodeValidationAndChunkReassemblyVerifySha256() {
+    fun pairingCodeValidation() {
         val code = WearSyncCodec.generatePairingCode()
         assertTrue(WearSyncCodec.isValidPairingCode(code))
         assertFalse(WearSyncCodec.isValidPairingCode("12345"))
         assertFalse(WearSyncCodec.isValidPairingCode("12ab56"))
+    }
 
-        val payload = ByteArray(110_000) { (it * 31 % 251).toByte() }
-        val chunks = WearSyncCodec.splitAudioIntoChunks("t1", "demo.mp3", payload, chunkSize = 32_768)
-        assertEquals(4, chunks.size)
+    @Test
+    fun invalidDestinationsAndInsufficientSpaceDoNotStartReading(): Unit = runBlocking {
+        val directory = temp.newFolder()
+        val track = OfflineTrackDescriptor("t", "valid.mp3", "Title", "", 123L)
+        var requests = 0
+        for (invalid in listOf(
+            track.copy(fileName = "../other.mp3"),
+            track.copy(sizeBytes = 0),
+            track.copy(sizeBytes = directory.usableSpace + 1),
+        )) {
+            val result = runCatching {
+                receiveAudio(invalid, directory, {}) { requests++; error("unexpected request") }
+            }
+            assertTrue(result.isFailure)
+        }
+        assertEquals(0, requests)
+        assertTrue(directory.listFiles()!!.isEmpty())
+    }
 
-        val assembler = AudioChunkAssembler("t1", "demo.mp3", chunks.size, chunks.first().sha256Hex)
-        chunks.reversed().forEach { assertTrue(assembler.accept(it)) }
-        assertTrue(assembler.isComplete)
-        assertEquals(1f, assembler.progress, 0.001f)
-        val restored = assembler.assembleAndVerify().getOrThrow()
-        assertArrayEquals(payload, restored)
+    @Test
+    fun rpcReadsOneChunkAtATimeAndPreservesAnExistingFileOnFailure(): Unit = runBlocking {
+        val bytes = ByteArray(110_000) { (it * 31 % 251).toByte() }
+        val file = temp.newFile("音 乐.mp3").apply { writeBytes(bytes) }
+        val track = OfflineTrackDescriptor("t1", file.name, "Demo", "", file.length(), WearSyncCodec.sha256Hex(bytes))
+        val directory = temp.newFolder()
+        var lookups = 0
+        val provider = AudioChunkProvider { lookups++; file }
+        val restored = receiveAudio(track, directory, {}) { index ->
+            val chunk = provider.chunk(AudioChunkRequest(track.id, index))
+            assertTrue(chunk.base64Data.length <= 65536)
+            WearSyncCodec.decode<AudioChunkPayload>(WearSyncCodec.encode(chunk))
+        }
+        assertEquals(1, lookups)
+        assertArrayEquals(bytes, restored.readBytes())
 
-        val corrupted = AudioChunkAssembler("t1", "demo.mp3", chunks.size, "00000000")
-        chunks.forEach { corrupted.accept(it) }
-        assertTrue(corrupted.assembleAndVerify().isFailure)
+        val source = OfflineAudioSource(track.id, file)
+        val legacy = java.io.ByteArrayOutputStream().also { source.writeJson(it) }
+        assertEquals(source.jsonLength(), legacy.size().toLong())
+        val chunks = WearSyncCodec.decode<List<AudioChunkPayload>>(legacy.toString("UTF-8"))
+        assertEquals(3, chunks.size)
+        assertEquals(source.chunk(1), chunks[1])
+        restored.writeText("previous")
+        for (failure in listOf("corrupted", "out-of-order", "truncated")) {
+            val result = runCatching {
+                receiveAudio(track, directory, {}) { index ->
+                    when (failure) {
+                        "corrupted" -> chunks[index].copy(base64Data = "AAAA" + chunks[index].base64Data.drop(4))
+                        "out-of-order" -> chunks.last()
+                        else -> if (index == 1) error("Disconnected") else chunks[index]
+                    }
+                }
+            }
+            assertTrue(result.isFailure)
+            assertEquals("previous", restored.readText())
+            assertEquals(listOf(restored), directory.listFiles()!!.toList())
+        }
     }
 
     @Test
@@ -62,6 +111,7 @@ class WearSyncProtocolAndLanTest {
             sha256Hex = WearSyncCodec.sha256Hex(offlineAudio),
         )
 
+        val source = temp.newFile(offlineDesc.fileName).apply { writeBytes(offlineAudio) }
         val handler = object : WearSyncServerHandler {
             override fun deviceName(): String = "TestPhone"
             override suspend fun currentPlaybackState(): RemotePlaybackState = state
@@ -107,8 +157,7 @@ class WearSyncProtocolAndLanTest {
             override suspend fun listOfflineTracks(): OfflineCatalogResponse =
                 OfflineCatalogResponse(listOf(offlineDesc))
 
-            override suspend fun readOfflineTrackBytes(trackId: String): Pair<OfflineTrackDescriptor, ByteArray>? =
-                if (trackId == offlineDesc.id) offlineDesc to offlineAudio else null
+            override suspend fun findOfflineTrack(trackId: String): File? = source.takeIf { trackId == offlineDesc.id }
         }
 
         val server = LanCompanionServer(handler, initialPairingCode = "654321")
@@ -152,9 +201,29 @@ class WearSyncProtocolAndLanTest {
             assertEquals(1, catalog.items.size)
 
             var lastProgress = 0f
-            val transferred = client.fetchOfflineAudioChunks("off_1") { lastProgress = it }.getOrThrow()
+            val dest = temp.newFolder()
+            val transferred = client.fetchOfflineAudioChunks(offlineDesc, dest) { lastProgress = it }.getOrThrow()
             assertEquals(1f, lastProgress, 0.001f)
-            assertArrayEquals(offlineAudio, transferred)
+            assertArrayEquals(offlineAudio, transferred.readBytes())
+
+            // 49 MiB exceeds the previous 64 MiB JSON limit after Base64 encoding.
+            RandomAccessFile(source, "rw").use { it.setLength(49L * 1024 * 1024) }
+            val large = offlineDesc.copy(sizeBytes = source.length(), sha256Hex = "")
+            var updates = 0
+            val largeFile = client.fetchOfflineAudioChunks(large, dest) { updates++ }.getOrThrow()
+            assertTrue(updates > 1000)
+            assertEquals(large.sizeBytes, largeFile.length())
+            DataInputStream(source.inputStream()).use { original ->
+                DataInputStream(largeFile.inputStream()).use { copy ->
+                    val expected = ByteArray(64 * 1024)
+                    val actual = ByteArray(expected.size)
+                    repeat(49 * 16) {
+                        original.readFully(expected)
+                        copy.readFully(actual)
+                        assertTrue(expected.contentEquals(actual))
+                    }
+                }
+            }
 
             val nextCode = server.regeneratePairingCode()
             assertTrue(client.ping().isFailure)

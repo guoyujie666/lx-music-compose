@@ -6,6 +6,21 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [2.0.3](https://github.com/guoyujie666/lx-music-compose/releases/tag/v2.0.3)
+
+手机和手表统一使用版本名 2.0.3，版本码 100006。
+
+### 手机端
+
+- 修复 Android 11 上开启桌面歌词时可能闪退的问题，按系统版本选择悬浮窗接口。
+- 修复 Android 7 上无法向手表发送离线歌曲的问题。仅在 Android 10 及以上使用系统强制深色模式配置。
+
+### 手表同步
+
+- 局域网传歌改为逐块收发，解决大文件编码后超过 64 MiB 响应限制的问题。
+- 手表数据通道分次请求音频。建议双端一起升级，版本不一致时可改用局域网传歌。
+- 手表逐块写入临时文件，完成后校验大小和 SHA-256。传输中断、存储空间不足或校验失败时，保留已有歌曲。
+
 ## [2.0.2](https://github.com/guoyujie666/lx-music-compose/releases/tag/v2.0.2)
 
 手机和手表统一使用版本名 2.0.2，版本码 100005。

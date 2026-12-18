@@ -1,5 +1,8 @@
 package cn.guoyujie666.music.compose.wearsync
 
+import androidx.annotation.RequiresApi
+import java.io.File
+
 /**
  * Unified transport abstraction implemented by:
  * 1. [WearDataLayerTransport] (standard GMS watches via Wear Data Layer)
@@ -25,7 +28,12 @@ interface WearPeerTransport {
 
     suspend fun fetchOfflineCatalog(): Result<OfflineCatalogResponse>
 
-    suspend fun fetchOfflineAudioChunks(trackId: String, onProgress: (Float) -> Unit = {}): Result<ByteArray>
+    @RequiresApi(26)
+    suspend fun fetchOfflineAudioChunks(
+        track: OfflineTrackDescriptor,
+        directory: File,
+        onProgress: (Float) -> Unit = {},
+    ): Result<File>
 }
 
 /**
@@ -46,7 +54,7 @@ interface WearSyncServerHandler {
 
     suspend fun listOfflineTracks(): OfflineCatalogResponse
 
-    suspend fun readOfflineTrackBytes(trackId: String): Pair<OfflineTrackDescriptor, ByteArray>?
+    suspend fun findOfflineTrack(trackId: String): File?
 
     suspend fun acceptIncomingAudioFile(fileName: String, bytes: ByteArray): Boolean = false
 }

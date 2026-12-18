@@ -311,21 +311,11 @@ class PhoneWearSyncManager @Inject constructor(
         return OfflineCatalogResponse(items)
     }
 
-    override suspend fun readOfflineTrackBytes(trackId: String): Pair<OfflineTrackDescriptor, ByteArray>? =
-        withContext(Dispatchers.IO) {
-            val file = scanOfflineFiles().firstOrNull { it.name == trackId } ?: return@withContext null
-            val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@withContext null
-            val desc = OfflineTrackDescriptor(
-                id = file.name,
-                fileName = file.name,
-                title = file.nameWithoutExtension,
-                artist = "",
-                sizeBytes = bytes.size.toLong(),
-                sha256Hex = WearSyncCodec.sha256Hex(bytes),
-            )
-            _uiState.update { it.copy(lastEvent = "已推送离线曲目：${file.name}") }
-            desc to bytes
+    override suspend fun findOfflineTrack(trackId: String): File? = withContext(Dispatchers.IO) {
+        scanOfflineFiles().firstOrNull { it.name == trackId }?.also { file ->
+            _uiState.update { it.copy(lastEvent = "正在发送离线曲目：${file.name}") }
         }
+    }
 
     private fun scanOfflineFiles(): List<File> {
         val dirs = listOfNotNull(

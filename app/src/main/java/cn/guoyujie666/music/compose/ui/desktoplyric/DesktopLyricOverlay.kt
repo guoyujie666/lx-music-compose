@@ -183,7 +183,12 @@ class DesktopLyricOverlay @Inject constructor(
         val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && display != null) {
             try {
-                attachOverlay(context.createWindowContext(display, overlayType(), null))
+                val windowContext = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    context.createWindowContext(display, overlayType(), null)
+                } else {
+                    context.createDisplayContext(display).createWindowContext(overlayType(), null)
+                }
+                attachOverlay(windowContext)
                 return
             } catch (e: SecurityException) {
                 throw e

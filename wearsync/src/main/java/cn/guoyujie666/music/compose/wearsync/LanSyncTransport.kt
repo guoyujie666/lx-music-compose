@@ -5,8 +5,10 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import androidx.annotation.RequiresApi
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.OutputStream
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -27,6 +29,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.DecodeSequenceMode
+import kotlinx.serialization.json.decodeToSequence
 
 /**
  * Lightweight zero-GMS LAN HTTP/JSON server hosted on the phone companion app.
@@ -120,6 +124,7 @@ class LanCompanionServer(
             val bodyBytes = if (contentLength > 0) readExactBytes(input, contentLength) else ByteArray(0)
             val bodyText = bodyBytes.toString(Charsets.UTF_8)
 
+            var streaming = false
             try {
                 when {
                     method == "GET" && path == PATH_PING -> {
@@ -156,18 +161,23 @@ class LanCompanionServer(
                     }
                     method == "GET" && path == PATH_OFFLINE_CHUNKS -> {
                         val id = queryParams["id"].orEmpty()
-                        val loaded = handler.readOfflineTrackBytes(id)
-                        if (loaded == null) {
+                        val file = handler.findOfflineTrack(id)
+                        if (file == null) {
                             writeResponse(output, 404, """{"error":"track_not_found"}""")
                         } else {
-                            val (desc, bytes) = loaded
-                            val chunks = WearSyncCodec.splitAudioIntoChunks(desc.id, desc.fileName, bytes)
-                            writeResponse(output, 200, WearSyncCodec.encode(chunks))
+                            val audio = OfflineAudioSource(id, file)
+                            val length = audio.jsonLength()
+                            streaming = true
+                            writeHeaders(output, 200, length)
+                            audio.writeJson(output)
+                            output.flush()
                         }
                     }
                     else -> writeResponse(output, 404, """{"error":"not_found"}""")
                 }
             } catch (e: Exception) {
+                // After headers, close the connection instead of appending a second response.
+                if (streaming) throw e
                 val safeMsg = (e.message ?: "internal_error").replace("\"", "'").take(120)
                 writeResponse(output, 500, """{"error":"$safeMsg"}""")
             }
@@ -175,6 +185,13 @@ class LanCompanionServer(
     }
 
     private fun writeResponse(output: OutputStream, status: Int, jsonBody: String) {
+        val bytes = jsonBody.toByteArray(Charsets.UTF_8)
+        writeHeaders(output, status, bytes.size.toLong())
+        output.write(bytes)
+        output.flush()
+    }
+
+    private fun writeHeaders(output: OutputStream, status: Int, length: Long) {
         val reason = when (status) {
             200 -> "OK"
             400 -> "Bad Request"
@@ -182,16 +199,13 @@ class LanCompanionServer(
             404 -> "Not Found"
             else -> "Internal Server Error"
         }
-        val bodyBytes = jsonBody.toByteArray(Charsets.UTF_8)
         val header = buildString {
             append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n")
             append("Content-Type: application/json; charset=utf-8\r\n")
-            append("Content-Length: ").append(bodyBytes.size).append("\r\n")
+            append("Content-Length: ").append(length).append("\r\n")
             append("Connection: close\r\n\r\n")
         }.toByteArray(Charsets.UTF_8)
         output.write(header)
-        output.write(bodyBytes)
-        output.flush()
     }
 
     private fun parseQueryParams(raw: String): Map<String, String> {
@@ -286,32 +300,25 @@ class LanSyncClient(
     override suspend fun fetchOfflineCatalog(): Result<OfflineCatalogResponse> =
         requestJson("GET", LanCompanionServer.PATH_OFFLINE_LIST) { WearSyncCodec.decode(it) }
 
+    @RequiresApi(26)
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     override suspend fun fetchOfflineAudioChunks(
-        trackId: String,
+        track: OfflineTrackDescriptor,
+        directory: File,
         onProgress: (Float) -> Unit,
-    ): Result<ByteArray> = withContext(Dispatchers.IO) {
-        val encodedId = URLEncoder.encode(trackId, "UTF-8")
-        requestJson<List<AudioChunkPayload>>(
-            method = "GET",
-            path = "${LanCompanionServer.PATH_OFFLINE_CHUNKS}?id=$encodedId",
-        ) { WearSyncCodec.decode(it) }.fold(
-            onSuccess = { chunks ->
-                val first = chunks.firstOrNull()
-                    ?: return@withContext Result.failure(IllegalStateException("Empty chunk stream"))
-                val assembler = AudioChunkAssembler(
-                    transferId = first.transferId,
-                    fileName = first.fileName,
-                    totalChunks = first.totalChunks,
-                    expectedSha256 = first.sha256Hex,
-                )
-                for (chunk in chunks) {
-                    assembler.accept(chunk)
-                    onProgress(assembler.progress)
-                }
-                assembler.assembleAndVerify()
-            },
-            onFailure = { Result.failure(it) },
-        )
+    ): Result<File> {
+        val id = URLEncoder.encode(track.id, "UTF-8")
+        return request("GET", "${LanCompanionServer.PATH_OFFLINE_CHUNKS}?id=$id", null) { input, length ->
+            check(length > 0)
+            val chunks = WearSyncCodec.json.decodeToSequence<AudioChunkPayload>(
+                input, DecodeSequenceMode.ARRAY_WRAPPED,
+            ).iterator()
+            receiveAudio(track, directory, onProgress) { index ->
+                val chunk = chunks.next()
+                if (index == chunk.totalChunks - 1) check(!chunks.hasNext()) { "收到多余的音频分块" }
+                chunk
+            }
+        }
     }
 
     private suspend fun <T> requestJson(
@@ -319,6 +326,16 @@ class LanSyncClient(
         path: String,
         body: String? = null,
         parse: (String) -> T,
+    ): Result<T> = request(method, path, body) { input, length ->
+        check(length in 0..64L * 1024 * 1024) { "无效或过大的手机响应" }
+        parse(readExactBytes(input, length.toInt()).toString(Charsets.UTF_8))
+    }
+
+    private suspend fun <T> request(
+        method: String,
+        path: String,
+        body: String?,
+        parse: suspend (BufferedInputStream, Long) -> T,
     ): Result<T> = withContext(Dispatchers.IO) {
         runCatching {
             val host = hostProvider().trim()
@@ -359,16 +376,15 @@ class LanSyncClient(
                     ?: error("手机未返回有效响应")
                 if (status == 401) error("配对码不正确，请查看手机当前配对码")
                 check(status == 200) { "HTTP $status" }
-                var length = -1
+                var length = -1L
                 while (true) {
                     val line = readLineAscii(input) ?: error("Incomplete LAN response")
                     if (line.isEmpty()) break
                     if (line.startsWith("Content-Length:", ignoreCase = true)) {
-                        length = line.substringAfter(':').trim().toInt()
+                        length = line.substringAfter(':').trim().toLong()
                     }
                 }
-                check(length in 0..64 * 1024 * 1024) { "无效或过大的手机响应" }
-                parse(readExactBytes(input, length).toString(Charsets.UTF_8))
+                parse(input, length)
             }
         }
     }

@@ -1,11 +1,13 @@
 package cn.guoyujie666.music.compose.wearsync
 
 import android.content.Context
+import androidx.annotation.RequiresApi
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.wearable.MessageClient
 import com.google.android.gms.wearable.Wearable
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -61,32 +63,35 @@ class WearDataLayerTransport(
     override suspend fun fetchOfflineCatalog(): Result<OfflineCatalogResponse> =
         sendRequest(PATH_OFFLINE_LIST, "") { WearSyncCodec.decode(it) }
 
+    @RequiresApi(26)
     override suspend fun fetchOfflineAudioChunks(
-        trackId: String,
+        track: OfflineTrackDescriptor,
+        directory: File,
         onProgress: (Float) -> Unit,
-    ): Result<ByteArray> = withContext(Dispatchers.IO) {
-        sendRequest<List<AudioChunkPayload>>(PATH_OFFLINE_CHUNKS, trackId) {
-            WearSyncCodec.decode(it)
-        }.fold(
-            onSuccess = { chunks ->
-                val first = chunks.firstOrNull()
-                    ?: return@withContext Result.failure(IllegalStateException("Empty DataLayer chunk stream"))
-                val assembler = AudioChunkAssembler(
-                    transferId = first.transferId,
-                    fileName = first.fileName,
-                    totalChunks = first.totalChunks,
-                    expectedSha256 = first.sha256Hex,
-                )
-                for (chunk in chunks) {
-                    assembler.accept(chunk)
-                    onProgress(assembler.progress)
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val nodeId = findConnectedNodeId() ?: error("未连接手表数据通道")
+            receiveAudio(track, directory, onProgress) { index ->
+                if (track.sizeBytes <= WearSyncCodec.DEFAULT_CHUNK_BYTES) {
+                    val raw = requestFrom(nodeId, PATH_OFFLINE_CHUNKS, track.id)
+                    WearSyncCodec.decode<List<AudioChunkPayload>>(raw).single()
+                } else {
+                    val request = WearSyncCodec.encode(AudioChunkRequest(track.id, index))
+                    val raw = requestFrom(nodeId, PATH_OFFLINE_CHUNK, request)
+                    check(raw != """{"error":"unknown_path"}""") { "请更新手机端或改用局域网传输" }
+                    WearSyncCodec.decode<AudioChunkPayload>(raw)
                 }
-                assembler.assembleAndVerify()
-            },
-            onFailure = { Result.failure(it) },
-        )
+            }
+        }
     }
 
+    private fun requestFrom(nodeId: String, path: String, payload: String): String {
+        val response = awaitTask(
+            Wearable.getMessageClient(context).sendRequest(nodeId, path, payload.toByteArray(Charsets.UTF_8)),
+            8_000L,
+        ) ?: error("Wear Data Layer request timed out")
+        return response.toString(Charsets.UTF_8)
+    }
     private suspend fun <T> sendRequest(
         path: String,
         payload: String,
@@ -95,11 +100,7 @@ class WearDataLayerTransport(
         runCatching {
             val nodeId = findConnectedNodeId()
                 ?: throw IllegalStateException("No Wear Data Layer node connected")
-            val responseBytes = awaitTask(
-                Wearable.getMessageClient(context).sendRequest(nodeId, path, payload.toByteArray(Charsets.UTF_8)),
-                8_000L,
-            ) ?: throw IllegalStateException("Wear Data Layer request timed out")
-            parse(responseBytes.toString(Charsets.UTF_8))
+            parse(requestFrom(nodeId, path, payload))
         }
     }
 
@@ -112,6 +113,7 @@ class WearDataLayerTransport(
         const val PATH_PROXY_URL = "/lxmusic/proxy-url"
         const val PATH_OFFLINE_LIST = "/lxmusic/offline/list"
         const val PATH_OFFLINE_CHUNKS = "/lxmusic/offline/chunks"
+        const val PATH_OFFLINE_CHUNK = "/lxmusic/offline/chunk"
 
         internal fun <T> awaitTask(task: Task<T>, timeoutMs: Long): T? {
             val latch = CountDownLatch(1)
@@ -133,6 +135,7 @@ class WearDataLayerServerBridge(
     private val handler: WearSyncServerHandler,
 ) {
     @Volatile private var listener: MessageClient.RpcService? = null
+    private val audio = AudioChunkProvider(handler::findOfflineTrack)
 
     fun start(onReady: (Boolean) -> Unit) {
         stop()
@@ -170,12 +173,15 @@ class WearDataLayerServerBridge(
                         }
                         WearDataLayerTransport.PATH_OFFLINE_LIST ->
                             WearSyncCodec.encode(handler.listOfflineTracks())
+                        WearDataLayerTransport.PATH_OFFLINE_CHUNK -> {
+                            val request = WearSyncCodec.decode<AudioChunkRequest>(body)
+                            WearSyncCodec.encode(audio.chunk(request))
+                        }
                         WearDataLayerTransport.PATH_OFFLINE_CHUNKS -> {
-                            val loaded = handler.readOfflineTrackBytes(body)
-                            if (loaded == null) "[]"
-                            else WearSyncCodec.encode(
-                                WearSyncCodec.splitAudioIntoChunks(loaded.first.id, loaded.first.fileName, loaded.second),
-                            )
+                            // Older watches only understand a single RPC containing the full array.
+                            val file = handler.findOfflineTrack(body)
+                            if (file == null || file.length() > WearSyncCodec.DEFAULT_CHUNK_BYTES) "[]"
+                            else WearSyncCodec.encode(listOf(OfflineAudioSource(body, file).chunk(0)))
                         }
                         else -> """{"error":"unknown_path"}"""
                     }

@@ -1,5 +1,6 @@
 package cn.guoyujie666.music.compose.wearsync
 
+import java.io.File
 import java.util.UUID
 
 /**
@@ -18,7 +19,11 @@ class BluetoothRfcommTransport : WearPeerTransport {
     override suspend fun pushSyncBundle(bundle: SyncBundlePayload): Result<Boolean> = unsupported()
     override suspend fun requestProxyUrl(request: ProxyUrlRequest): Result<ProxyUrlResponse> = unsupported()
     override suspend fun fetchOfflineCatalog(): Result<OfflineCatalogResponse> = unsupported()
-    override suspend fun fetchOfflineAudioChunks(trackId: String, onProgress: (Float) -> Unit): Result<ByteArray> = unsupported()
+    override suspend fun fetchOfflineAudioChunks(
+        track: OfflineTrackDescriptor,
+        directory: File,
+        onProgress: (Float) -> Unit,
+    ): Result<File> = unsupported()
 
     private fun <T> unsupported(): Result<T> =
         Result.failure(UnsupportedOperationException("Bluetooth RFCOMM transport not enabled yet"))

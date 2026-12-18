@@ -423,13 +423,13 @@ internal class WearSyncController @Inject constructor(
                 _uiState.update { it.copy(isSyncing = false, transferProgress = null, statusMessage = "未连接手机") }
                 return@launch
             }
-            transport.fetchOfflineAudioChunks(desc.id) { progress ->
-                _uiState.update { it.copy(transferProgress = progress) }
+            runCatching {
+                val directory = File(WearFileRepository(context).ensureAppSubdir("Music"), "Downloads")
+                transport.fetchOfflineAudioChunks(desc, directory) { progress ->
+                    _uiState.update { it.copy(transferProgress = progress) }
+                }.getOrThrow()
             }.fold(
-                onSuccess = { bytes ->
-                    val destDir = File(WearFileRepository(context).ensureAppSubdir("Music"), "Downloads").apply { mkdirs() }
-                    val dest = File(destDir, desc.fileName)
-                    dest.writeBytes(bytes)
+                onSuccess = {
                     downloadController.refreshDownloadedFiles()
                     _uiState.update {
                         it.copy(isSyncing = false, transferProgress = null, statusMessage = "已接收 ${desc.title}")
