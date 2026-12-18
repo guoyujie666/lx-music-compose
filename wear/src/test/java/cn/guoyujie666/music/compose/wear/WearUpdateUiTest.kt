@@ -87,4 +87,37 @@ class WearUpdateUiTest {
         tap("项目仓库")
         compose.onNodeWithText("用手机扫码打开").assertExists()
     }
+
+    @Test fun autoCheckToggleAndTestConfirmationAreAccessible() {
+        var enabled = true
+        compose.setContent {
+            WearMusicScaffold(isWatch = true) {
+                WearAboutScreen(
+                    versionName = BuildConfig.VERSION_NAME,
+                    onCheckUpdates = {},
+                    autoCheck = true,
+                    onAutoCheckChange = { enabled = it },
+                )
+            }
+        }
+        tap("自动检查更新")
+        assertEquals(false, enabled)
+        tap("崩溃测试")
+        compose.onNodeWithText("将触发真实崩溃并打开堆栈页，播放会中断。").assertExists()
+    }
+
+    @Test fun automaticPromptReusesResultAndCanBeDismissed() {
+        var dismissed = false
+        compose.setContent {
+            WearMusicScaffold(isWatch = true) {
+                WearUpdateScreen(
+                    initial = ReleaseUpdate.Available("3", "notes", REPOSITORY),
+                    onDismiss = { dismissed = true },
+                ) { error("already checked") }
+            }
+        }
+        compose.onNodeWithText("发现新版本 3").assertExists()
+        tap("稍后再说")
+        assertTrue(dismissed)
+    }
 }

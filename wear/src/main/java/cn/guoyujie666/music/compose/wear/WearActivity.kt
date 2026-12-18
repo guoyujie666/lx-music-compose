@@ -21,7 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import cn.guoyujie666.music.compose.core.model.MusicInfo
-import cn.guoyujie666.music.compose.core.update.ReleaseChecker
+import cn.guoyujie666.music.compose.core.diagnostics.CrashActivity
+import cn.guoyujie666.music.compose.core.update.UpdateManager
 import cn.guoyujie666.music.compose.core.update.ReleaseTarget
 import cn.guoyujie666.music.compose.wear.comment.WearCommentController
 import cn.guoyujie666.music.compose.wear.discover.WearDiscoverController
@@ -60,7 +61,7 @@ class WearActivity : ComponentActivity() {
     @Inject internal lateinit var lyricsController: WearLyricsController
     @Inject internal lateinit var commentController: WearCommentController
     @Inject internal lateinit var downloadController: WearDownloadController
-    @Inject internal lateinit var updateChecker: ReleaseChecker
+    @Inject internal lateinit var updates: UpdateManager
     @Inject internal lateinit var settingsController: WearSettingsController
     @Inject internal lateinit var syncController: WearSyncController
 
@@ -251,7 +252,11 @@ class WearActivity : ComponentActivity() {
                 )
             }
 
+            val autoCheck by updates.enabled.collectAsStateWithLifecycle()
+            val availableUpdate by updates.available.collectAsStateWithLifecycle()
             val phase4State = WearPhase4State(
+                autoCheck = autoCheck,
+                availableUpdate = availableUpdate,
                 downloads = downloadsState,
                 settings = settingsState,
                 tileLaunchTarget = tileLaunchTarget,
@@ -259,8 +264,10 @@ class WearActivity : ComponentActivity() {
 
             val phase4Callbacks = remember(downloadController, settingsController, player) {
                 WearPhase4Callbacks(
+                    onAutoCheckChange = updates::setEnabled,
+                    onDismissUpdate = updates::dismiss,
                     checkUpdates = { proxy ->
-                        updateChecker.check(ReleaseTarget.Wear, BuildConfig.VERSION_CODE.toLong(), proxy)
+                        updates.checkManually(ReleaseTarget.Wear, BuildConfig.VERSION_CODE.toLong(), proxy)
                     },
                     onDownloadSong = { song ->
                         lifecycleScope.launch {
@@ -457,8 +464,14 @@ class WearActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        CrashActivity.showPending(this)
+    }
+
     override fun onStart() {
         super.onStart()
+        updates.onForeground(lifecycleScope, ReleaseTarget.Wear, BuildConfig.VERSION_CODE.toLong())
         player.connect()
         refreshLibrary()
         refreshStorageAccess()

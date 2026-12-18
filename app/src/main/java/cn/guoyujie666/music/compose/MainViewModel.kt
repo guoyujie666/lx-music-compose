@@ -1,6 +1,9 @@
 package cn.guoyujie666.music.compose
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import cn.guoyujie666.music.compose.core.update.ReleaseTarget
+import cn.guoyujie666.music.compose.core.update.UpdateManager
 import cn.guoyujie666.music.compose.core.player.PlayerController
 import cn.guoyujie666.music.compose.core.model.UserApiUpdateAlert
 import cn.guoyujie666.music.compose.core.userapi.UserApiManager
@@ -18,6 +21,7 @@ data class MainUiState(
 
 @HiltViewModel
 class MainViewModel @Inject constructor(
+    val updates: UpdateManager,
     settingsManager: SettingsManager,
     player: PlayerController,
     private val userApiManager: UserApiManager
@@ -38,6 +42,10 @@ class MainViewModel @Inject constructor(
 
     fun setAppInitialized() {
         _uiState.value = _uiState.value.copy(isAppInitialized = true)
+    }
+
+    fun onForeground() {
+        updates.onForeground(viewModelScope, ReleaseTarget.Phone, BuildConfig.VERSION_CODE.toLong())
     }
 
     fun dismissUpdateAlert() {

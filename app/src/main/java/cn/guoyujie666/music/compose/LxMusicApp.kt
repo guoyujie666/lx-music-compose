@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import cn.guoyujie666.music.compose.core.model.BackGestureSettings
 import cn.guoyujie666.music.compose.ui.navigation.AppNavigation
+import cn.guoyujie666.music.compose.ui.home.tabs.PhoneUpdateResult
 import cn.guoyujie666.music.compose.ui.playdetail.components.LocalBackgroundArtwork
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlayerArtworkBackdrop
 import cn.guoyujie666.music.compose.ui.playdetail.components.rememberPlayerArtwork
@@ -29,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun LxMusicApp(viewModel: MainViewModel, onDarkThemeChanged: (Boolean) -> Unit) {
     val uiState by viewModel.uiState.collectAsState()
     val alert by viewModel.userApiAlert.collectAsState()
+    val update by viewModel.updates.available.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     // Wait for the saved appearance to avoid showing navigation in the wrong palette on startup.
@@ -67,6 +69,9 @@ fun LxMusicApp(viewModel: MainViewModel, onDarkThemeChanged: (Boolean) -> Unit) 
             }
         }
 
+        if (uiState.isAppInitialized && alert == null) {
+            update?.let { PhoneUpdateResult(it, onDismiss = viewModel.updates::dismiss) }
+        }
         alert?.let { a ->
             AlertDialog(
                 onDismissRequest = { viewModel.dismissUpdateAlert() },

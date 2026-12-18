@@ -1,0 +1,14 @@
+<resources>
+    <string name="crash_title">崩溃堆栈</string>
+    <string name="crash_stopped">应用发生崩溃</string>
+    <string name="crash_empty">本机暂无崩溃记录</string>
+    <string name="crash_copy">复制全部信息</string>
+    <string name="crash_copied">已复制设备、系统和崩溃堆栈</string>
+    <string name="crash_copy_failed">复制失败</string>
+    <string name="crash_close">关闭</string>
+    <string name="crash_clear">清空记录</string>
+    <string name="crash_confirm">确定清空本机的全部崩溃记录吗？</string>
+    <string name="crash_clear_failed">部分记录未能删除</string>
+    <string name="crash_privacy">记录仅保存在本机，分享前请检查隐私信息。</string>
+    <string name="crash_next">第 %1$d / %2$d 条 · 切换记录</string>
+</resources>

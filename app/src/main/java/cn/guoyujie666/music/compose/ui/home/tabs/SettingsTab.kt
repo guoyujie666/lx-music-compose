@@ -7,6 +7,8 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
+import cn.guoyujie666.music.compose.core.diagnostics.CrashActivity
+import cn.guoyujie666.music.compose.core.diagnostics.CrashReports
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -618,6 +620,22 @@ private fun AboutSettings(viewModel: SettingsViewModel) {
         )
     }
     var checkUpdate by rememberSaveable { mutableStateOf(false) }
+    var confirmCrash by remember { mutableStateOf(false) }
+    if (confirmCrash) {
+        SettingsMessageDialog(
+            title = "崩溃测试",
+            message = "将触发一次真实崩溃，播放会中断。随后可在崩溃堆栈页复制设备、系统和堆栈信息。",
+            onDismiss = { confirmCrash = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmCrash = false
+                    CrashReports.triggerTestCrash()
+                }) { Text("触发崩溃", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmCrash = false }) { Text("取消") } },
+        )
+    }
+    val autoCheck by viewModel.updates.enabled.collectAsStateWithLifecycle()
     if (checkUpdate) {
         PhoneUpdateDialog(viewModel::checkForUpdate, onDismiss = { checkUpdate = false })
     }
@@ -625,18 +643,35 @@ private fun AboutSettings(viewModel: SettingsViewModel) {
     SettingsGroup {
         action("项目仓库", "guoyujie666/lx-music-compose") { openUrl(context, repository) }
         action("检查更新", "查看是否有新版本") { checkUpdate = true }
+        toggle("自动检查更新", "打开应用时每天检查一次，发现新版本时提醒", autoCheck, viewModel.updates::setEnabled)
         action("查看贡献者信息") { openUrl(context, "$repository/graphs/contributors") }
         action("开源库", "第三方依赖与开源许可证") { navigator.push(SettingsDetailRoute("libraries")) }
+    }
+    SettingsGroup("问题诊断") {
+        action("崩溃堆栈", "查看、复制或清空本机最近的崩溃记录") { CrashActivity.open(context) }
+        action("崩溃测试", "触发真实崩溃，验证堆栈页") { confirmCrash = true }
     }
 }
 
 @Composable
 internal fun PhoneUpdateDialog(check: suspend (Boolean) -> ReleaseUpdate, onDismiss: () -> Unit) {
-    val context = LocalContext.current
     var proxy by rememberSaveable { mutableStateOf(false) }
     var result by remember { mutableStateOf<ReleaseUpdate>(ReleaseUpdate.Checking) }
     LaunchedEffect(proxy) { result = check(proxy) }
-    val update = result
+    PhoneUpdateResult(result, onDismiss, proxy) {
+        result = ReleaseUpdate.Checking
+        proxy = !proxy
+    }
+}
+
+@Composable
+internal fun PhoneUpdateResult(
+    update: ReleaseUpdate,
+    onDismiss: () -> Unit,
+    proxy: Boolean = false,
+    onRetry: () -> Unit = {},
+) {
+    val context = LocalContext.current
     val available = update as? ReleaseUpdate.Available
     val message = when (update) {
         ReleaseUpdate.Checking -> if (proxy) "正在通过 GH-Proxy 检查更新…" else "正在检查更新…"
@@ -652,13 +687,15 @@ internal fun PhoneUpdateDialog(check: suspend (Boolean) -> ReleaseUpdate, onDism
         onDismiss = onDismiss,
         confirmButton = {
             when (update) {
-                is ReleaseUpdate.Available -> TextButton(onClick = { openUrl(context, update.downloadUrl) }) {
+                is ReleaseUpdate.Available -> TextButton(onClick = {
+                    openUrl(context, update.downloadUrl)
+                    onDismiss()
+                }) {
                     Text("下载安装包")
                 }
-                ReleaseUpdate.Failed -> TextButton(onClick = {
-                    result = ReleaseUpdate.Checking
-                    proxy = !proxy
-                }) { Text(if (proxy) "直连重试" else "通过 GH-Proxy 重试") }
+                ReleaseUpdate.Failed -> TextButton(onClick = onRetry) {
+                    Text(if (proxy) "直连重试" else "通过 GH-Proxy 重试")
+                }
                 else -> TextButton(onClick = onDismiss) {
                     Text(if (update == ReleaseUpdate.Checking) "取消" else "知道了")
                 }

@@ -404,4 +404,9 @@
     <string name="sync_offline_empty">No offline tracks on phone</string>
     <string name="sync_offline_saved">Saved: %1$s</string>
     <string name="sync_remote_volume">Phone volume %1$d%%</string>
+    <string name="about_auto_check">Auto-check updates</string>
+    <string name="about_auto_check_hint">Once daily on open</string>
+    <string name="update_later">Later</string>
+    <string name="crash_test">Test crash</string>
+    <string name="crash_test_confirm">Crash the app and show the report? Playback will stop.</string>
 </resources>

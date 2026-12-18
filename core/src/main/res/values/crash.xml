@@ -1,0 +1,14 @@
+<resources>
+    <string name="crash_title">Crash reports</string>
+    <string name="crash_stopped">LX Music stopped</string>
+    <string name="crash_empty">No crashes recorded on this device.</string>
+    <string name="crash_copy">Copy report</string>
+    <string name="crash_copied">Device, system and stack trace copied</string>
+    <string name="crash_copy_failed">Copy failed</string>
+    <string name="crash_close">Close</string>
+    <string name="crash_clear">Clear all</string>
+    <string name="crash_confirm">Delete all crash reports on this device?</string>
+    <string name="crash_clear_failed">Some reports could not be deleted.</string>
+    <string name="crash_privacy">Only stored on this device. Review before sharing.</string>
+    <string name="crash_next">Report %1$d of %2$d · Next</string>
+</resources>

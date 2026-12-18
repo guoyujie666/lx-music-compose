@@ -401,4 +401,9 @@
     <string name="sync_offline_empty">手机端暂无可传输离线曲目</string>
     <string name="sync_offline_saved">已接收：%1$s</string>
     <string name="sync_remote_volume">手机音量 %1$d%%</string>
+    <string name="about_auto_check">自动检查更新</string>
+    <string name="about_auto_check_hint">打开时每天检查一次</string>
+    <string name="update_later">稍后再说</string>
+    <string name="crash_test">崩溃测试</string>
+    <string name="crash_test_confirm">将触发真实崩溃并打开堆栈页，播放会中断。</string>
 </resources>

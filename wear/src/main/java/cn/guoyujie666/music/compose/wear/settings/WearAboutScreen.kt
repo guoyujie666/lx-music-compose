@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.runtime.Composable
@@ -47,10 +48,15 @@ import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.core.update.REPOSITORY
+import cn.guoyujie666.music.compose.core.diagnostics.CrashActivity
+import cn.guoyujie666.music.compose.core.diagnostics.CrashReports
+import cn.guoyujie666.music.compose.core.R as CoreR
+import cn.guoyujie666.music.compose.wear.library.WearConfirmDialog
 import cn.guoyujie666.music.compose.core.update.ReleaseUpdate
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
@@ -62,9 +68,24 @@ import kotlinx.coroutines.CancellationException
 internal fun WearAboutScreen(
     versionName: String,
     onCheckUpdates: () -> Unit,
+    autoCheck: Boolean = true,
+    onAutoCheckChange: (Boolean) -> Unit = {},
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
+    var confirmCrash by remember { mutableStateOf(false) }
+    if (confirmCrash) {
+        WearConfirmDialog(
+            visible = true,
+            title = stringResource(R.string.crash_test),
+            body = stringResource(R.string.crash_test_confirm),
+            onDismiss = { confirmCrash = false },
+            onConfirm = {
+                confirmCrash = false
+                CrashReports.triggerTestCrash()
+            },
+        )
+    }
 
     val openLink = rememberLinkOpener()
     ScreenScaffold(
@@ -136,13 +157,51 @@ internal fun WearAboutScreen(
                     label = { Text(stringResource(R.string.about_check_updates)) },
                 )
             }
+            item {
+                SwitchButton(
+                    checked = autoCheck,
+                    onCheckedChange = onAutoCheckChange,
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = { Text(stringResource(R.string.about_auto_check)) },
+                    secondaryLabel = { Text(stringResource(R.string.about_auto_check_hint)) },
+                )
+            }
+            item {
+                val context = LocalContext.current
+                FilledTonalButton(
+                    onClick = { CrashActivity.open(context) },
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    icon = { Icon(Icons.Rounded.BugReport, contentDescription = null) },
+                    label = { Text(stringResource(CoreR.string.crash_title)) },
+                )
+            }
+            item {
+                FilledTonalButton(
+                    onClick = { confirmCrash = true },
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = { Text(stringResource(R.string.crash_test), color = MaterialTheme.colorScheme.error) },
+                )
+            }
         }
     }
 }
 
 @Composable
-internal fun WearUpdateScreen(checkUpdates: suspend (Boolean) -> ReleaseUpdate) {
-    var result by remember { mutableStateOf<ReleaseUpdate>(ReleaseUpdate.Checking) }
+internal fun WearUpdateScreen(
+    initial: ReleaseUpdate.Available? = null,
+    onDismiss: (() -> Unit)? = null,
+    checkUpdates: suspend (Boolean) -> ReleaseUpdate,
+) {
+    var result by remember(initial) { mutableStateOf<ReleaseUpdate>(initial ?: ReleaseUpdate.Checking) }
     var useProxy by remember { mutableStateOf(false) }
     val openLink = rememberLinkOpener()
     val round = LocalConfiguration.current.isScreenRound
@@ -193,6 +252,13 @@ internal fun WearUpdateScreen(checkUpdates: suspend (Boolean) -> ReleaseUpdate) 
                             modifier = Modifier.fillMaxWidth(),
                             icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                             label = { Text(stringResource(R.string.update_download)) },
+                        )
+                    }
+                    if (onDismiss != null) item {
+                        FilledTonalButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(stringResource(R.string.update_later)) },
                         )
                     }
                     val lines = update.notes.lineSequence().map { it.trim().trimStart('#').trim() }

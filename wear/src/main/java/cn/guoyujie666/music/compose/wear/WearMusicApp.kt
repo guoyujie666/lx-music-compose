@@ -30,6 +30,7 @@ import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.ColorScheme
+import androidx.wear.compose.material3.Dialog
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeSource
@@ -388,12 +389,16 @@ internal data class WearPhase3Callbacks(
 )
 
 internal data class WearPhase4State(
+    val autoCheck: Boolean = true,
+    val availableUpdate: ReleaseUpdate.Available? = null,
     val downloads: WearDownloadUiState = WearDownloadUiState(),
     val settings: WearSettingsUiState = WearSettingsUiState(),
     val tileLaunchTarget: String? = null,
 )
 
 internal data class WearPhase4Callbacks(
+    val onAutoCheckChange: (Boolean) -> Unit = {},
+    val onDismissUpdate: () -> Unit = {},
     val checkUpdates: suspend (Boolean) -> ReleaseUpdate = { ReleaseUpdate.Failed },
     val onDownloadSong: (MusicInfo) -> Unit = {},
     val onDownloadSongs: (List<MusicInfo>) -> Unit = {},
@@ -1158,7 +1163,12 @@ internal fun WearMusicApp(
                     )
                 }
                 entry<AboutRoute> {
-                    WearAboutScreen(versionName = phase4State.settings.versionName, onCheckUpdates = { open(CheckUpdatesRoute) })
+                    WearAboutScreen(
+                        versionName = phase4State.settings.versionName,
+                        onCheckUpdates = { open(CheckUpdatesRoute) },
+                        autoCheck = phase4State.autoCheck,
+                        onAutoCheckChange = phase4Callbacks.onAutoCheckChange,
+                    )
                 }
                 entry<CheckUpdatesRoute> {
                     WearUpdateScreen(checkUpdates = phase4Callbacks.checkUpdates)
@@ -1199,6 +1209,17 @@ internal fun WearMusicApp(
             },
         )
 
+        if (!phase3State.needsCustomSourcePrompt && backStack.lastOrNull() != CheckUpdatesRoute) {
+            phase4State.availableUpdate?.let { update ->
+                Dialog(visible = true, onDismissRequest = phase4Callbacks.onDismissUpdate) {
+                    WearUpdateScreen(
+                        initial = update,
+                        onDismiss = phase4Callbacks.onDismissUpdate,
+                        checkUpdates = phase4Callbacks.checkUpdates,
+                    )
+                }
+            }
+        }
         if (phase3State.needsCustomSourcePrompt) {
             AlertDialog(
                 visible = true,
