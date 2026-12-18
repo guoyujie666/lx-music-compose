@@ -366,6 +366,17 @@ internal fun WearDownloadPolicyScreen(
                 )
             }
             item {
+                SwitchButton(
+                    checked = policy.embedWordLyrics,
+                    onCheckedChange = { checked -> onUpdatePolicy { it.copy(embedWordLyrics = checked) } },
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = { Text(stringResource(R.string.download_word_lyrics), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            item {
                 ListSubHeader(
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),

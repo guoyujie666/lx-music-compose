@@ -40,7 +40,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import cn.guoyujie666.music.compose.core.update.REPOSITORY
+import cn.guoyujie666.music.compose.core.update.ReleaseUpdate
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -150,7 +153,7 @@ fun SettingsCategoryDetail(category: String, onBack: () -> Unit, modifier: Modif
             "sync" -> SyncSettings(viewModel)
             "backup" -> BackupSettings(viewModel)
             "other" -> OtherSettings(viewModel)
-            "about" -> AboutSettings()
+            "about" -> AboutSettings(viewModel)
             else -> BasicSettings(viewModel)
         }
     }
@@ -593,7 +596,7 @@ private fun OtherSettings(viewModel: SettingsViewModel) {
 }
 
 @Composable
-private fun AboutSettings() {
+private fun AboutSettings(viewModel: SettingsViewModel) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     Column(
@@ -614,13 +617,57 @@ private fun AboutSettings() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    val repository = "https://github.com/guoyujie666/lx-music-compose"
+    var checkUpdate by rememberSaveable { mutableStateOf(false) }
+    if (checkUpdate) {
+        PhoneUpdateDialog(viewModel::checkForUpdate, onDismiss = { checkUpdate = false })
+    }
+    val repository = REPOSITORY
     SettingsGroup {
         action("项目仓库", "guoyujie666/lx-music-compose") { openUrl(context, repository) }
-        action("检查更新", "查看是否有新版本") { openUrl(context, "$repository/releases") }
+        action("检查更新", "查看是否有新版本") { checkUpdate = true }
         action("查看贡献者信息") { openUrl(context, "$repository/graphs/contributors") }
         action("开源库", "第三方依赖与开源许可证") { navigator.push(SettingsDetailRoute("libraries")) }
     }
+}
+
+@Composable
+internal fun PhoneUpdateDialog(check: suspend (Boolean) -> ReleaseUpdate, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var proxy by rememberSaveable { mutableStateOf(false) }
+    var result by remember { mutableStateOf<ReleaseUpdate>(ReleaseUpdate.Checking) }
+    LaunchedEffect(proxy) { result = check(proxy) }
+    val update = result
+    val available = update as? ReleaseUpdate.Available
+    val message = when (update) {
+        ReleaseUpdate.Checking -> if (proxy) "正在通过 GH-Proxy 检查更新…" else "正在检查更新…"
+        ReleaseUpdate.Current -> "当前已是最新版本。"
+        ReleaseUpdate.NoRelease -> "暂无适用于本机的手机端正式版。"
+        ReleaseUpdate.Failed -> if (proxy) "检查失败，请稍后重试。" else "连接失败，可通过 GH-Proxy 重试。"
+        is ReleaseUpdate.Available -> "当前版本 ${BuildConfig.VERSION_NAME}\n\n" +
+            update.notes.ifBlank { "此版本未提供更新日志。" }
+    }
+    SettingsMessageDialog(
+        title = available?.let { "发现新版本 ${it.version}" } ?: "检查更新",
+        message = message,
+        onDismiss = onDismiss,
+        confirmButton = {
+            when (update) {
+                is ReleaseUpdate.Available -> TextButton(onClick = { openUrl(context, update.downloadUrl) }) {
+                    Text("下载安装包")
+                }
+                ReleaseUpdate.Failed -> TextButton(onClick = {
+                    result = ReleaseUpdate.Checking
+                    proxy = !proxy
+                }) { Text(if (proxy) "直连重试" else "通过 GH-Proxy 重试") }
+                else -> TextButton(onClick = onDismiss) {
+                    Text(if (update == ReleaseUpdate.Checking) "取消" else "知道了")
+                }
+            }
+        },
+        dismissButton = if (available != null || update == ReleaseUpdate.Failed) {
+            { TextButton(onClick = onDismiss) { Text("关闭") } }
+        } else null,
+    )
 }
 
 @Composable

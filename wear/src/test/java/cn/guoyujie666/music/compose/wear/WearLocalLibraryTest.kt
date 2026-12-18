@@ -4,9 +4,14 @@ import android.Manifest
 import android.content.Context
 import android.net.Uri
 import androidx.media3.common.MediaItem
+import androidx.media3.datasource.DataSpec
 import androidx.test.core.app.ApplicationProvider
+import cn.guoyujie666.music.compose.core.model.KnownSources
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.MusicInfoMetaLocal
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
+import cn.guoyujie666.music.compose.wear.library.trialSongsAfterPlay
+import cn.guoyujie666.music.compose.wear.userapi.WearResolveUrlResult
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,6 +49,42 @@ class WearLocalLibraryTest {
 
         val byAlbum = groupLocalTracks(tracks, WearLocalGroupMode.Album, "Unknown")
         assertEquals(listOf("Album A", "Album X", "Unknown"), byAlbum.map { it.title })
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun mixedQueueKeepsOnlineNeighborsAndMapsIndexWhenLocalPathIsMissing() {
+        val one = MusicInfo("wy_1", "一", "Artist", "wy", meta = MusicInfoMetaOnline("1", "Album"))
+        val two = one.copy(id = "wy_2", name = "二 & ? #", meta = MusicInfoMetaOnline("2", "Album"))
+        val local = MusicInfo("local", "三", "Artist", KnownSources.LOCAL,
+            meta = MusicInfoMetaLocal("l", "Album", filePath = "/music/test.mp3"))
+        val missing = local.copy(meta = MusicInfoMetaLocal("l", "Album"))
+        val songs = listOf(missing, one, local, two)
+        val queue = checkNotNull(buildWearQueue(songs, 2))
+        assertEquals(listOf(one.id, local.id, two.id), queue.items.map { it.mediaId })
+        assertEquals(1, queue.index)
+        assertEquals(null, buildWearQueue(songs, 0))
+        val restored = queue.items.last().toPersistedWearTrack()!!.toMediaItem()
+        assertEquals(two, restored.onlineSong())
+        assertEquals("lxqueue", restored.localConfiguration!!.uri.scheme)
+        val opened = mutableListOf<MusicInfo>()
+        val resolver = WearQueueResolver { song ->
+            opened.add(song)
+            WearResolveUrlResult.Resolved(buildOnlineMediaItem(song, "https://example.com/track"), song)
+        }
+        val request = DataSpec(restored.localConfiguration!!.uri)
+        val localRequest = DataSpec(queue.items[1].localConfiguration!!.uri)
+        assertEquals(localRequest, resolver.resolveDataSpec(localRequest))
+        assertEquals("https://example.com/track", resolver.resolveDataSpec(request).uri.toString())
+        assertEquals(24L, resolver.resolveDataSpec(request.subrange(24L)).position)
+        assertEquals(listOf(two), opened)
+        val resolved = MediaItem.Builder().setMediaId(two.id).setUri("https://example.com/song").build()
+        for (atTop in listOf(true, false)) {
+            val trial = trialSongsAfterPlay(listOf(local, two, one), two, atTop)
+            val index = if (atTop) 0 else trial.lastIndex
+            val selected = checkNotNull(buildWearQueue(trial, index, resolved))
+            assertEquals(resolved, selected.items[selected.index])
+            assertEquals(trial.map { it.id }, selected.items.map { it.mediaId })
+        }
     }
 
     @Test fun onlineTrackSurvivesServiceRestartWithProviderMetadataAndQueuePosition() {

@@ -20,10 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import cn.guoyujie666.music.compose.core.model.MusicInfo
-import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
+import cn.guoyujie666.music.compose.core.update.ReleaseChecker
+import cn.guoyujie666.music.compose.core.update.ReleaseTarget
 import cn.guoyujie666.music.compose.wear.comment.WearCommentController
 import cn.guoyujie666.music.compose.wear.discover.WearDiscoverController
 import cn.guoyujie666.music.compose.wear.discover.parseSongListInput
@@ -33,13 +32,10 @@ import cn.guoyujie666.music.compose.wear.filepicker.WearFileRepository
 import cn.guoyujie666.music.compose.wear.filepicker.WearStorageRoot
 import cn.guoyujie666.music.compose.wear.library.WearBackupActionResult
 import cn.guoyujie666.music.compose.wear.library.WearLibraryController
-import cn.guoyujie666.music.compose.wear.library.artworkUriOrNull
 import cn.guoyujie666.music.compose.wear.library.toLocalMusicInfoFallback
 import cn.guoyujie666.music.compose.wear.library.toMusicInfo
-import cn.guoyujie666.music.compose.wear.library.toPlayableMediaItem
 import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsController
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
-import cn.guoyujie666.music.compose.wear.settings.WearUpdateChecker
 import cn.guoyujie666.music.compose.wear.sync.WearSyncController
 import cn.guoyujie666.music.compose.wear.sync.lyricSong
 import cn.guoyujie666.music.compose.wear.system.LxWearTileService
@@ -58,12 +54,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 @AndroidEntryPoint
 class WearActivity : ComponentActivity() {
     @Inject internal lateinit var libraryController: WearLibraryController
+    @Inject internal lateinit var streams: WearStreamResolver
     @Inject internal lateinit var userApiController: WearUserApiController
     @Inject internal lateinit var discoverController: WearDiscoverController
     @Inject internal lateinit var lyricsController: WearLyricsController
     @Inject internal lateinit var commentController: WearCommentController
     @Inject internal lateinit var downloadController: WearDownloadController
-    @Inject internal lateinit var updateChecker: WearUpdateChecker
+    @Inject internal lateinit var updateChecker: ReleaseChecker
     @Inject internal lateinit var settingsController: WearSettingsController
     @Inject internal lateinit var syncController: WearSyncController
 
@@ -117,7 +114,7 @@ class WearActivity : ComponentActivity() {
 
             val knownOnlineSongs = remember(onlineSongs, playback.currentOnlineSong) {
                 val restored = playback.currentOnlineSong
-                if (restored != null && restored.id !in onlineSongs) onlineSongs + (restored.id to restored)
+                if (restored != null) onlineSongs + (restored.id to restored)
                 else onlineSongs
             }
             val remoteTrack = syncState.remotePlayback.currentTrack
@@ -145,27 +142,6 @@ class WearActivity : ComponentActivity() {
                 }
             }
 
-            // Cover lookup is independent of stream resolution, including phone-proxied playback.
-            val currentSong = playback.currentMediaId?.let { knownOnlineSongs[it] }
-            LaunchedEffect(currentSong) {
-                val song = currentSong ?: return@LaunchedEffect
-                val meta = song.meta as? MusicInfoMetaOnline ?: return@LaunchedEffect
-                if (song.isLocal || onlineCoverUrl(meta.picUrl) != null) return@LaunchedEffect
-                val cover = userApiController.resolveArtwork(song) ?: return@LaunchedEffect
-                ensureActive()
-                if (knownOnlineSongs[song.id] == song) {
-                    onlineSongs = onlineSongs + (song.id to song.copy(meta = meta.copy(picUrl = cover)))
-                }
-            }
-            val decoratedPlayback = remember(playback.currentTrack, playback.queue, knownOnlineSongs) {
-                fun decorate(track: WearTrack): WearTrack {
-                    val song = track.mediaId?.let { knownOnlineSongs[it] } ?: return track
-                    if (song.isLocal) return track
-                    return track.copy(artworkUri = onlineCoverUrl(song.meta.picUrl))
-                }
-                playback.currentTrack?.let(::decorate) to playback.queue.map(::decorate)
-            }
-
             val playlistCallbacks = remember(libraryController, player) {
                 WearPlaylistCallbacks(
                     onCreatePlaylist = { name -> libraryController.createPlaylist(name)?.id },
@@ -181,7 +157,7 @@ class WearActivity : ComponentActivity() {
                     onCleanDuplicates = { listId, indices -> libraryController.cleanDuplicates(listId, indices) },
                     onPlayPlaylistSongs = ::playMusicInfoList,
                     onAddMusicPlayNext = { song ->
-                        song.toPlayableMediaItem()?.let(player::addPlayNext) ?: false
+                        song.toQueueItem()?.let(player::addPlayNext) ?: false
                     },
                     onExportBackup = { kind, dir, singleListId ->
                         lifecycleScope.launch {
@@ -266,6 +242,9 @@ class WearActivity : ComponentActivity() {
                     onRetryComments = commentController::retry,
                     onStartSourceSwitch = ::startSourceSwitch,
                     onSelectAlternativeSource = { alt -> playOnlineSongsAsync(listOf(alt), 0) },
+                    onPlaySearchSong = { songs, index ->
+                        playOnlineSongsAsync(songs, index, recordTrial = true, useTrialQueue = true)
+                    },
                     onPlayTrialSong = { songs, index -> playOnlineSongsAsync(songs, index, recordTrial = true) },
                     onPlayOnlineSongs = { songs, index -> playOnlineSongsAsync(songs, index) },
                     onAddOnlinePlayNext = ::addOnlinePlayNextAsync,
@@ -280,7 +259,9 @@ class WearActivity : ComponentActivity() {
 
             val phase4Callbacks = remember(downloadController, settingsController, player) {
                 WearPhase4Callbacks(
-                    checkUpdates = updateChecker::check,
+                    checkUpdates = { proxy ->
+                        updateChecker.check(ReleaseTarget.Wear, BuildConfig.VERSION_CODE.toLong(), proxy)
+                    },
                     onDownloadSong = { song ->
                         lifecycleScope.launch {
                             if (downloadController.enqueueSong(song) == WearEnqueueDownloadResult.NoCustomSource) {
@@ -346,7 +327,7 @@ class WearActivity : ComponentActivity() {
             }
 
             WearMusicApp(
-                playback = playback.copy(currentTrack = decoratedPlayback.first, queue = decoratedPlayback.second),
+                playback = playback,
                 onPlaybackAction = player::dispatch,
                 localLibrary = library,
                 onRefreshLibrary = ::refreshLibrary,
@@ -381,12 +362,9 @@ class WearActivity : ComponentActivity() {
 
     private fun playMusicInfoList(songs: List<MusicInfo>, startIndex: Int, recordTrial: Boolean): Boolean {
         if (startIndex !in songs.indices) return false
-        val targetId = songs[startIndex].id
-        val playable = songs.mapNotNull { song -> song.toPlayableMediaItem()?.let { song.id to it } }
-        if (playable.isEmpty()) return false
-        val mappedIndex = playable.indexOfFirst { it.first == targetId }
-        if (mappedIndex < 0) return false
-        val accepted = player.playItems(playable.map { it.second }, mappedIndex, shuffle = false)
+        val queue = buildWearQueue(songs, startIndex) ?: return false
+        onlinePlayJob?.cancel()
+        val accepted = player.playItems(queue.items, queue.index)
         if (accepted && recordTrial) recordTrialPlay(songs[startIndex])
         return accepted
     }
@@ -395,20 +373,32 @@ class WearActivity : ComponentActivity() {
         libraryController.recordTrialPlay(song, settingsController.uiState.value.trialSongsAtTop)
     }
 
-    private fun playOnlineSongsAsync(songs: List<MusicInfo>, startIndex: Int, recordTrial: Boolean = false) {
+    private fun playOnlineSongsAsync(
+        songs: List<MusicInfo>,
+        startIndex: Int,
+        recordTrial: Boolean = false,
+        useTrialQueue: Boolean = false,
+    ) {
         val target = songs.getOrNull(startIndex) ?: return
         onlinePlayJob?.cancel()
-        onlinePlayJob = submitSong(target, playNext = false, recordTrial = recordTrial)
+        onlinePlayJob = submitSong(target, songs, startIndex, recordTrial, useTrialQueue)
     }
 
     private fun addOnlinePlayNextAsync(song: MusicInfo) {
-        submitSong(song, playNext = true)
+        submitSong(song)
     }
 
-    private fun submitSong(song: MusicInfo, playNext: Boolean, recordTrial: Boolean = false) = lifecycleScope.launch {
+    private fun submitSong(
+        song: MusicInfo,
+        songs: List<MusicInfo>? = null,
+        startIndex: Int = 0,
+        recordTrial: Boolean = false,
+        useTrialQueue: Boolean = false,
+    ) = lifecycleScope.launch {
+        val playNext = songs == null
         if (!playNext && !song.isLocal) Toast.makeText(this@WearActivity, R.string.loading, Toast.LENGTH_SHORT).show()
         val resolved = try {
-            withTimeoutOrNull(45_000L) { resolveSong(song) }
+            withTimeoutOrNull(45_000L) { streams.resolveSong(song) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -424,7 +414,15 @@ class WearActivity : ComponentActivity() {
             withTimeoutOrNull(3_000L) { player.state.first { it.isReady } } != null
         ) {
             val item = resolved.mediaItem.withOnlineSong(resolved.resolvedSong)
-            val accepted = if (playNext) player.addPlayNext(item) else player.playItems(listOf(item), 0)
+            val accepted = if (songs == null) {
+                player.addPlayNext(item)
+            } else {
+                val atTop = settingsController.uiState.value.trialSongsAtTop
+                val source = if (useTrialQueue) libraryController.trialQueue(song, atTop) else songs
+                val index = if (!useTrialQueue) startIndex else if (atTop) 0 else source.lastIndex
+                val queue = buildWearQueue(source, index, item)
+                queue != null && player.playItems(queue.items, queue.index)
+            }
             if (accepted) {
                 if (recordTrial) recordTrialPlay(song)
                 onlineSongs = onlineSongs + (item.mediaId to resolved.resolvedSong)
@@ -438,43 +436,6 @@ class WearActivity : ComponentActivity() {
             }
         }
         Toast.makeText(this@WearActivity, R.string.playback_failed, Toast.LENGTH_SHORT).show()
-    }
-
-    private suspend fun resolveSong(song: MusicInfo): WearResolveUrlResult {
-        val quality = settingsController.uiState.value.playQuality
-        if (song.isLocal) return userApiController.resolvePlayableItem(song, quality)
-        // A phone-generated stream URL may only work on the phone's network.
-        val local = try {
-            withTimeoutOrNull(30_000L) { userApiController.resolvePlayableItem(song, quality) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-        if (local is WearResolveUrlResult.Resolved) return local
-        val proxy = withTimeoutOrNull(8_000L) { syncController.tryProxyResolveUrl(song, quality) }
-        val url = proxy?.url
-        if (proxy?.ok == true && !url.isNullOrBlank() && Uri.parse(url).scheme in setOf("http", "https")) {
-            val actual = proxy.resolvedSong ?: song
-            return WearResolveUrlResult.Resolved(buildOnlineMediaItem(actual, url), actual, actual.source != song.source)
-        }
-        return local ?: WearResolveUrlResult.Failed("No playable stream")
-    }
-
-    private fun buildOnlineMediaItem(song: MusicInfo, resolvedUrl: String): MediaItem {
-        val artwork = song.artworkUriOrNull()?.let(Uri::parse)
-        return MediaItem.Builder()
-            .setMediaId(song.id)
-            .setUri(Uri.parse(resolvedUrl))
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(song.name)
-                    .setArtist(song.singer)
-                    .setAlbumTitle(song.meta.albumName)
-                    .apply { if (artwork != null) setArtworkUri(artwork) }
-                    .build(),
-            )
-            .build()
     }
 
     private fun startSourceSwitch(song: MusicInfo) {

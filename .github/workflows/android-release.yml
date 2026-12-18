@@ -265,18 +265,25 @@ jobs:
         run: |
           echo "::warning::publish_release 已勾选，但当前 ref 是 ${{ github.ref_name }} 而不是 v* 标签，Release 已跳过。请重新运行并在右上角 Use workflow from 里选择目标标签。"
 
-      # The release tag can refer to the phone build. Record the watch APK's own version.
-      - name: Read Wear release version
-        id: wear_version
-        if: inputs.publish_release == true && startsWith(github.ref, 'refs/tags/') && inputs.targets != 'phone'
+      - name: Prepare release notes and APK versions
+        if: inputs.publish_release == true && startsWith(github.ref, 'refs/tags/')
         run: |
           set -euo pipefail
           AAPT2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
-          package="$("$AAPT2" dump badging dist/LX-Wear-universal.apk | grep '^package:')"
-          code="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<< "$package")"
-          name="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package")"
-          [[ "$code" =~ ^[0-9]+$ && "$name" =~ ^[a-zA-Z0-9.+_-]+$ ]]
-          echo "marker=<!-- lx-wear $code $name -->" >> "$GITHUB_OUTPUT"
+          for target in Phone Wear; do
+            apk="dist/LX-$target-universal.apk"
+            [[ -f "$apk" ]] || continue
+            package="$("$AAPT2" dump badging "$apk" | grep '^package:')"
+            code="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<< "$package")"
+            name="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package")"
+            [[ "$code" =~ ^[0-9]+$ && "$name" =~ ^[a-zA-Z0-9.+_-]+$ ]]
+            echo "<!-- lx-${target,,} $code $name -->"
+          done > release-notes.md
+          test -s release-notes.md
+          awk -v version="${GITHUB_REF_NAME#v}" '
+            /^## / { if (found) exit; found = index($0, "## [" version "]") == 1; next }
+            found { print }
+          ' CHANGELOG.md >> release-notes.md
 
       - name: Publish GitHub Release
         if: inputs.publish_release == true && startsWith(github.ref, 'refs/tags/')
@@ -284,6 +291,6 @@ jobs:
         with:
           name: ${{ github.ref_name }}
           prerelease: ${{ contains(github.ref_name, '-') }}
-          body: ${{ steps.wear_version.outputs.marker }}
+          body_path: release-notes.md
           generate_release_notes: true
           files: dist/*.apk

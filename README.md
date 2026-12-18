@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/guoyujie666/lx-music-compose/releases"><img src="https://img.shields.io/github/v/release/guoyujie666/lx-music-compose" alt="Release version"></a>
-  <a href="https://github.com/guoyujie666/lx-music-compose/actions"><img src="https://img.shields.io/github/actions/workflow/status/guoyujie666/lx-music-compose/release.yml" alt="Build status"></a>
+  <a href="https://github.com/guoyujie666/lx-music-compose/actions/workflows/android-release.yml"><img src="https://github.com/guoyujie666/lx-music-compose/actions/workflows/android-release.yml/badge.svg" alt="Build status"></a>
   <img src="https://img.shields.io/badge/Powered%20by-Compose-4285F4?logo=jetpackcompose&logoColor=white" alt="Compose">
   <a href="https://github.com/guoyujie666/lx-music-compose/blob/dev/LICENSE"><img src="https://img.shields.io/github/license/guoyujie666/lx-music-compose" alt="License"></a>
 </p>
@@ -24,7 +24,8 @@
 
 已支持的平台：
 
-- Android 5 (API 24) 及以上
+- 手机端支持 Android 7.0（API 24）及以上
+- 手表端支持 Wear OS 3（API 30）及以上
 
 ***注：目前没有计划支持 iOS 和 HarmonyOS NEXT**。*<br>
 *桌面版项目地址：<https://github.com/lyswhut/lx-music-desktop>*<br>
@@ -75,21 +76,27 @@
 
 `:wear` 是独立的手表应用模块，使用 [Wear Compose Material 3](https://developer.android.com/training/wearables/compose)，支持 Wear OS 3（API 30）及以上。将音频放入手表的 `Music/` 目录并等待系统完成索引，在「正在播放」页打开「本地音乐」，授权读取音频后点选曲目。队列、系统媒体控制和后台播放由手表自己的 Media3 会话处理，无需连接手机。支持媒体外放的手表可直接用内置扬声器播放。断开耳机时会自动暂停，点播放即可继续。
 
+手表端通过 [CN Wear Overlay](https://github.com/Star-ZER0/cnwearoverlay) 适配部分小米、OPPO 和安卓华为手表的表冠滚动与触觉反馈，无需另装模块。系统禁止读取动态配色时，应用使用默认配色。缺少 Google 环境模式组件时，应用保持交互模式，无法接收系统的息屏更新。具体机型和系统版本限制见[兼容说明](https://github.com/Star-ZER0/cnwearoverlay/blob/1.3.1/docs/compatibility.md)。
+
 手表默认按系统报告的屏幕形状自动适配。若识别有误，可在手表「设置 → 外观与语言 → 屏幕类型」选择「方屏」或「圆屏」，切换后立即生效。方屏模式也适用于长方形屏幕，页面背景铺满屏幕，列表控件滚动时保持原尺寸，顶部时间和底部分页圆点水平排列。
 
 在手表「设置 → 音源与平台」开启「显示真实来源名」，即可在搜索、歌单和排行榜等页面看到与手机端一致的平台名。默认显示别名，切换只影响名称显示，不会更换音源。
 
 在手表搜索框输入关键词后，下方会优先显示匹配的历史搜索和热门搜索，再用在线联想补足，最多显示 5 条。点候选词可直接搜索，点放大镜可搜索原词。在结果页点搜索框右侧的「×」即可回到历史和热门搜索，保留当前平台和搜索分类。
 
-在搜索结果、歌单或排行榜点播单曲后，手表会将歌曲加入「试听列表」，重复点播只保留一条。可在「设置 → 播放设置 → 试听列表添加位置」选择顶部或底部，默认添加到底部。播放全部、下一首播放和在试听列表内播放不会改变试听列表顺序。
+在搜索结果、歌单或排行榜点播单曲后，手表会将歌曲加入「试听列表」，重复点播只保留一条。点播搜索结果会切换到试听列表，点播歌单和排行榜中的歌曲会保留所在列表作为播放队列。可在「设置 → 播放设置 → 试听列表添加位置」选择顶部或底部，默认添加到底部。播放全部、下一首播放和在试听列表内播放不会改变试听列表顺序。
+
+开启「设置 → 外观与语言 → 封面动态取色」后，手表各页面会跟随当前歌曲封面配色。关闭开关或歌曲没有封面时，列表和设置页使用默认主题。
+
+手表离线下载 MP3、FLAC 时会尝试嵌入封面和歌词。在「设置 → 存储与缓存 → 下载策略」开启「嵌入逐字歌词」后，新下载的歌曲会优先保留逐字时间，音源未提供时使用普通歌词。无法写入标签时保留原音频。
 
 手表播放页和歌曲列表会自动滚动显示长歌名。退出再打开应用时，手表会恢复在线歌曲的来源和详细信息，并在重新获取歌词前先显示已缓存的歌词。
 
 点评论卡片可展开或收起音源返回的全部回复。点配图查看大图，从屏幕左边缘向右滑返回。其他区域左右滑动切换图片，双击或转动表冠缩放，放大后可拖动图片。
 
-在手表「设置 → 关于」点「检查更新」，可直接查看 GitHub Releases 中手表正式版的版本和更新日志。直连失败后可选择通过 GH-Proxy 重试。点「下载安装包」会打开原仓库中适配当前架构的 APK 链接，手表没有浏览器时会显示二维码供手机扫码。
+在手机或手表「设置 → 关于」点「检查更新」，可在应用内查看 GitHub Releases 中本端的新版信息和更新日志。直连失败后可选择通过 GH-Proxy 重试。点「下载安装包」会打开原仓库中适配设备架构的 APK 链接，手表没有浏览器时会显示二维码供手机扫码。
 
-发布手表正式版时，请递增 `wear/build.gradle.kts` 的 `versionCode` 并更新 `versionName`。Android CI 发布流程会从通用版 APK 读取这两项，并在 Release 说明中加入隐藏标记，例如 `<!-- lx-wear 100003 0.2.1 -->`。手动编辑更新日志时请保留标记。检查更新会跳过草稿、预发布、缺少标记或缺少兼容手表安装包的版本。
+手机和手表共用版本配置。发布正式版时，请递增根目录 `gradle.properties` 中的 `lxVersionCode` 并更新 `lxVersionName`。Android CI 发布流程会从各端通用版 APK 读取版本信息，并提取 `CHANGELOG.md` 中对应版本的更新日志。手动编辑 Release 说明时，请保留手机端的 `<!-- lx-phone 100004 2.0.1 -->` 和手表端的 `<!-- lx-wear 100004 2.0.1 -->` 等版本标记。检查更新会跳过草稿、预发布、缺少本端标记或缺少兼容安装包的版本。
 
 手机端的「设置 → 同步设置」包含「手表同步」和「服务器同步」。使用局域网配对时，请将两台设备连接到同一可信 Wi-Fi，在「手表同步」中开启「局域网配对」，再从手表的「手机协同」页选择手机并输入六位配对码。
 

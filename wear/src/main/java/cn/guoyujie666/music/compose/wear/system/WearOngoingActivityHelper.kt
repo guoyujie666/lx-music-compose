@@ -42,7 +42,7 @@ internal class WearOngoingActivityHelper(private val context: Context) {
             )
             val statusText = context.getString(R.string.ongoing_playing, trackTitle)
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_waveform)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle(trackTitle)
                 .setContentText(context.getString(R.string.now_playing))
                 .setOngoing(true)
@@ -56,7 +56,7 @@ internal class WearOngoingActivityHelper(private val context: Context) {
                 .build()
 
             val ongoingActivity = OngoingActivity.Builder(context, NOTIFICATION_ID, builder)
-                .setStaticIcon(R.drawable.ic_waveform)
+                .setStaticIcon(R.drawable.ic_launcher_foreground)
                 .setTouchIntent(touchIntent)
                 .setStatus(ongoingStatus)
                 .build()

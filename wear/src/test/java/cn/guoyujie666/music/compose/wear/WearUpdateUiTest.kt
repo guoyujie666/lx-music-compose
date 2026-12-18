@@ -10,9 +10,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import cn.guoyujie666.music.compose.wear.settings.REPOSITORY
+import cn.guoyujie666.music.compose.core.update.REPOSITORY
 import cn.guoyujie666.music.compose.wear.settings.WearAboutScreen
-import cn.guoyujie666.music.compose.wear.settings.WearUpdate
+import cn.guoyujie666.music.compose.core.update.ReleaseUpdate
 import cn.guoyujie666.music.compose.wear.settings.WearUpdateScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -40,7 +40,7 @@ class WearUpdateUiTest {
         compose.setContent {
             CompositionLocalProvider(LocalUriHandler provides handler) {
                 WearMusicScaffold(isWatch = true) {
-                    WearAboutScreen("0.2.1", onCheckUpdates = { checking = true })
+                    WearAboutScreen(BuildConfig.VERSION_NAME, onCheckUpdates = { checking = true })
                 }
             }
         }
@@ -59,13 +59,13 @@ class WearUpdateUiTest {
                     WearUpdateScreen { viaProxy ->
                         calls += viaProxy
                         if (!viaProxy) error("network")
-                        WearUpdate.Available("0.3.0", "优化歌词", url)
+                        ReleaseUpdate.Available("2.0.2", "优化歌词", url)
                     }
                 }
             }
         }
         tap("通过 GH-Proxy 重试")
-        compose.onNodeWithText("发现新版本 0.3.0").assertExists()
+        compose.onNodeWithText("发现新版本 2.0.2").assertExists()
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("优化歌词"))
         assertEquals(listOf(false, true), calls)
         assertTrue(opened.isEmpty())
@@ -80,7 +80,7 @@ class WearUpdateUiTest {
         compose.setContent {
             CompositionLocalProvider(LocalUriHandler provides unavailable) {
                 WearMusicScaffold(isWatch = true) {
-                    WearAboutScreen("0.2.1", onCheckUpdates = {})
+                    WearAboutScreen(BuildConfig.VERSION_NAME, onCheckUpdates = {})
                 }
             }
         }

@@ -24,8 +24,8 @@ android {
         applicationId = "cn.guoyujie666.music.compose"
         minSdk = 24
         targetSdk = 35
-        versionCode = 100
-        versionName = "2.0.1"
+        versionCode = providers.gradleProperty("lxVersionCode").get().toInt()
+        versionName = providers.gradleProperty("lxVersionName").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
     }

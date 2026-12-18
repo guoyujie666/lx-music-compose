@@ -2,6 +2,7 @@ package cn.guoyujie666.music.compose.wear
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,6 +10,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.assertIsSelected
@@ -23,6 +25,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.wear.compose.foundation.LocalReduceMotion
 import androidx.wear.compose.foundation.pager.rememberPagerState
+import androidx.wear.compose.material3.MaterialTheme
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import cn.guoyujie666.music.compose.wear.download.WearPlaybackCacheManager
 import cn.guoyujie666.music.compose.wear.settings.WearAppearanceSettingsScreen
@@ -93,6 +96,35 @@ class WearScreenLayoutTest {
         assertEquals(WearScreenType.Round, type.value)
         composeRule.onNodeWithText(context.getString(R.string.screen_type_square)).performClick().assertIsSelected()
         assertEquals(WearScreenType.Square, type.value)
+        // The selected radio used to retain its background while the other rows lost theirs.
+        val pixels = composeRule.onNodeWithText(context.getString(R.string.screen_type_auto))
+            .captureToImage().toPixelMap()
+        assertTrue(pixels[pixels.width / 2, pixels.height / 2] != Color.Black)
+    }
+
+    @Test
+    fun coverColorsApplyOutsidePlayerAndCanBeDisabled() {
+        val enabled = mutableStateOf(false)
+        val cover = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.RED)
+        }.asImageBitmap()
+        val playback = WearPlaybackState(currentTrack = WearTrack("One", "Band", "https://example.com/cover"))
+        var primary = Color.Unspecified
+        composeRule.setContent {
+            CompositionLocalProvider(LocalWearArtworkOverride provides { cover }) {
+                WearMusicScaffold(playback = playback, coverColorsEnabled = enabled.value, isWatch = true) {
+                    primary = MaterialTheme.colorScheme.primary
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val original = primary
+        enabled.value = true
+        composeRule.waitForIdle()
+        assertTrue(primary != original)
+        enabled.value = false
+        composeRule.waitForIdle()
+        assertEquals(original, primary)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package cn.guoyujie666.music.compose.ui.navigation
 
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -133,34 +135,45 @@ class HorizontalBackGestureUiTest {
     fun horizontalDragDuringSystemRollbackDoesNotKeepAnOffset() =
         checkPageBounds(shared = true, systemEdge = NavigationEvent.EDGE_RIGHT, waitAfterCancel = 32L)
 
+    @Test
+    fun systemRightCancelThenHorizontalDragOnOpaquePage() =
+        checkPageBounds(shared = false, systemEdge = NavigationEvent.EDGE_RIGHT)
+
     private fun checkPageBounds(shared: Boolean, systemEdge: Int? = null, waitAfterCancel: Long = 800L) {
         val stack = mutableStateListOf("home")
         compose.setContent {
             CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
-                Box(Modifier.fillMaxSize().testTag("viewport").horizontalBackGesture(
-                    owner.navigationEventDispatcher, stack.size > 1, null,
-                )) {
-                    val back: () -> Unit = { stack.removeAt(stack.lastIndex) }
-                    val scene = rememberSceneState(
-                        entries = stack.map { key -> NavEntry(key) { Box(Modifier.fillMaxSize().testTag(key)) } },
-                        sceneStrategies = listOf(SinglePaneSceneStrategy()),
-                        sceneDecoratorStrategies = emptyList(),
-                        sharedTransitionScope = null,
-                        onBack = back,
-                    )
-                    val display = rememberBackGestureState(
-                        SceneInfo(scene.currentScene), scene.previousScenes.map { SceneInfo(it) },
-                        canGoBack = stack.size > 1, predictiveBackEnabled = true, onBack = back,
-                    )
-                    NavDisplay(
-                        sceneState = scene, navigationEventState = display,
-                        transitionEffects = NavDisplayTransitionEffects(dimAmount = 0f, blockInputDuringTransition = true),
-                        transitionSpec = {
-                            if (shared) slidePages(-1, true) else defaultTransitionSpec<String>().invoke(this)
-                        },
-                        popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
-                        predictivePopTransitionSpec = { slidePages(direction = if (it == NavigationEvent.EDGE_RIGHT) -1 else 1, shared = shared) },
-                    )
+                SharedTransitionLayout(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().testTag("viewport").horizontalBackGesture(
+                        owner.navigationEventDispatcher, stack.size > 1, null,
+                    )) {
+                        val back: () -> Unit = { stack.removeAt(stack.lastIndex) }
+                        val motion = remember { BackGestureDecorator<String>() }
+                        val scene = rememberSceneState(
+                            entries = stack.map { key -> NavEntry(key) { Box(Modifier.fillMaxSize().testTag(key)) } },
+                            sceneStrategies = listOf(SinglePaneSceneStrategy()),
+                            sceneDecoratorStrategies = listOf(motion),
+                            sharedTransitionScope = this@SharedTransitionLayout,
+                            onBack = back,
+                        )
+                        val display = rememberBackGestureState(
+                            SceneInfo(scene.currentScene), scene.previousScenes.map { SceneInfo(it) },
+                            canGoBack = stack.size > 1, predictiveBackEnabled = true, onBack = back,
+                        )
+                        SideEffect {
+                            motion.display = display
+                            motion.shared = shared
+                        }
+                        NavDisplay(
+                            sceneState = scene, navigationEventState = display,
+                            transitionEffects = NavDisplayTransitionEffects(dimAmount = 0f, blockInputDuringTransition = true),
+                            transitionSpec = {
+                                if (shared) slidePages(-1, true) else defaultTransitionSpec<String>().invoke(this)
+                            },
+                            popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+                            predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+                        )
+                    }
                 }
             }
         }
@@ -195,14 +208,17 @@ class HorizontalBackGestureUiTest {
             }
             repeat(6) { compose.mainClock.advanceTimeByFrame() }
             assertTrue(compose.onNodeWithTag("theme").fetchSemanticsNode().positionInRoot.x != 0f)
+            compose.onNodeWithTag("home").assertExists()
             compose.runOnIdle {
                 system.cancel()
                 androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
             }
             compose.mainClock.advanceTimeBy(waitAfterCancel)
-            drag(.14f)
-            compose.mainClock.advanceTimeBy(800)
-            assertAligned("theme")
+            repeat(6) {
+                drag(.14f)
+                compose.mainClock.advanceTimeBy(800)
+                assertAligned("theme")
+            }
             compose.runOnIdle { owner.navigationEventDispatcher.removeInput(system) }
         }
         drag(.20f)

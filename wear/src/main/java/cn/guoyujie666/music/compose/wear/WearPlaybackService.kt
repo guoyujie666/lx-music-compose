@@ -2,16 +2,21 @@ package cn.guoyujie666.music.compose.wear
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -19,26 +24,37 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.core.player.SleepTimerState
 import cn.guoyujie666.music.compose.wear.download.WearPlaybackCacheManager
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
 import cn.guoyujie666.music.compose.wear.system.LxWearTileService
 import cn.guoyujie666.music.compose.wear.system.WearOngoingActivityHelper
+import cn.guoyujie666.music.compose.wear.userapi.WearUserApiController
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 @OptIn(UnstableApi::class)
 @AndroidEntryPoint
 class WearPlaybackService : MediaSessionService() {
     @Inject internal lateinit var cacheManager: WearPlaybackCacheManager
     @Inject internal lateinit var settingsController: WearSettingsController
+
+    @Inject internal lateinit var streams: WearStreamResolver
+    @Inject internal lateinit var userApiController: WearUserApiController
+    private var artworkJob: Job? = null
+    private var artworkItem: MediaItem? = null
+    private var changingArtwork = false
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var player: ExoPlayer
@@ -64,11 +80,15 @@ class WearPlaybackService : MediaSessionService() {
             .setChannelId("wear_music_playback")
             .setChannelName(R.string.now_playing)
             .build()
-        notification.setSmallIcon(R.drawable.ic_waveform)
+        notification.setSmallIcon(R.drawable.ic_launcher_foreground)
         setMediaNotificationProvider(notification)
 
+        val upstream = cacheManager.buildDataSourceFactory()
+        val sources = DataSource.Factory {
+            ResolvingDataSource(upstream.createDataSource(), WearQueueResolver(streams::resolveSong))
+        }
         player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(cacheManager.buildDataSourceFactory()))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(sources))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus= */ true,
@@ -87,9 +107,10 @@ class WearPlaybackService : MediaSessionService() {
         )
 
         player.addListener(object : Player.Listener {
-            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val previousToken = trackToken
                 trackToken++
+                updateSessionArtwork(mediaItem, trackToken)
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     if (sleepTimer.shouldStopAtTrackEnd(previousToken)) {
                         player.pause()
@@ -123,7 +144,7 @@ class WearPlaybackService : MediaSessionService() {
                 // Do not restart a failed single-track loop or undo a user's pause.
                 val token = trackToken
                 serviceScope.launch {
-                    kotlinx.coroutines.yield()
+                    yield()
                     if (token != trackToken || !player.playWhenReady || player.playerError == null) return@launch
                     player.seekToDefaultPosition(next)
                     player.prepare()
@@ -135,7 +156,7 @@ class WearPlaybackService : MediaSessionService() {
             }
 
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) failedIndices.clear()
+                if (!changingArtwork && reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) failedIndices.clear()
                 persistCurrentState()
             }
         })
@@ -309,6 +330,60 @@ class WearPlaybackService : MediaSessionService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    private fun replaceArtwork(index: Int, item: MediaItem) {
+        // A metadata refresh must not reset the failed-track guard on a broken playlist.
+        changingArtwork = true
+        try {
+            player.replaceMediaItem(index, item)
+        } finally {
+            changingArtwork = false
+        }
+    }
+
+    private fun updateSessionArtwork(item: MediaItem?, token: Long) {
+        artworkJob?.cancel()
+        artworkJob = serviceScope.launch {
+            // Avoid mutating the playlist inside a Media3 listener callback.
+            yield()
+            val previous = artworkItem
+            if (previous != null && previous !== item) {
+                artworkItem = null
+                // Keep only the current JPEG in the controller timeline.
+                for (i in 0 until player.mediaItemCount) {
+                    if (player.getMediaItemAt(i) !== previous) continue
+                    val cleared = previous.mediaMetadata.buildUpon().setArtworkData(null, null).build()
+                    replaceArtwork(i, previous.buildUpon().setMediaMetadata(cleared).build())
+                    break
+                }
+            }
+            if (item == null || item.mediaMetadata.artworkData != null) return@launch
+            val song = item.onlineSong()
+            val original = item.mediaMetadata.artworkUri?.toString()
+            val reference = onlineCoverUrl(original) ?: onlineCoverUrl(song?.meta?.picUrl)
+                ?: song?.let { userApiController.resolveArtwork(it) }
+                ?: original?.takeIf(::isLocalAudioReference)
+                ?: item.localConfiguration?.uri?.toString()?.takeIf(::isLocalAudioReference)
+                ?: return@launch
+            val bytes = try {
+                loadWearArtworkJpeg(applicationContext, reference, 320)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (token != trackToken || player.currentMediaItem != item) return@launch
+            if (bytes == null && reference == original) return@launch
+            val metadata = item.mediaMetadata.buildUpon().setArtworkUri(Uri.parse(reference))
+                .apply { if (bytes != null) setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
+                .build()
+            val meta = song?.meta as? MusicInfoMetaOnline
+            val updated = item.buildUpon().setMediaMetadata(metadata).build()
+                .withOnlineSong(if (meta != null) song.copy(meta = meta.copy(picUrl = reference)) else null)
+            replaceArtwork(player.currentMediaItemIndex, updated)
+            artworkItem = updated
+        }
+    }
 
     override fun onDestroy() {
         persistCurrentState()

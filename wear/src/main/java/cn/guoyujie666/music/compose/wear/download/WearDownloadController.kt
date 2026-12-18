@@ -22,9 +22,15 @@ import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.core.music.DownloadManager
 import cn.guoyujie666.music.compose.wear.WearTrack
 import cn.guoyujie666.music.compose.wear.filepicker.WearFileRepository
+import cn.guoyujie666.music.compose.wear.loadWearArtworkJpeg
+import cn.guoyujie666.music.compose.wear.onlineCoverUrl
 import cn.guoyujie666.music.compose.wear.userapi.WearResolveUrlResult
 import cn.guoyujie666.music.compose.wear.userapi.WearUserApiController
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
 import io.ktor.client.HttpClient
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
@@ -32,6 +38,7 @@ import io.ktor.http.contentLength
 import io.ktor.utils.io.readAvailable
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -39,17 +46,22 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
 
 internal data class WearDownloadPolicy(
     val quality: Quality = KnownQualities._128K,
     val wifiOnly: Boolean = true,
     val chargingOnly: Boolean = false,
+    val embedWordLyrics: Boolean = false,
 )
 
 internal data class WearDownloadTaskItem(
@@ -151,7 +163,7 @@ internal class WearDownloadController @Inject constructor(
 ) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val activeJobs = mutableMapOf<String, Job>()
+    private val activeJobs = ConcurrentHashMap<String, Job>()
 
     private val downloadsDir: File by lazy {
         File(WearFileRepository(context).ensureAppSubdir("Music"), "Downloads").apply { mkdirs() }
@@ -172,6 +184,7 @@ internal class WearDownloadController @Inject constructor(
     private fun loadPolicy(): WearDownloadPolicy = WearDownloadPolicy(
         quality = prefs.getString(KEY_QUALITY, KnownQualities._128K) ?: KnownQualities._128K,
         wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, true),
+        embedWordLyrics = prefs.getBoolean(KEY_WORD_LYRICS, false),
         chargingOnly = prefs.getBoolean(KEY_CHARGING_ONLY, false),
     )
 
@@ -180,6 +193,7 @@ internal class WearDownloadController @Inject constructor(
         prefs.edit()
             .putString(KEY_QUALITY, next.quality)
             .putBoolean(KEY_WIFI_ONLY, next.wifiOnly)
+            .putBoolean(KEY_WORD_LYRICS, next.embedWordLyrics)
             .putBoolean(KEY_CHARGING_ONLY, next.chargingOnly)
             .apply()
         _uiState.update { it.copy(policy = next) }
@@ -288,8 +302,8 @@ internal class WearDownloadController @Inject constructor(
                     }
                     // Register background WorkManager request with Wi-Fi / Charging constraints
                     // so Wear OS can reschedule if the process is backgrounded.
-                    scheduleWorkManagerFallback(task, url, policy)
-                    val ok = streamToFile(task.id, url, File(task.filePath))
+                    scheduleWorkManagerFallback(task, url, policy, resolved.resolvedSong)
+                    val ok = streamToFile(task.id, url, File(task.filePath), resolved.resolvedSong, policy.embedWordLyrics)
                     if (ok) {
                         runCatching { WorkManager.getInstance(context).cancelUniqueWork(workName(task.id)) }
                         updateTask(task.id) {
@@ -301,12 +315,16 @@ internal class WearDownloadController @Inject constructor(
             }
         }
         activeJobs[task.id] = job
+        job.invokeOnCompletion { activeJobs.remove(task.id, job) }
     }
 
-    private fun scheduleWorkManagerFallback(task: WearDownloadTaskItem, url: String, policy: WearDownloadPolicy) {
+    private fun scheduleWorkManagerFallback(task: WearDownloadTaskItem, url: String, policy: WearDownloadPolicy, song: MusicInfo) {
         runCatching {
             val data = Data.Builder()
                 .putString(WearDownloadWorker.KEY_URL, url)
+                .putString(WearDownloadWorker.KEY_TASK, task.id)
+                .putString(WearDownloadWorker.KEY_SONG, Json.encodeToString(MusicInfo.serializer(), song))
+                .putBoolean(WearDownloadWorker.KEY_WORDS, policy.embedWordLyrics)
                 .putString(WearDownloadWorker.KEY_DEST_PATH, task.filePath)
                 .build()
             val request = OneTimeWorkRequestBuilder<WearDownloadWorker>()
@@ -321,12 +339,37 @@ internal class WearDownloadController @Inject constructor(
         }
     }
 
-    private suspend fun streamToFile(taskId: String, url: String, destination: File): Boolean =
+    suspend fun resumeDownload(taskId: String, url: String, file: File, song: MusicInfo?, words: Boolean): Boolean {
+        // The worker must not race the foreground writer on the same .part file.
+        activeJobs[taskId]?.join()
+        if (file.length() > 0) return true
+        if (!streamToFile(taskId, url, file, song, words)) return false
+        updateTask(taskId) { it.copy(status = DownloadTaskStatuses.COMPLETED, progress = 1f, errorMessage = null) }
+        refreshDownloadedFiles()
+        return true
+    }
+
+    private suspend fun <T> optionalMetadata(block: suspend () -> T?): T? = try {
+        withTimeoutOrNull(15_000L) { block() }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    private suspend fun streamToFile(
+        taskId: String,
+        url: String,
+        destination: File,
+        song: MusicInfo?,
+        words: Boolean,
+    ): Boolean =
         withContext(Dispatchers.IO) {
             val tmpFile = File(destination.parentFile, "${destination.name}.part")
             try {
                 destination.parentFile?.mkdirs()
                 httpClient.prepareGet(url).execute { response ->
+                    check(response.status.value in 200..299) { "HTTP ${response.status.value}" }
                     val total = response.contentLength() ?: -1L
                     val channel = response.bodyAsChannel()
                     var downloaded = 0L
@@ -352,10 +395,25 @@ internal class WearDownloadController @Inject constructor(
                             }
                         }
                     }
+                    check(total <= 0 || total == downloaded) { "Incomplete download" }
                 }
                 if (tmpFile.exists() && tmpFile.length() > 0L) {
-                    if (destination.exists()) destination.delete()
-                    tmpFile.renameTo(destination)
+                    if (song != null) {
+                        val cover = optionalMetadata {
+                            val url = onlineCoverUrl(song.meta.picUrl) ?: userApiController.resolveArtwork(song)
+                            url?.let { loadWearArtworkJpeg(context, it, 640) }
+                        }
+                        val lyrics = optionalMetadata { userApiController.resolveDownloadLyrics(song, words) }
+                        try {
+                            embedWearTags(tmpFile, cover, lyrics)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Keeping original audio after metadata failure: ${e.javaClass.simpleName}")
+                        }
+                    }
+                    currentCoroutineContext().ensureActive()
+                    check(tmpFile.renameTo(destination)) { "Failed to save download" }
                     true
                 } else {
                     tmpFile.delete()
@@ -407,8 +465,15 @@ internal class WearDownloadController @Inject constructor(
         private const val PREFS_NAME = "wear_download_policy"
         private const val KEY_QUALITY = "quality"
         private const val KEY_WIFI_ONLY = "wifi_only"
+        private const val KEY_WORD_LYRICS = "embed_word_lyrics"
         private const val KEY_CHARGING_ONLY = "charging_only"
     }
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+internal interface WearDownloadEntryPoint {
+    fun downloads(): WearDownloadController
 }
 
 /**
@@ -426,33 +491,19 @@ class WearDownloadWorker(
         if (destination.exists() && destination.length() > 0L) {
             return@withContext Result.success()
         }
-        val tmpFile = File(destination.parentFile, "${destination.name}.part")
-        try {
-            destination.parentFile?.mkdirs()
-            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 20_000
-            conn.instanceFollowRedirects = true
-            conn.inputStream.use { input ->
-                FileOutputStream(tmpFile).use { output ->
-                    input.copyTo(output, bufferSize = 16 * 1024)
-                }
-            }
-            if (tmpFile.exists() && tmpFile.length() > 0L) {
-                if (destination.exists()) destination.delete()
-                tmpFile.renameTo(destination)
-                Result.success()
-            } else {
-                tmpFile.delete()
-                Result.retry()
-            }
-        } catch (_: Exception) {
-            tmpFile.delete()
-            Result.retry()
-        }
+        val downloads = EntryPointAccessors.fromApplication(applicationContext, WearDownloadEntryPoint::class.java)
+            .downloads()
+        val song = inputData.getString(KEY_SONG)?.let { Json.decodeFromString(MusicInfo.serializer(), it) }
+        val taskId = inputData.getString(KEY_TASK) ?: id.toString()
+        if (downloads.resumeDownload(taskId, url, destination, song, inputData.getBoolean(KEY_WORDS, false))) {
+            Result.success()
+        } else Result.retry()
     }
 
     companion object {
+        const val KEY_TASK = "task_id"
+        const val KEY_SONG = "song"
+        const val KEY_WORDS = "embed_words"
         const val KEY_URL = "download_url"
         const val KEY_DEST_PATH = "dest_path"
     }

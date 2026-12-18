@@ -99,14 +99,7 @@ private fun rememberWearPlayerArtwork(artworkUri: String?): PlayerArtwork? {
         if (key == null || artwork != null) return@LaunchedEffect
         artwork = withContext(Dispatchers.IO) {
             val local = isLocalAudioReference(key)
-            val original = if (local) {
-                loadLocalCover(context, localAudioUri(key), PLAYER_ARTWORK_SIZE) ?: return@withContext null
-            } else {
-                val request = ImageRequest.Builder(context).data(key).size(PLAYER_ARTWORK_SIZE)
-                    .scale(Scale.FIT).precision(Precision.EXACT).allowHardware(false).build()
-                val result = context.imageLoader.execute(request) as? SuccessResult ?: return@withContext null
-                result.image.toBitmap()
-            }
+            val original = loadWearCover(context, key, PLAYER_ARTWORK_SIZE) ?: return@withContext null
             try {
                 withContext(Dispatchers.Default) {
                     val coroutine = currentCoroutineContext()
@@ -127,10 +120,10 @@ internal fun rememberWearTrackThumbnail(artworkUri: String?): ImageBitmap? {
     val context = LocalContext.current
     val isLocalMedia = artworkUri != null && isLocalAudioReference(artworkUri)
     var thumbnail by remember(context, artworkUri) {
-        mutableStateOf(if (isLocalMedia && artworkUri != null) watchThumbnailCache.get(artworkUri) else null)
+        mutableStateOf(if (isLocalMedia) watchThumbnailCache.get(artworkUri) else null)
     }
     LaunchedEffect(context, artworkUri, isLocalMedia) {
-        if (!isLocalMedia || artworkUri == null || thumbnail != null) return@LaunchedEffect
+        if (!isLocalMedia || thumbnail != null) return@LaunchedEffect
         val uri = localAudioUri(artworkUri)
         thumbnail = withContext(Dispatchers.IO) {
             loadLocalCover(context, uri, TRACK_THUMBNAIL_SIZE)?.asImageBitmap()
@@ -140,6 +133,31 @@ internal fun rememberWearTrackThumbnail(artworkUri: String?): ImageBitmap? {
 }
 
 internal fun localAudioUri(path: String): Uri = if (path.startsWith('/')) Uri.fromFile(File(path)) else Uri.parse(path)
+
+private suspend fun loadWearCover(context: Context, key: String, size: Int): Bitmap? {
+    if (isLocalAudioReference(key)) return loadLocalCover(context, localAudioUri(key), size)
+    val request = ImageRequest.Builder(context).data(key).size(size)
+        .scale(Scale.FIT).precision(Precision.EXACT).allowHardware(false).build()
+    val result = context.imageLoader.execute(request) as? SuccessResult ?: return null
+    return result.image.toBitmap()
+}
+
+internal suspend fun loadWearArtworkJpeg(context: Context, key: String, size: Int): ByteArray? =
+    withContext(Dispatchers.IO) {
+        val original = loadWearCover(context, key, size) ?: return@withContext null
+        val scale = size.toFloat() / maxOf(original.width, original.height)
+        val image = if (scale >= 1f) original else Bitmap.createScaledBitmap(
+            original, (original.width * scale).toInt().coerceAtLeast(1),
+            (original.height * scale).toInt().coerceAtLeast(1), true,
+        )
+        try {
+            val bytes = java.io.ByteArrayOutputStream()
+            if (image.compress(Bitmap.CompressFormat.JPEG, 86, bytes)) bytes.toByteArray() else null
+        } finally {
+            if (image !== original) image.recycle()
+            if (isLocalAudioReference(key)) original.recycle()
+        }
+    }
 
 private fun loadLocalCover(context: Context, uri: Uri, targetSize: Int): Bitmap? {
     val embedded = runCatching {

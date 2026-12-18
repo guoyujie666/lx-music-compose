@@ -139,6 +139,9 @@ internal class WearLibraryController @Inject constructor(
         return !currentlyLoved
     }
 
+    fun trialQueue(song: MusicInfo, atTop: Boolean): List<MusicInfo> =
+        trialSongsAfterPlay(songListManager.getSongs(ListIds.DEFAULT), song, atTop)
+
     fun recordTrialPlay(song: MusicInfo, atTop: Boolean) {
         val current = songListManager.getSongs(ListIds.DEFAULT)
         val updated = trialSongsAfterPlay(current, song, atTop)

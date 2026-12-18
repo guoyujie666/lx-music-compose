@@ -5,6 +5,7 @@ plugins {
     id("com.google.devtools.ksp")
     id("com.google.dagger.hilt.android")
     id("io.github.takahirom.roborazzi")
+    id("cc.star0.wear.lib.cnwearoverlay") version "1.3.1"
 }
 
 // 签名材料由根项目的自适应逻辑统一解析，见根目录 build.gradle.kts
@@ -24,8 +25,8 @@ android {
         applicationId = "cn.guoyujie666.music.compose.wear"
         minSdk = 30
         targetSdk = 35
-        versionCode = 100003
-        versionName = "0.2.1"
+        versionCode = providers.gradleProperty("lxVersionCode").get().toInt()
+        versionName = providers.gradleProperty("lxVersionName").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -58,7 +59,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     // CI ships ARM watches only. Keep the normal debug APK usable on x86 emulators.
     if (providers.gradleProperty("wearArmPackages").orNull == "true") {
         splits {

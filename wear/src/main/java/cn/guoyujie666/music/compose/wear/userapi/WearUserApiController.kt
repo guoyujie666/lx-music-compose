@@ -3,7 +3,6 @@ package cn.guoyujie666.music.compose.wear.userapi
 import android.net.Uri
 import android.util.Log
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import cn.guoyujie666.music.compose.core.model.KnownQualities
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.Quality
@@ -14,22 +13,23 @@ import cn.guoyujie666.music.compose.core.music.AggregateSearch
 import cn.guoyujie666.music.compose.core.music.SourceRegistry
 import cn.guoyujie666.music.compose.core.userapi.UserApiManager
 import cn.guoyujie666.music.compose.core.userapi.UserApiSourceBridge
-import cn.guoyujie666.music.compose.wear.library.artworkUriOrNull
-import cn.guoyujie666.music.compose.wear.onlineCoverUrl
+import cn.guoyujie666.music.compose.wear.buildOnlineMediaItem
+import cn.guoyujie666.music.compose.wear.download.downloadLyrics
 import cn.guoyujie666.music.compose.wear.library.toPlayableMediaItem
+import cn.guoyujie666.music.compose.wear.onlineCoverUrl
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -270,7 +270,7 @@ internal class WearUserApiController @Inject constructor(
         val primaryUrl = tryResolveWithBridge(bridge, song, quality)
         if (!primaryUrl.isNullOrBlank()) {
             return@withContext WearResolveUrlResult.Resolved(
-                mediaItem = song.toOnlineMediaItem(primaryUrl),
+                mediaItem = buildOnlineMediaItem(song, primaryUrl),
                 resolvedSong = song,
                 switchedSource = false,
             )
@@ -282,7 +282,7 @@ internal class WearUserApiController @Inject constructor(
             val altUrl = tryResolveWithBridge(bridge, alt, quality)
             if (!altUrl.isNullOrBlank()) {
                 return@withContext WearResolveUrlResult.Resolved(
-                    mediaItem = alt.toOnlineMediaItem(altUrl),
+                    mediaItem = buildOnlineMediaItem(alt, altUrl),
                     resolvedSong = alt,
                     switchedSource = true,
                 )
@@ -310,6 +310,24 @@ internal class WearUserApiController @Inject constructor(
                 .take(12)
                 .toList()
         }
+
+    suspend fun resolveDownloadLyrics(song: MusicInfo, preferWords: Boolean): String? = withContext(Dispatchers.IO) {
+        val bridge = activeIdFlow.value?.let { sourceRegistry.getSource("user_api_$it") } as? UserApiSourceBridge
+        var fallback: String? = null
+        for (source in listOfNotNull(aggregateSearch.getSource(song.source), bridge)) {
+            ensureActive()
+            val lyrics = try {
+                source.getLyric(song).getOrNull()?.let { downloadLyrics(it, preferWords) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            if (!preferWords || lyrics.contains("[awlrc:")) return@withContext lyrics
+            if (fallback == null) fallback = lyrics
+        }
+        fallback
+    }
 
     suspend fun resolveArtwork(song: MusicInfo): String? = withContext(Dispatchers.IO) {
         val bridge = activeIdFlow.value?.let { sourceRegistry.getSource("user_api_$it") } as? UserApiSourceBridge
@@ -370,22 +388,6 @@ internal class WearUserApiController @Inject constructor(
             userApiManager.unloadApi(id)
             _uiState.update { it.copy(isEngineLoaded = false) }
         }
-    }
-
-    private fun MusicInfo.toOnlineMediaItem(resolvedUrl: String): MediaItem {
-        val artwork = artworkUriOrNull()?.let(Uri::parse)
-        return MediaItem.Builder()
-            .setMediaId(id)
-            .setUri(Uri.parse(resolvedUrl))
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(name)
-                    .setArtist(singer)
-                    .setAlbumTitle(meta.albumName)
-                    .apply { if (artwork != null) setArtworkUri(artwork) }
-                    .build(),
-            )
-            .build()
     }
 
     companion object {

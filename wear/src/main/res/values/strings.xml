@@ -300,6 +300,7 @@
     <string name="download_policy_title">Download policy</string>
     <string name="download_quality">Download quality</string>
     <string name="download_wifi_only">Wi-Fi only</string>
+    <string name="download_word_lyrics">Embed word timing</string>
     <string name="download_charging_only">Charging only</string>
     <string name="download_delete_confirm">Delete offline file "%1$s"?</string>
 

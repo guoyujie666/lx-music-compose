@@ -5,6 +5,7 @@ import cn.guoyujie666.music.compose.core.model.AppearanceMode
 import cn.guoyujie666.music.compose.core.model.KnownQualities
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
+import cn.guoyujie666.music.compose.wear.BuildConfig
 import cn.guoyujie666.music.compose.wear.download.WearPlaybackCacheManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -42,7 +43,7 @@ internal data class WearSettingsUiState(
     val langId: String? = null,
     val cacheLimitMb: Int = WearPlaybackCacheManager.DEFAULT_LIMIT_MB,
     val cacheUsageBytes: Long = 0L,
-    val versionName: String = "0.2.1",
+    val versionName: String = BuildConfig.VERSION_NAME,
 )
 
 @Singleton
@@ -54,17 +55,12 @@ internal class WearSettingsController @Inject constructor(
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val appVersion: String = runCatching {
-        context.packageManager.getPackageInfo(context.packageName, 0).versionName
-    }.getOrNull().orEmpty().ifBlank { "0.2.1" }
-
     private val _uiState = MutableStateFlow(
         WearSettingsUiState(
             screenType = WearScreenType.fromKey(prefs.getString(KEY_SCREEN_TYPE, null)),
             audioOffloadEnabled = isAudioOffloadEnabled(),
             autoSkipFailedTrack = prefs.getBoolean(KEY_AUTO_SKIP_FAILED, true),
             cacheLimitMb = cacheManager.cacheLimitMb(),
-            versionName = appVersion,
         ),
     )
     val uiState: StateFlow<WearSettingsUiState> = _uiState.asStateFlow()

@@ -5,20 +5,30 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.scene.Scene
+import androidx.navigation3.scene.SceneDecoratorStrategy
+import androidx.navigation3.scene.SceneDecoratorStrategyScope
+import androidx.navigation3.scene.SceneInfo
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
@@ -39,6 +49,39 @@ import kotlinx.coroutines.launch
 internal val LocalBackGestures = compositionLocalOf { BackGestureSettings() }
 
 private const val returnFraction = 0.25f
+
+// Navigation3 owns the two scenes and their lifecycle. Keep interactive translation out
+// of AnimatedContent's lookahead placement so a cancelled gesture cannot rebase a slide.
+internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
+    var display by mutableStateOf<NavigationEventState<SceneInfo<T>>?>(null)
+    var shared by mutableStateOf(false)
+
+    override fun SceneDecoratorStrategyScope<T>.decorateScene(scene: Scene<T>): Scene<T> =
+        PreviewScene(scene, this@BackGestureDecorator)
+
+    private data class PreviewScene<T : Any>(
+        val page: Scene<T>,
+        val motion: BackGestureDecorator<T>,
+    ) : Scene<T> by page {
+        override val content: @Composable () -> Unit = {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                val state = motion.display
+                val gesture = state?.transitionState as? NavigationEventTransitionState.InProgress
+                translationX = if (gesture == null) 0f else {
+                    val event = gesture.latestEvent
+                    val direction = if (event.swipeEdge == NavigationEvent.EDGE_RIGHT) -1f else 1f
+                    val progress = event.progress.coerceIn(0f, 1f)
+                    val offset = when {
+                        key == state.currentInfo.scene.key -> progress
+                        motion.shared && key == state.backInfo.lastOrNull()?.scene?.key -> progress - 1f
+                        else -> 0f
+                    }
+                    direction * size.width * offset
+                }
+            }) { page.content() }
+        }
+    }
+}
 
 @Composable
 internal fun <T : NavigationEventInfo> rememberBackGestureState(
@@ -68,7 +111,7 @@ internal fun <T : NavigationEventInfo> rememberBackGestureState(
         object : NavigationEventHandler<T>(currentInfo, canGoBack) {
             override fun onBackStarted(event: NavigationEvent) {
                 input.dispose()
-                if (enabled.value) input.start(event)
+                if (enabled.value || event.swipeEdge == NavigationEvent.EDGE_NONE) input.start(event)
             }
 
             override fun onBackProgressed(event: NavigationEvent) {
@@ -139,7 +182,7 @@ internal fun Modifier.horizontalBackGesture(
                     if (!change.pressed) {
                         if (input.active) {
                             change.consume()
-                            if (progress >= returnFraction) input.commit()
+                            if (progress >= returnFraction) input.finishSwipe(scope)
                         }
                         break
                     }
@@ -162,7 +205,7 @@ internal fun Modifier.horizontalBackGesture(
                     )
                 }
             } finally {
-                input.cancelPreview(scope)
+                if (!input.finishing) input.cancel()
             }
         }
     }
@@ -171,7 +214,7 @@ internal fun Modifier.horizontalBackGesture(
 private class HorizontalBackInput(private val dispatcher: NavigationEventDispatcher) : NavigationEventInput() {
     private var lastEvent: NavigationEvent? = null
     val active: Boolean get() = lastEvent != null
-    private var rollback: Job? = null
+    private var settleJob: Job? = null
 
     fun start(event: NavigationEvent): Boolean {
         if (!dispatcher.isEnabled || dispatcher.transitionState.value is NavigationEventTransitionState.InProgress) return false
@@ -190,15 +233,33 @@ private class HorizontalBackInput(private val dispatcher: NavigationEventDispatc
         dispatchOnBackCompleted()
     }
 
+    var finishing = false
+        private set
+
+    fun finishSwipe(scope: CoroutineScope) {
+        val event = lastEvent ?: return
+        finishing = true
+        settleJob = scope.launch {
+            try {
+                animate(event.progress, 1f, animationSpec = tween(150, easing = LinearOutSlowInEasing)) { value, _ ->
+                    dispatchOnBackProgressed(NavigationEvent(swipeEdge = event.swipeEdge, progress = value))
+                }
+                if (lastEvent === event) commit()
+            } finally {
+                finishing = false
+                if (lastEvent === event) cancel()
+            }
+        }
+    }
+
     fun cancelPreview(scope: CoroutineScope) {
         val event = lastEvent ?: return
         if (event.progress <= 0f) {
             cancel()
             return
         }
-        // Keep NavDisplay seeking until it has drawn the exact origin. Ending the
-        // gesture at a non-zero fraction can seed the next slide with a stale offset.
-        rollback = scope.launch {
+        // Both system and app cancellations settle here, with only one animation.
+        settleJob = scope.launch {
             try {
                 animate(event.progress, 0f, animationSpec = tween(120, easing = LinearOutSlowInEasing)) { value, _ ->
                     dispatchOnBackProgressed(
@@ -218,14 +279,14 @@ private class HorizontalBackInput(private val dispatcher: NavigationEventDispatc
         }
     }
 
-    private fun cancel() {
+    fun cancel() {
         if (!active) return
         lastEvent = null
         dispatchOnBackCancelled()
     }
 
     fun dispose() {
-        rollback?.cancel()
+        settleJob?.cancel()
         cancel()
     }
 }

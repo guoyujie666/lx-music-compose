@@ -6,6 +6,28 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [2.0.1](https://github.com/guoyujie666/lx-music-compose/releases/tag/v2.0.1)
+
+LX Music Compose 首个正式版。手机和手表统一使用版本名 2.0.1，版本码 100004。
+
+### 手表端
+
+- 支持圆屏和方屏，默认自动识别，也可在设置中手动切换。
+- 适配部分小米、OPPO 和安卓华为手表的表冠操作，处理触觉或环境模式组件缺失、动态配色读取受限引起的闪退。
+- 支持搜索候选、清空搜索、显示真实来源名和长歌名滚动。
+- 单曲点播自动加入试听列表，可选择添加到顶部或底部。搜索点播切换到试听列表，修复歌单和排行榜只能循环单曲的问题。
+- 离线下载 MP3、FLAC 时嵌入可用的封面和歌词，支持选择是否保留逐字时间。
+- 支持全局封面动态取色，修复切换屏幕形状后列表控件背景消失的问题。
+- 系统媒体通知使用应用图标，补全播放会话中的歌曲封面。
+- 支持展开评论回复、查看配图和侧滑返回，关于页可直接检查更新。
+- 修复重启后在线歌曲信息及歌词丢失、歌词页时间闪烁等问题。
+
+### 手机端及双端播放
+
+- 手机端可在应用内检查更新、阅读版本日志并获取匹配设备架构的安装包。
+- 修复预见性返回取消后多次侧滑导致页面偏移累积、删除当前歌曲后进度未重置的问题。
+- 改善两端歌词与播放进度的同步，移除歌词光晕，加深非焦点歌词模糊。
+
 ## [1.8.4](https://github.com/lyswhut/lx-music-mobile/compare/v1.8.3...v1.8.4) - 2026-05-01
 
 我们很高兴地宣布新项目 Any Listen 的桌面版已发布，目前已支持列表跟随本地文件自动更新、加载并播放WebDAV上的歌曲等功能，更多功能仍在积极开发中，桌面版与Web版将同步更新。

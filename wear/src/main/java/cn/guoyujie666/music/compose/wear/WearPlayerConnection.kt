@@ -2,7 +2,6 @@ package cn.guoyujie666.music.compose.wear
 
 import android.content.ComponentName
 import android.content.Context
-import android.security.NetworkSecurityPolicy
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -222,14 +221,6 @@ internal class WearPlayerConnection(private val context: Context) {
             Player.STATE_ENDED -> seekToDefaultPosition()
         }
         play()
-    }
-
-    private fun MediaItem.forWatchNetwork(): MediaItem {
-        val uri = localConfiguration?.uri ?: return this
-        if (uri.scheme != "http") return this
-        val host = uri.host ?: return this
-        if (NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted(host)) return this
-        return buildUpon().setUri(uri.buildUpon().scheme("https").build()).build()
     }
 
     private fun refresh() {

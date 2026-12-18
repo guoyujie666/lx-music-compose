@@ -1,6 +1,9 @@
 package cn.guoyujie666.music.compose.ui.home.viewmodel
 
 import android.content.Context
+import cn.guoyujie666.music.compose.BuildConfig
+import cn.guoyujie666.music.compose.core.update.ReleaseChecker
+import cn.guoyujie666.music.compose.core.update.ReleaseTarget
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cn.guoyujie666.music.compose.core.model.PlayerCoverAnimation
@@ -29,6 +32,7 @@ import javax.inject.Inject
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
+    private val releaseChecker: ReleaseChecker,
     private val settingsManager: SettingsManager,
     private val userApiManager: UserApiManager,
     val backupManager: BackupManager,
@@ -43,6 +47,9 @@ class SettingsViewModel @Inject constructor(
     init {
         refreshCacheSize()
     }
+
+    suspend fun checkForUpdate(useProxy: Boolean) =
+        releaseChecker.check(ReleaseTarget.Phone, BuildConfig.VERSION_CODE.toLong(), useProxy)
 
     fun refreshCacheSize() {
         viewModelScope.launch(Dispatchers.IO) {

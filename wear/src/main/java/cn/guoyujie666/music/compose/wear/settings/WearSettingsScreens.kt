@@ -18,11 +18,13 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -382,104 +384,107 @@ internal fun WearAppearanceSettingsScreen(
     onSelectLanguage: (String?) -> Unit,
 ) {
     val state = rememberTransformingLazyColumnState()
-    val spec = rememberTransformationSpec()
+    // Recreate transformed surfaces when motion changes, retaining the scroll anchor.
+    key(LocalConfiguration.current.isScreenRound) {
+        val spec = rememberTransformationSpec()
 
-    ScreenScaffold(
-        modifier = Modifier.testTag("wear-settings-appearance"),
-        scrollState = state,
-        scrollIndicator = { CaptureAwareScrollIndicator(state) },
-    ) { padding ->
-        TransformingLazyColumn(
-            state = state,
-            contentPadding = padding,
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            item {
-                ListHeader(
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                ) { Text(stringResource(R.string.settings_appearance)) }
-            }
-            item {
-                SwitchButton(
-                    checked = uiState.coverColorsEnabled,
-                    onCheckedChange = onToggleCoverColors,
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    label = { Text(stringResource(R.string.setting_cover_colors), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        ScreenScaffold(
+            modifier = Modifier.testTag("wear-settings-appearance"),
+            scrollState = state,
+            scrollIndicator = { CaptureAwareScrollIndicator(state) },
+        ) { padding ->
+            TransformingLazyColumn(
+                state = state,
+                contentPadding = padding,
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                item {
+                    ListHeader(
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                    ) { Text(stringResource(R.string.settings_appearance)) }
+                }
+                item {
+                    SwitchButton(
+                        checked = uiState.coverColorsEnabled,
+                        onCheckedChange = onToggleCoverColors,
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        label = { Text(stringResource(R.string.setting_cover_colors), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+                item {
+                    ListSubHeader(
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                    ) { Text(stringResource(R.string.setting_screen_type)) }
+                }
+                val screenTypes = listOf(
+                    WearScreenType.Auto to R.string.screen_type_auto,
+                    WearScreenType.Round to R.string.screen_type_round,
+                    WearScreenType.Square to R.string.screen_type_square,
                 )
-            }
-            item {
-                ListSubHeader(
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                ) { Text(stringResource(R.string.setting_screen_type)) }
-            }
-            val screenTypes = listOf(
-                WearScreenType.Auto to R.string.screen_type_auto,
-                WearScreenType.Round to R.string.screen_type_round,
-                WearScreenType.Square to R.string.screen_type_square,
-            )
-            items(screenTypes, key = { it.first.key }) { (type, labelRes) ->
-                RadioButton(
-                    selected = uiState.screenType == type,
-                    onSelect = { onSelectScreenType(type) },
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    label = { Text(stringResource(labelRes), maxLines = 1) },
+                items(screenTypes, key = { it.first.key }) { (type, labelRes) ->
+                    RadioButton(
+                        selected = uiState.screenType == type,
+                        onSelect = { onSelectScreenType(type) },
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        label = { Text(stringResource(labelRes), maxLines = 1) },
+                    )
+                }
+                item {
+                    ListSubHeader(
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                    ) { Text(stringResource(R.string.setting_theme_mode)) }
+                }
+                val modes = listOf(
+                    AppearanceMode.Dark to R.string.theme_mode_dark,
+                    AppearanceMode.System to R.string.theme_mode_system,
+                    AppearanceMode.Light to R.string.theme_mode_light,
                 )
-            }
-            item {
-                ListSubHeader(
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                ) { Text(stringResource(R.string.setting_theme_mode)) }
-            }
-            val modes = listOf(
-                AppearanceMode.Dark to R.string.theme_mode_dark,
-                AppearanceMode.System to R.string.theme_mode_system,
-                AppearanceMode.Light to R.string.theme_mode_light,
-            )
-            items(modes, key = { it.first.name }) { (mode, labelRes) ->
-                RadioButton(
-                    selected = uiState.appearanceMode == mode,
-                    onSelect = { onSelectAppearanceMode(mode) },
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    label = { Text(stringResource(labelRes), maxLines = 1) },
+                items(modes, key = { it.first.name }) { (mode, labelRes) ->
+                    RadioButton(
+                        selected = uiState.appearanceMode == mode,
+                        onSelect = { onSelectAppearanceMode(mode) },
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        label = { Text(stringResource(labelRes), maxLines = 1) },
+                    )
+                }
+                item {
+                    ListSubHeader(
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                    ) { Text(stringResource(R.string.setting_language)) }
+                }
+                val languages = listOf(
+                    null to R.string.lang_system,
+                    "zh_cn" to R.string.lang_zh_cn,
+                    "en_us" to R.string.lang_en,
                 )
-            }
-            item {
-                ListSubHeader(
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                ) { Text(stringResource(R.string.setting_language)) }
-            }
-            val languages = listOf(
-                null to R.string.lang_system,
-                "zh_cn" to R.string.lang_zh_cn,
-                "en_us" to R.string.lang_en,
-            )
-            items(languages, key = { it.first ?: "system" }) { (langId, labelRes) ->
-                RadioButton(
-                    selected = uiState.langId == langId,
-                    onSelect = { onSelectLanguage(langId) },
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    label = { Text(stringResource(labelRes), maxLines = 1) },
-                )
+                items(languages, key = { it.first ?: "system" }) { (langId, labelRes) ->
+                    RadioButton(
+                        selected = uiState.langId == langId,
+                        onSelect = { onSelectLanguage(langId) },
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        label = { Text(stringResource(labelRes), maxLines = 1) },
+                    )
+                }
             }
         }
     }

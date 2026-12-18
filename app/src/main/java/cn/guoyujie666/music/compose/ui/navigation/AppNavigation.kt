@@ -5,15 +5,14 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -33,7 +32,6 @@ import androidx.navigation3.ui.NavDisplay
 import androidx.navigation3.ui.NavDisplayTransitionEffects
 import androidx.navigation3.ui.defaultPopTransitionSpec
 import androidx.navigation3.ui.defaultTransitionSpec
-import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import cn.guoyujie666.music.compose.core.model.BackGestureSettings
 import cn.guoyujie666.music.compose.ui.animation.MiuixPredictiveBackAnimation
@@ -133,10 +131,11 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
             }
         )
 
+        val motion = remember { BackGestureDecorator<NavKey>() }
         val sceneState = rememberSceneState(
             entries = entries,
             sceneStrategies = listOf(SinglePaneSceneStrategy()),
-            sceneDecoratorStrategies = emptyList(),
+            sceneDecoratorStrategies = listOf(motion),
             sharedTransitionScope = sharedScope,
             onBack = onBack
         )
@@ -145,9 +144,13 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
             currentInfo = SceneInfo(sceneState.currentScene),
             backInfo = sceneState.previousScenes.map { SceneInfo(it) },
             canGoBack = canGoBack,
-            predictiveBackEnabled = backGestures.predictiveBackEnabled || backGestures.horizontalBackEnabled,
+            predictiveBackEnabled = backGestures.predictiveBackEnabled,
             onBack = onBack,
         )
+        SideEffect {
+            motion.display = displayState
+            motion.shared = sharedBackground
+        }
         val dispatcher = checkNotNull(LocalNavigationEventDispatcherOwner.current).navigationEventDispatcher
         Box(
             Modifier.fillMaxSize().horizontalBackGesture(
@@ -164,14 +167,7 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
                     dimAmount = 0f,
                     blockInputDuringTransition = true
                 ),
-                predictivePopTransitionSpec = { swipeEdge ->
-                    if (!backGestures.predictiveBackEnabled && swipeEdge != NavigationEvent.EDGE_NONE) {
-                        // Horizontal app swipes may still be enabled independently of system previews.
-                        fadeIn(snap(delayMillis = 300)) togetherWith ExitTransition.None
-                    } else {
-                        slidePages(if (swipeEdge == NavigationEvent.EDGE_RIGHT) -1 else 1, sharedBackground)
-                    }
-                },
+                predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
                 popTransitionSpec = {
                     val from = initialState.playerTransitionRole()
                     val to = targetState.playerTransitionRole()

@@ -297,6 +297,7 @@
     <string name="download_policy_title">下载策略</string>
     <string name="download_quality">下载音质</string>
     <string name="download_wifi_only">仅 Wi-Fi 下载</string>
+    <string name="download_word_lyrics">嵌入逐字歌词</string>
     <string name="download_charging_only">仅充电时下载</string>
     <string name="download_delete_confirm">删除离线文件“%1$s”？</string>
 

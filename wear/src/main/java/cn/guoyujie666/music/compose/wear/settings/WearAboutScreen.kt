@@ -50,6 +50,8 @@ import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import cn.guoyujie666.music.compose.core.update.REPOSITORY
+import cn.guoyujie666.music.compose.core.update.ReleaseUpdate
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
 import com.google.zxing.BarcodeFormat
@@ -139,20 +141,20 @@ internal fun WearAboutScreen(
 }
 
 @Composable
-internal fun WearUpdateScreen(checkUpdates: suspend (Boolean) -> WearUpdate) {
-    var result by remember { mutableStateOf<WearUpdate>(WearUpdate.Checking) }
+internal fun WearUpdateScreen(checkUpdates: suspend (Boolean) -> ReleaseUpdate) {
+    var result by remember { mutableStateOf<ReleaseUpdate>(ReleaseUpdate.Checking) }
     var useProxy by remember { mutableStateOf(false) }
     val openLink = rememberLinkOpener()
     val round = LocalConfiguration.current.isScreenRound
     val state = rememberTransformingLazyColumnState()
     LaunchedEffect(result, useProxy) {
-        if (result == WearUpdate.Checking) {
+        if (result == ReleaseUpdate.Checking) {
             result = try {
                 checkUpdates(useProxy)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                WearUpdate.Failed
+                ReleaseUpdate.Failed
             }
         }
     }
@@ -173,10 +175,10 @@ internal fun WearUpdateScreen(checkUpdates: suspend (Boolean) -> WearUpdate) {
                 }
             }
             when (val update = result) {
-                WearUpdate.Checking -> item {
+                ReleaseUpdate.Checking -> item {
                     CircularProgressIndicator(modifier = Modifier.padding(vertical = 12.dp).size(28.dp))
                 }
-                is WearUpdate.Available -> {
+                is ReleaseUpdate.Available -> {
                     item {
                         Text(
                             stringResource(R.string.update_available, update.version),
@@ -217,8 +219,8 @@ internal fun WearUpdateScreen(checkUpdates: suspend (Boolean) -> WearUpdate) {
                 else -> {
                     item {
                         val message = when (update) {
-                            WearUpdate.Current -> R.string.update_current
-                            WearUpdate.NoRelease -> R.string.update_no_release
+                            ReleaseUpdate.Current -> R.string.update_current
+                            ReleaseUpdate.NoRelease -> R.string.update_no_release
                             else -> R.string.update_failed
                         }
                         Text(
@@ -228,12 +230,12 @@ internal fun WearUpdateScreen(checkUpdates: suspend (Boolean) -> WearUpdate) {
                             modifier = Modifier.padding(horizontal = 10.dp),
                         )
                     }
-                    if (update == WearUpdate.Failed) {
+                    if (update == ReleaseUpdate.Failed) {
                         items(listOf(false, true)) { proxy ->
                             FilledTonalButton(
                                 onClick = {
                                     useProxy = proxy
-                                    result = WearUpdate.Checking
+                                    result = ReleaseUpdate.Checking
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text(stringResource(if (proxy) R.string.update_proxy else R.string.retry)) },

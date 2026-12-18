@@ -89,7 +89,7 @@ import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsSettings
 import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsSettingsScreen
 import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsUiState
 import cn.guoyujie666.music.compose.wear.settings.WearAboutScreen
-import cn.guoyujie666.music.compose.wear.settings.WearUpdate
+import cn.guoyujie666.music.compose.core.update.ReleaseUpdate
 import cn.guoyujie666.music.compose.wear.settings.WearUpdateScreen
 import cn.guoyujie666.music.compose.wear.settings.WearAppearanceSettingsScreen
 import cn.guoyujie666.music.compose.wear.settings.WearPlaybackSettingsScreen
@@ -381,6 +381,7 @@ internal data class WearPhase3Callbacks(
     val onRetryComments: (CommentSort) -> Unit = {},
     val onStartSourceSwitch: (MusicInfo) -> Unit = {},
     val onSelectAlternativeSource: (MusicInfo) -> Unit = {},
+    val onPlaySearchSong: (List<MusicInfo>, Int) -> Unit = { _, _ -> },
     val onPlayTrialSong: (List<MusicInfo>, Int) -> Unit = { _, _ -> },
     val onPlayOnlineSongs: (List<MusicInfo>, Int) -> Unit = { _, _ -> },
     val onAddOnlinePlayNext: (MusicInfo) -> Unit = {},
@@ -393,7 +394,7 @@ internal data class WearPhase4State(
 )
 
 internal data class WearPhase4Callbacks(
-    val checkUpdates: suspend (Boolean) -> WearUpdate = { WearUpdate.Failed },
+    val checkUpdates: suspend (Boolean) -> ReleaseUpdate = { ReleaseUpdate.Failed },
     val onDownloadSong: (MusicInfo) -> Unit = {},
     val onDownloadSongs: (List<MusicInfo>) -> Unit = {},
     val onCancelDownloadTask: (String) -> Unit = {},
@@ -464,7 +465,15 @@ internal fun WearMusicApp(
     onFilePicked: (WearFileEntry) -> Unit = {},
     timeSource: TimeSource? = null,
 ) {
+    val isPhoneRemote = phase5State.sync.target == PlaybackTarget.Phone
+    val displayPlayback = if (isPhoneRemote) {
+        phase5State.sync.remotePlayback.toWearPlaybackState(phase5State.sync.remoteSampleTimeMs)
+    } else {
+        playback
+    }
     WearMusicScaffold(
+        playback = displayPlayback,
+        coverColorsEnabled = phase4State.settings.coverColorsEnabled,
         timeSource = timeSource,
         screenType = phase4State.settings.screenType,
         sourceNameType = phase4State.settings.sourceNameType,
@@ -556,12 +565,6 @@ internal fun WearMusicApp(
         }
 
         val activeAction = onPlaybackAction.takeIf { playback.isReady }
-        val isPhoneRemote = phase5State.sync.target == PlaybackTarget.Phone
-        val displayPlayback = if (isPhoneRemote) {
-            phase5State.sync.remotePlayback.toWearPlaybackState(phase5State.sync.remoteSampleTimeMs)
-        } else {
-            playback
-        }
         val displayAction = if (isPhoneRemote) phase5Callbacks.onRemotePlaybackAction else activeAction
         NavDisplay(
             backStack = backStack,
@@ -951,7 +954,7 @@ internal fun WearMusicApp(
                         onSwitchTab = phase3Callbacks.onSwitchSearchTab,
                         onCycleSource = phase3Callbacks.onCycleSearchSource,
                         onClearHistory = phase3Callbacks.onClearSearchHistory,
-                        onPlaySong = phase3Callbacks.onPlayTrialSong,
+                        onPlaySong = phase3Callbacks.onPlaySearchSong,
                         onPlayNext = phase3Callbacks.onAddOnlinePlayNext,
                         onOpenSongDetail = { song ->
                             inspectedSong = song
@@ -1259,7 +1262,7 @@ internal fun WearTopLevelPager(
     showNowPlaying: Boolean = false,
     onNowPlayingShown: () -> Unit = {},
 ) {
-    val appearance = rememberWearPlayerAppearance(playback, coverColorsEnabled)
+    val appearance = LocalWearAppearance.current ?: rememberWearPlayerAppearance(playback, coverColorsEnabled)
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 3 })
     LaunchedEffect(showNowPlaying) {
         if (showNowPlaying) {
@@ -1308,8 +1311,12 @@ internal fun WearTopLevelPager(
     }
 }
 
+private val LocalWearAppearance = androidx.compose.runtime.compositionLocalOf<WearPlayerAppearance?> { null }
+
 @Composable
 internal fun WearMusicScaffold(
+    playback: WearPlaybackState? = null,
+    coverColorsEnabled: Boolean = true,
     isWatch: Boolean = LocalContext.current.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH),
     timeSource: TimeSource? = null,
     screenType: WearScreenType = WearScreenType.Auto,
@@ -1319,27 +1326,41 @@ internal fun WearMusicScaffold(
     val resolvedTimeSource = timeSource ?: TimeTextDefaults.rememberTimeSource(TimeTextDefaults.timeFormat())
     MaterialTheme(colorScheme = dynamicColorScheme(LocalContext.current) ?: WatchColors) {
         WearScreenLayout(screenType, isWatch) {
-            Box(
-                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-                contentAlignment = Alignment.Center,
-            ) {
-                // Wear M3 SwipeToReveal fades action icons in at 30%–36% of container width for
-                // double actions (fixed 130dp anchor). Constraining non-watch phone previews to
-                // watch-like width prevents action icons from staying at alpha=0 on 400dp+ phones.
+            val appearance = playback?.let { rememberWearPlayerAppearance(it, coverColorsEnabled) }
+            val scheme = if (coverColorsEnabled && appearance?.artwork != null) {
+                remember(appearance.colors) {
+                    // The player uses the source palette's surface for its backdrop.
+                    appearance.colors.copy(
+                        background = appearance.colors.surfaceContainer,
+                        onBackground = appearance.colors.onSurface,
+                        surfaceContainer = appearance.colors.surfaceContainerHigh,
+                    )
+                }
+            } else MaterialTheme.colorScheme
+            MaterialTheme(colorScheme = scheme) {
                 Box(
-                    modifier = if (isWatch) {
-                        Modifier.fillMaxSize()
-                    } else {
-                        Modifier.widthIn(max = 280.dp).fillMaxSize().safeDrawingPadding()
-                    },
+                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    AppScaffold(timeText = {
-                        WearTimeText(resolvedTimeSource)
-                    }) {
-                        CompositionLocalProvider(
-                            LocalShowRealSourceNames provides (sourceNameType == "real"),
-                            content = content,
-                        )
+                    // Wear M3 SwipeToReveal fades action icons in at 30%–36% of container width for
+                    // double actions (fixed 130dp anchor). Constraining non-watch phone previews to
+                    // watch-like width prevents action icons from staying at alpha=0 on 400dp+ phones.
+                    Box(
+                        modifier = if (isWatch) {
+                            Modifier.fillMaxSize()
+                        } else {
+                            Modifier.widthIn(max = 280.dp).fillMaxSize().safeDrawingPadding()
+                        },
+                    ) {
+                        AppScaffold(timeText = {
+                            WearTimeText(resolvedTimeSource)
+                        }) {
+                            CompositionLocalProvider(
+                                LocalWearAppearance provides appearance,
+                                LocalShowRealSourceNames provides (sourceNameType == "real"),
+                                content = content,
+                            )
+                        }
                     }
                 }
             }

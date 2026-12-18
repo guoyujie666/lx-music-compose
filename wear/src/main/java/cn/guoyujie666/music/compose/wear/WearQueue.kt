@@ -1,0 +1,122 @@
+package cn.guoyujie666.music.compose.wear
+
+import android.net.Uri
+import android.security.NetworkSecurityPolicy
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.ResolvingDataSource
+import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.wear.library.toPlayableMediaItem
+import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
+import cn.guoyujie666.music.compose.wear.sync.WearSyncController
+import cn.guoyujie666.music.compose.wear.userapi.WearResolveUrlResult
+import cn.guoyujie666.music.compose.wear.userapi.WearUserApiController
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+
+internal data class WearQueue(val items: List<MediaItem>, val index: Int)
+
+internal fun buildWearQueue(songs: List<MusicInfo>, index: Int, selected: MediaItem? = null): WearQueue? {
+    val items = ArrayList<MediaItem>(songs.size)
+    var start = -1
+    songs.forEachIndexed { i, song ->
+        val item = if (i == index && selected != null) selected else song.toQueueItem()
+        if (item != null) {
+            if (i == index) start = items.size
+            items.add(item)
+        }
+    }
+    return if (start < 0) null else WearQueue(items, start)
+}
+
+private const val QUEUE_SCHEME = "lxqueue"
+
+internal fun MusicInfo.toQueueItem(): MediaItem? {
+    if (isLocal) return toPlayableMediaItem()
+    val uri = Uri.fromParts(QUEUE_SCHEME, Json.encodeToString(MusicInfo.serializer(), this), null)
+    return buildOnlineMediaItem(this, uri.toString()).withOnlineSong(this)
+}
+
+internal fun MediaItem.forWatchNetwork(): MediaItem {
+    val uri = localConfiguration?.uri ?: return this
+    if (uri.scheme != "http") return this
+    val host = uri.host ?: return this
+    if (NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted(host)) return this
+    return buildUpon().setUri(uri.buildUpon().scheme("https").build()).build()
+}
+
+internal fun buildOnlineMediaItem(song: MusicInfo, resolvedUrl: String): MediaItem {
+    val artwork = onlineCoverUrl(song.meta.picUrl)?.let(Uri::parse)
+    return MediaItem.Builder()
+        .setMediaId(song.id)
+        .setUri(Uri.parse(resolvedUrl))
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(song.name)
+                .setArtist(song.singer)
+                .setAlbumTitle(song.meta.albumName)
+                .apply { if (artwork != null) setArtworkUri(artwork) }
+                .build(),
+        )
+        .build()
+}
+
+@Singleton
+internal class WearStreamResolver @Inject constructor(
+    private val userApiController: WearUserApiController,
+    private val syncController: WearSyncController,
+    private val settingsController: WearSettingsController,
+) {
+    suspend fun resolveSong(song: MusicInfo): WearResolveUrlResult {
+        val quality = settingsController.uiState.value.playQuality
+        if (song.isLocal) return userApiController.resolvePlayableItem(song, quality)
+        // A phone-generated stream URL may only work on the phone's network.
+        val local = try {
+            withTimeoutOrNull(30_000L) { userApiController.resolvePlayableItem(song, quality) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (local is WearResolveUrlResult.Resolved) return local
+        val proxy = withTimeoutOrNull(8_000L) { syncController.tryProxyResolveUrl(song, quality) }
+        val url = proxy?.url
+        if (proxy?.ok == true && !url.isNullOrBlank() && Uri.parse(url).scheme in setOf("http", "https")) {
+            val actual = proxy.resolvedSong ?: song
+            return WearResolveUrlResult.Resolved(buildOnlineMediaItem(actual, url), actual, actual.source != song.source)
+        }
+        return local ?: WearResolveUrlResult.Failed("No playable stream")
+    }
+}
+
+// Media3 opens progressive sources on its loader thread. Retain the URL for range
+// requests on this source only, so long queues never need eager stream lookup.
+@androidx.annotation.OptIn(UnstableApi::class)
+internal class WearQueueResolver(
+    private val resolveSong: suspend (MusicInfo) -> WearResolveUrlResult,
+) : ResolvingDataSource.Resolver {
+    private var previous: Pair<Uri, Uri>? = null
+
+    override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
+        val uri = dataSpec.uri
+        if (uri.scheme != QUEUE_SCHEME) return dataSpec
+        previous?.takeIf { it.first == uri }?.let { return dataSpec.withUri(it.second) }
+        try {
+            val song = Json.decodeFromString(MusicInfo.serializer(), uri.schemeSpecificPart!!)
+            val result = runBlocking { withTimeoutOrNull(45_000L) { resolveSong(song) } }
+            val url = (result as? WearResolveUrlResult.Resolved)?.mediaItem
+                ?.forWatchNetwork()?.localConfiguration?.uri ?: throw IOException("No playable stream")
+            previous = uri to url
+            return dataSpec.withUri(url)
+        } catch (e: Exception) {
+            throw IOException("Could not resolve queued track", e)
+        }
+    }
+}

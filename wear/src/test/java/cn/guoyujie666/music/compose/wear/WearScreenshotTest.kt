@@ -1068,7 +1068,6 @@ class WearScreenshotTest {
         langId = null,
         cacheLimitMb = 250,
         cacheUsageBytes = 42_600_000L,
-        versionName = "0.2.1",
     )
 
     @Test
@@ -1136,7 +1135,7 @@ class WearScreenshotTest {
     @Test
     fun p4_09_settingsAbout() = captureWear("p4_09_settings_about") {
         cn.guoyujie666.music.compose.wear.settings.WearAboutScreen(
-            versionName = "0.2.1",
+            versionName = "2.0.1",
             onCheckUpdates = {},
         )
     }
@@ -1144,8 +1143,8 @@ class WearScreenshotTest {
     @Test
     fun p4_10_wearUpdate() = captureWear("p4_10_wear_update") {
         cn.guoyujie666.music.compose.wear.settings.WearUpdateScreen {
-            cn.guoyujie666.music.compose.wear.settings.WearUpdate.Available(
-                version = "0.3.0",
+            cn.guoyujie666.music.compose.core.update.ReleaseUpdate.Available(
+                version = "2.0.2",
                 notes = "评论回复支持查看配图。\n修复图片预览时无法侧滑返回的问题。",
                 downloadUrl = "https://example.com/LX-Wear-universal.apk",
             )
