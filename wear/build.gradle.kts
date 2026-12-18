@@ -23,7 +23,8 @@ android {
 
     defaultConfig {
         applicationId = "cn.guoyujie666.music.compose.wear"
-        minSdk = 30
+        // Horologist, Wear Tiles and ProtoLayout require API 26.
+        minSdk = 26
         targetSdk = 35
         versionCode = providers.gradleProperty("lxVersionCode").get().toInt()
         versionName = providers.gradleProperty("lxVersionName").get()

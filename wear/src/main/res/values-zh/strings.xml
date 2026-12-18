@@ -84,7 +84,7 @@
     <string name="file_picker_roots">存储位置</string>
     <string name="file_picker_up">返回上级</string>
     <string name="file_picker_empty">当前目录为空</string>
-    <string name="file_picker_all_files_needed">需授权完整存储访问</string>
+    <string name="file_picker_all_files_needed">需授权共享存储访问</string>
     <string name="file_picker_grant_access">前往授权</string>
     <string name="file_picker_select_dir">选择此目录</string>
     <string name="file_picker_selected">已选：%1$s</string>

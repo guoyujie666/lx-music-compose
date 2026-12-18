@@ -56,7 +56,7 @@ internal sealed interface WearLocalLibraryState {
     data class Loaded(val tracks: List<WearLocalTrack>) : WearLocalLibraryState
 }
 
-internal fun wearAudioReadPermission(sdk: Int): String = if (sdk >= Build.VERSION_CODES.TIRAMISU) {
+internal fun wearAudioReadPermission(): String = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
     Manifest.permission.READ_MEDIA_AUDIO
 } else {
     Manifest.permission.READ_EXTERNAL_STORAGE
@@ -89,18 +89,29 @@ internal fun groupLocalTracks(
 
 internal suspend fun readWearLocalMusic(resolver: ContentResolver): List<WearLocalTrack> = withContext(Dispatchers.IO) {
     val table = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+    // Before Q, DATA points to the file itself and MediaStore has no pending rows.
+    @Suppress("DEPRECATION")
+    val pathColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        MediaStore.Audio.Media.RELATIVE_PATH
+    } else {
+        MediaStore.Audio.Media.DATA
+    }
+    val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.IS_PENDING} = 0"
+    } else {
+        "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+    }
     val columns = arrayOf(
         MediaStore.Audio.Media._ID,
         MediaStore.Audio.Media.TITLE,
         MediaStore.Audio.Media.ARTIST,
         MediaStore.Audio.Media.DISPLAY_NAME,
         MediaStore.Audio.Media.ALBUM,
-        MediaStore.Audio.Media.RELATIVE_PATH,
+        pathColumn,
         MediaStore.Audio.Media.DURATION,
     )
     val cursor = resolver.query(
-        table, columns,
-        "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.IS_PENDING} = 0",
+        table, columns, selection,
         null, "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC, ${MediaStore.Audio.Media._ID} ASC",
     ) ?: throw IOException("MediaStore returned no cursor")
     cursor.use {
@@ -110,7 +121,10 @@ internal suspend fun readWearLocalMusic(resolver: ContentResolver): List<WearLoc
                     ?: continue
                 val artist = cleanMediaText(cursor.getString(2)).orEmpty()
                 val album = cleanMediaText(cursor.getString(4)).orEmpty()
-                val folder = extractFolderName(cursor.getString(5))
+                val path = cursor.getString(5)
+                val folder = extractFolderName(
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) path else path?.substringBeforeLast('/', ""),
+                )
                 val duration = cursor.getLong(6).coerceAtLeast(0L)
                 val uri = ContentUris.withAppendedId(table, cursor.getLong(0))
                 val uriStr = uri.toString()

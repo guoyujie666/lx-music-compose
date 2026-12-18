@@ -467,6 +467,8 @@ internal fun WearMusicApp(
     storageRoots: List<WearStorageRoot> = emptyList(),
     hasAllFilesAccess: Boolean = false,
     onRequestAllFilesAccess: () -> Unit = {},
+    canWriteSharedFiles: Boolean = hasAllFilesAccess,
+    onRequestSharedWrite: () -> Unit = onRequestAllFilesAccess,
     onFilePicked: (WearFileEntry) -> Unit = {},
     timeSource: TimeSource? = null,
 ) {
@@ -876,11 +878,11 @@ internal fun WearMusicApp(
                     }
                     WearFilePickerScreen(
                         roots = storageRoots,
-                        hasAllFilesAccess = hasAllFilesAccess,
+                        hasAllFilesAccess = if (isExport) canWriteSharedFiles else hasAllFilesAccess,
                         filter = filter,
                         mode = mode,
                         initialDirectory = initialDir,
-                        onRequestAllFilesAccess = onRequestAllFilesAccess,
+                        onRequestAllFilesAccess = if (isExport) onRequestSharedWrite else onRequestAllFilesAccess,
                         onFileSelected = { entry ->
                             when (key.purpose) {
                                 FILE_PICKER_IMPORT_BACKUP -> {

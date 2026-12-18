@@ -1,5 +1,6 @@
 package cn.guoyujie666.music.compose.wear
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -70,6 +71,7 @@ class WearActivity : ComponentActivity() {
     private var library by mutableStateOf<WearLocalLibraryState>(WearLocalLibraryState.PermissionRequired)
     private var storageRoots by mutableStateOf<List<WearStorageRoot>>(emptyList())
     private var hasAllFilesAccess by mutableStateOf(false)
+    private var canWriteSharedFiles by mutableStateOf(false)
     private var lastBackupResult by mutableStateOf<WearBackupActionResult?>(null)
     private var onlineSongs by mutableStateOf<Map<String, MusicInfo>>(emptyMap())
     private var sourceSwitchOrigin by mutableStateOf<MusicInfo?>(null)
@@ -81,9 +83,10 @@ class WearActivity : ComponentActivity() {
     private var libraryLoad: Job? = null
     private var onlinePlayJob: Job? = null
     private var sourceSwitchJob: Job? = null
-    private val audioPermission = wearAudioReadPermission(Build.VERSION.SDK_INT)
+    private val audioPermission = wearAudioReadPermission()
 
-    private val requestAudio = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+    private val requestStoragePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        refreshStorageAccess()
         refreshLibrary()
     }
 
@@ -338,7 +341,7 @@ class WearActivity : ComponentActivity() {
                 onPlaybackAction = player::dispatch,
                 localLibrary = library,
                 onRefreshLibrary = ::refreshLibrary,
-                onRequestLibraryAccess = { requestAudio.launch(audioPermission) },
+                onRequestLibraryAccess = { requestStoragePermission.launch(audioPermission) },
                 onPlayLocalTracks = { tracks, index, shuffle ->
                     index in tracks.indices && player.playItems(tracks.map(WearLocalTrack::toMediaItem), index, shuffle)
                 },
@@ -354,7 +357,9 @@ class WearActivity : ComponentActivity() {
                 lastBackupResult = lastBackupResult,
                 storageRoots = storageRoots,
                 hasAllFilesAccess = hasAllFilesAccess,
-                onRequestAllFilesAccess = ::launchAllFilesAccessSettings,
+                canWriteSharedFiles = canWriteSharedFiles,
+                onRequestSharedWrite = { launchAllFilesAccessSettings(write = true) },
+                onRequestAllFilesAccess = { launchAllFilesAccessSettings() },
             )
         }
     }
@@ -494,11 +499,15 @@ class WearActivity : ComponentActivity() {
 
     private fun refreshStorageAccess() {
         hasAllFilesAccess = fileRepository.hasAllFilesAccess()
+        canWriteSharedFiles = fileRepository.hasAllFilesAccess(write = true)
         storageRoots = fileRepository.roots()
     }
 
-    private fun launchAllFilesAccessSettings() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+    private fun launchAllFilesAccessSettings(write: Boolean = false) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            requestStoragePermission.launch(if (write) Manifest.permission.WRITE_EXTERNAL_STORAGE else audioPermission)
+            return
+        }
         val pkgUri = Uri.fromParts("package", packageName, null)
         val intents = listOf(
             Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkgUri),

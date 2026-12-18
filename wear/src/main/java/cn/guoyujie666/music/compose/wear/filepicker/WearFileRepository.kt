@@ -1,6 +1,8 @@
 package cn.guoyujie666.music.compose.wear.filepicker
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import java.io.File
@@ -33,8 +35,11 @@ internal data class WearFileEntry(
 
 internal class WearFileRepository(private val context: Context) {
 
-    fun hasAllFilesAccess(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+    fun hasAllFilesAccess(write: Boolean = false): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return Environment.isExternalStorageManager()
+        val permission = if (write) Manifest.permission.WRITE_EXTERNAL_STORAGE else Manifest.permission.READ_EXTERNAL_STORAGE
+        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    }
 
     fun ensureAppSubdir(name: String): File {
         val base = context.getExternalFilesDir(null) ?: context.filesDir

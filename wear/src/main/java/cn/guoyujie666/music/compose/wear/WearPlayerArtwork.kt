@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.CancellationSignal
 import android.util.LruCache
 import android.util.Size
@@ -161,12 +162,16 @@ internal suspend fun loadWearArtworkJpeg(context: Context, key: String, size: In
 
 private fun loadLocalCover(context: Context, uri: Uri, targetSize: Int): Bitmap? {
     val embedded = runCatching {
-        MediaMetadataRetriever().use { retriever ->
+        val retriever = MediaMetadataRetriever()
+        try {
             retriever.setDataSource(context, uri)
             retriever.embeddedPicture
+        } finally {
+            retriever.release()
         }
     }.getOrNull()
     if (embedded != null) decodeSmallCover(embedded, targetSize)?.let { return it }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
     return runCatching {
         context.contentResolver.loadThumbnail(uri, Size(targetSize, targetSize), CancellationSignal())
     }.getOrNull()?.let { bitmap ->

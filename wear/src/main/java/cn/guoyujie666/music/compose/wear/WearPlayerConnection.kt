@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -87,7 +88,7 @@ internal class WearPlayerConnection(private val context: Context) {
                     playback.update { it.copy(error = WearPlaybackError.SessionUnavailable) }
                 }
             }
-        }, context.mainExecutor)
+        }, ContextCompat.getMainExecutor(context))
     }
 
     fun disconnect() {

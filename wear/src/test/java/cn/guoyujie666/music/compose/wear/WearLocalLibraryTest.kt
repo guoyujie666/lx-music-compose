@@ -1,8 +1,14 @@
 package cn.guoyujie666.music.compose.wear
 
 import android.Manifest
+import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
+import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DataSpec
 import androidx.test.core.app.ApplicationProvider
@@ -10,20 +16,77 @@ import cn.guoyujie666.music.compose.core.model.KnownSources
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaLocal
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
+import cn.guoyujie666.music.compose.wear.filepicker.WearFileRepository
 import cn.guoyujie666.music.compose.wear.library.trialSongsAfterPlay
 import cn.guoyujie666.music.compose.wear.userapi.WearResolveUrlResult
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
 
 @RunWith(RobolectricTestRunner::class)
 class WearLocalLibraryTest {
-    @Test fun selectsTheAudioPermissionForTheRunningWearVersion() {
-        assertEquals(Manifest.permission.READ_EXTERNAL_STORAGE, wearAudioReadPermission(30))
-        assertEquals(Manifest.permission.READ_EXTERNAL_STORAGE, wearAudioReadPermission(32))
-        assertEquals(Manifest.permission.READ_MEDIA_AUDIO, wearAudioReadPermission(33))
-        assertEquals(Manifest.permission.READ_MEDIA_AUDIO, wearAudioReadPermission(37))
+    @Test
+    @Config(sdk = [26, 29])
+    fun usesTheLegacyReadPermissionOnOlderWatches() {
+        assertEquals(Manifest.permission.READ_EXTERNAL_STORAGE, wearAudioReadPermission())
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun usesTheAudioPermissionOnModernWatches() {
+        assertEquals(Manifest.permission.READ_MEDIA_AUDIO, wearAudioReadPermission())
+    }
+
+    @Test
+    @Config(sdk = [26, 29])
+    fun queriesOnlyAvailableColumnsAndKeepsTheFolderName() = runBlocking {
+        val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
+        val legacy = Build.VERSION.SDK_INT < 29
+        val path = if (legacy) "/storage/emulated/0/Music/Running/track.mp3" else "Music/Running/"
+        ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, object : ContentProvider() {
+            override fun onCreate() = true
+            override fun getType(uri: Uri): String? = null
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?,
+            ): MatrixCursor {
+                assertEquals(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, uri)
+                assertEquals(if (legacy) "_data" else "relative_path", requireNotNull(projection)[5])
+                assertEquals(!legacy, requireNotNull(selection).contains("is_pending"))
+                return MatrixCursor(projection).apply {
+                    addRow(arrayOf<Any>(42L, "Track", "Artist", "track.mp3", "Album", path, 1234L))
+                }
+            }
+        })
+        val track = readWearLocalMusic(resolver).single()
+        assertEquals("Running", track.folder)
+        assertEquals(1234L, track.durationMs)
+    }
+
+    @Test
+    @Config(sdk = [26])
+    fun sharedFileExportsNeedWriteAccessButMusicOnlyNeedsReadAccess() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val repository = WearFileRepository(app)
+        shadowOf(app).denyPermissions(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        assertEquals(false, repository.hasAllFilesAccess())
+        shadowOf(app).grantPermissions(Manifest.permission.READ_EXTERNAL_STORAGE)
+        assertEquals(true, repository.hasAllFilesAccess())
+        assertEquals(false, repository.hasAllFilesAccess(write = true))
+        shadowOf(app).grantPermissions(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        assertEquals(true, repository.hasAllFilesAccess(write = true))
     }
 
     @Test fun extractsLeafFolderNameFromRelativePath() {

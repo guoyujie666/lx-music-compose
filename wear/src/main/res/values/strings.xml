@@ -86,7 +86,7 @@
     <string name="file_picker_roots">Storage</string>
     <string name="file_picker_up">Parent folder</string>
     <string name="file_picker_empty">Empty folder</string>
-    <string name="file_picker_all_files_needed">All-files access required</string>
+    <string name="file_picker_all_files_needed">Storage access required</string>
     <string name="file_picker_grant_access">Grant storage access</string>
     <string name="file_picker_select_dir">Use this folder</string>
     <string name="file_picker_selected">Selected: %1$s</string>
@@ -344,7 +344,7 @@
     <string name="setting_cache_clear">Clear cache</string>
     <string name="setting_cache_clear_confirm">Clear %1$s of playback cache?</string>
     <string name="setting_downloads_usage">Offline audio</string>
-    <string name="setting_storage_permission">All-files access</string>
+    <string name="setting_storage_permission">Shared storage access</string>
     <string name="setting_permission_granted">Granted</string>
     <string name="setting_permission_limited">App folder only</string>
 
