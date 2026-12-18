@@ -46,6 +46,16 @@ class WearLyricTimingTest {
         assertEquals(5_100L, WearLyricAnchor(5_000L, 0L, 0.5f, 5_100L).positionAt(500L, null))
     }
 
+    @Test fun remoteLyricsAdvanceBetweenPollsButStopWhenPausedOrDisconnected() {
+        val playing = WearLyricAnchor(10_000L, 900L, 1.5f, 0L, remote = true)
+        assertEquals(12_250L, playing.positionAt(2_400L, null))
+        assertEquals(13_000L, playing.positionAt(2_900L, null))
+        assertEquals(13_750L, playing.positionAt(30_000L, null))
+        val paused = WearLyricAnchor(1_000L, 900L, 0f, 0L, remote = true)
+        assertEquals(1_000L, paused.positionAt(2_900L, null))
+        assertEquals(850L, paused.positionAt(2_900L, 850L))
+    }
+
     @Test fun fadeUsesSignedElapsedTimeAndRewindsWithoutAnimationLag() {
         val word = LyricWord("a", startTime = 100L, duration = 200L)
         assertEquals(0f, word.wearFadeAt(1_099L, 1_000L), 0f)

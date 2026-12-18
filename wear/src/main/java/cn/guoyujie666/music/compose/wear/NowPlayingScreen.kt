@@ -2,11 +2,15 @@
 
 package cn.guoyujie666.music.compose.wear
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -19,25 +23,29 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.Text
 import com.google.android.horologist.audio.ui.material3.components.actions.SettingsButton
 import com.google.android.horologist.audio.ui.material3.components.actions.SettingsButtonDefaults
 import com.google.android.horologist.audio.ui.material3.components.actions.VolumeButton
 import com.google.android.horologist.media.ui.material3.components.animated.AnimatedMediaControlButtons
-import com.google.android.horologist.media.ui.material3.components.animated.AnimatedMediaInfoDisplay
 import com.google.android.horologist.media.ui.material3.components.animated.AnimatedSeekToNextButton
 import com.google.android.horologist.media.ui.material3.components.animated.AnimatedSeekToPreviousButton
+import com.google.android.horologist.media.ui.material3.components.display.LoadingMediaDisplay
 import com.google.android.horologist.media.ui.material3.components.display.MessageMediaDisplay
 import com.google.android.horologist.media.ui.material3.components.display.NothingPlayingDisplay
 import com.google.android.horologist.media.ui.material3.screens.player.PlayerScreen as HorologistPlayerScreen
-import com.google.android.horologist.media.ui.state.model.MediaUiModel
 import com.google.android.horologist.media.ui.state.model.TrackPositionUiModel
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -63,15 +71,6 @@ internal fun NowPlayingScreen(
             TrackPositionUiModel.Hidden
         }
     }
-    val mediaModel = remember(playback.currentMediaId, playback.currentTrack) {
-        playback.currentTrack?.let { track ->
-            MediaUiModel.Ready(
-                id = playback.currentMediaId ?: track.title,
-                title = track.title,
-                subtitle = track.artist,
-            )
-        }
-    }
     val enabled = playback.currentTrack != null && onPlaybackAction != null
 
     MaterialTheme(colorScheme = appearance.colors) {
@@ -88,11 +87,9 @@ internal fun NowPlayingScreen(
                     }
                     when {
                         errorMessage != null -> MessageMediaDisplay(message = errorMessage)
-                        mediaModel != null -> AnimatedMediaInfoDisplay(
-                            media = mediaModel,
-                            loading = playback.isBuffering,
-                        )
-                        else -> NothingPlayingDisplay()
+                        playback.currentTrack == null -> NothingPlayingDisplay()
+                        playback.isBuffering -> LoadingMediaDisplay()
+                        else -> PlayingTrackInfo(playback.currentTrack)
                     }
                 },
                 controlButtons = {
@@ -137,6 +134,30 @@ internal fun NowPlayingScreen(
                     WearPlayerBackdrop(appearance, Modifier.matchParentSize())
                 },
             )
+        }
+    }
+}
+
+@Composable
+private fun PlayingTrackInfo(track: WearTrack) {
+    val density = LocalDensity.current
+    // Keep the same two line slots as the loading display, including at large font scales.
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1f))) {
+        AnimatedContent(track.title to track.artist, label = "playingTrack") { (title, artist) ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.fillMaxWidth(0.67f).height(20.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        title, modifier = Modifier.scrollLongTitle(), maxLines = 1,
+                        style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Box(Modifier.fillMaxWidth(0.73f).height(18.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
         }
     }
 }

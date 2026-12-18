@@ -70,7 +70,8 @@ data class PlaybackProgress(
     val progress: Float = 0f,
     val nowPlayTimeStr: String = "00:00",
     val maxPlayTimeStr: String = "00:00",
-    val buffered: Float = 0f   // buffer progress 0.0 - 1.0
+    val buffered: Float = 0f,  // buffer progress 0.0 - 1.0
+    val seekRevision: Long = 0L, // A seek can finish between frames, even at the last sampled time.
 )
 
 // === Player Status ===

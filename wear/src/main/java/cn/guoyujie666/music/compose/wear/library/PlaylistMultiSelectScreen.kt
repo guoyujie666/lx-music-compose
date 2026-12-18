@@ -43,6 +43,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.scrollLongTitle
 import cn.guoyujie666.music.compose.wear.WearEdgeButton
 
 @Composable
@@ -138,7 +139,7 @@ internal fun PlaylistMultiSelectScreen(
                         .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
-                    label = { Text(song.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(song.name, modifier = Modifier.scrollLongTitle(), maxLines = 1) },
                     secondaryLabel = song.singer.takeIf(String::isNotBlank)?.let { artist ->
                         { Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     },

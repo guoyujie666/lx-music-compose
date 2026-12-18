@@ -64,7 +64,7 @@ class WearSyncProtocolAndLanTest {
 
         val handler = object : WearSyncServerHandler {
             override fun deviceName(): String = "TestPhone"
-            override fun currentPlaybackState(): RemotePlaybackState = state
+            override suspend fun currentPlaybackState(): RemotePlaybackState = state
             override suspend fun handleCommand(command: RemoteControlCommand): RemotePlaybackState {
                 state = when (command.action) {
                     RemoteControlCommand.ACTION_TOGGLE_PLAY -> state.copy(isPlaying = !state.isPlaying)

@@ -42,7 +42,18 @@ internal class WearPlayerConnection(private val context: Context) {
         }
     }
 
+    private var seekRevision = 0L
     private val playerListener = object : Player.Listener {
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                seekRevision++
+            }
+        }
+
         override fun onEvents(player: Player, events: Player.Events) = refresh()
     }
 
@@ -248,6 +259,7 @@ internal class WearPlayerConnection(private val context: Context) {
             isBuffering = buffering,
             playbackErrorCode = player.playerError?.errorCode,
             positionMs = player.currentPosition.coerceAtLeast(0L),
+            seekRevision = seekRevision,
             durationMs = player.duration.coerceAtLeast(0L),
             canSkipPrevious = player.hasPreviousMediaItem(),
             canSkipNext = player.hasNextMediaItem(),

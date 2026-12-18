@@ -12,7 +12,6 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.TextLayoutResult
@@ -35,7 +34,6 @@ internal fun WearWordLyricLine(
     dimColor: Color,
     activeColor: Color,
     style: String,
-    glow: Shadow,
 ) {
     val words = line.words.orEmpty()
     val text = remember(words) { words.joinToString("") { it.text }.ifEmpty { line.text } }
@@ -89,19 +87,19 @@ internal fun WearWordLyricLine(
                         } else if (sweep) {
                             if (remaining > 0f) clipPath(part.path) {
                                 clipRect(bounds.left, bounds.top, bounds.left + remaining, bounds.bottom) {
-                                    drawText(layout, color = activeColor, shadow = glow)
+                                    drawText(layout, color = activeColor)
                                 }
                             }
                             break
                         } else {
                             clipPath(part.path) {
-                                drawText(layout, color = activeColor, alpha = fraction, shadow = glow)
+                                drawText(layout, color = activeColor, alpha = fraction)
                             }
                         }
                     }
                 }
                 if (!completed.isEmpty) {
-                    clipPath(completed) { drawText(layout, color = activeColor, shadow = glow) }
+                    clipPath(completed) { drawText(layout, color = activeColor) }
                 }
             }
         },

@@ -70,6 +70,7 @@ class PlayerControllerTest {
     private lateinit var aggregate: AggregateSearch
     private lateinit var controller: PlayerController
     private var loadedRequestId: Long? = null
+    private var seekAdjusted: ((Long, Long) -> Unit)? = null
     private var position = 0L
     private var detectedDuration = 0L
     private var elapsedRealtimeOffset = 0L
@@ -134,6 +135,7 @@ class PlayerControllerTest {
         every { manager.currentPosition } answers { position }
         every { manager.duration } answers { detectedDuration }
         every { manager.onCompletion = any() } answers { completion = firstArg() }
+        every { manager.onSeekAdjusted = any() } answers { seekAdjusted = firstArg() }
         every { manager.onPlaybackPaused = any() } answers { playbackPaused = firstArg() }
         every { manager.onPlayerError = any() } answers { playerError = firstArg() }
         every { manager.onDurationReady = any() } answers { durationReady = firstArg() }
@@ -355,6 +357,26 @@ class PlayerControllerTest {
         assertEquals(0L, controller.lyricPlaybackPosition())
         controller.seekTo(42_000L)
         assertEquals(42_000L, controller.lyricPlaybackPosition())
+    }
+
+    @Test
+    fun pausedSeekAndDecoderAdjustmentResetLyricsEvenBetweenProgressTicks() = regression {
+        createController()
+        controller.playInList("main", listOf(a, b), 0)
+        runCurrent()
+        controller.pause()
+        controller.seekTo(42_000L)
+        val first = controller.progress.value
+        controller.seekTo(42_000L)
+        assertEquals(first.seekRevision + 1L, controller.progress.value.seekRevision)
+        position = 41_920L
+        seekAdjusted!!.invoke(loads.single().requestId, position)
+        assertEquals(position, controller.progress.value.nowPlayTime)
+        assertEquals(position, controller.lyricPlaybackPosition())
+        controller.seekTo(500L)
+        seekAdjusted!!.invoke(loads.single().requestId - 1, 5_000L)
+        assertEquals(500L, controller.progress.value.nowPlayTime)
+        assertEquals(500L, controller.lyricPlaybackPosition())
     }
 
     @Test

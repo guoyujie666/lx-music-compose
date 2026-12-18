@@ -302,6 +302,10 @@ class PlayerController @Inject constructor(
                 }
             }
         }
+        exoPlayerManager.onSeekAdjusted = { requestId, position ->
+            // A paused player has no progress poll to correct a seek adjusted by the decoder.
+            if (requestId == playbackRequestId) publishSeek(position)
+        }
         exoPlayerManager.onDurationReady = { requestId, dur ->
             if (requestId == playbackRequestId) {
                 _progress.update { it.copy(maxPlayTime = dur, maxPlayTimeStr = formatTime(dur)) }
@@ -651,6 +655,12 @@ class PlayerController @Inject constructor(
         } catch (_: Exception) {}
     }
 
+    /** The play intent can remain true while loading or buffering. */
+    fun lyricPlaybackSpeed(): Float =
+        if (exoPlayerManager.currentRequestId == playbackRequestId && exoPlayerManager.isPlaying) {
+            playbackRate.value
+        } else 0f
+
     /** Main-thread, on-demand lyric clock; does not increase progress-bar emissions. */
     fun lyricPlaybackPosition(): Long =
         if (exoPlayerManager.currentRequestId == playbackRequestId) {
@@ -671,13 +681,20 @@ class PlayerController @Inject constructor(
         } else {
             pendingSeek = PendingSeek(music.source, music.id, position)
         }
-        val maxTime = _progress.value.maxPlayTime
-        _progress.update { it.copy(
-            nowPlayTime = position,
-            progress = if (maxTime > 0) (position.toFloat() / maxTime).coerceIn(0f, 1f) else 0f,
-            nowPlayTimeStr = formatTime(position)
-        )}
+        publishSeek(if (pendingSeek == null) exoPlayerManager.currentPosition else position)
         savePlayState(force = true)
+    }
+
+    private fun publishSeek(positionMs: Long) {
+        val position = positionMs.coerceAtLeast(0L)
+        _progress.update { current ->
+            current.copy(
+                nowPlayTime = position,
+                progress = if (current.maxPlayTime > 0) (position.toFloat() / current.maxPlayTime).coerceIn(0f, 1f) else 0f,
+                nowPlayTimeStr = formatTime(position),
+                seekRevision = current.seekRevision + 1,
+            )
+        }
     }
 
     fun setVolume(vol: Float) {

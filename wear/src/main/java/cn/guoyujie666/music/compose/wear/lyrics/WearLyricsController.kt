@@ -41,7 +41,6 @@ internal data class WearLyricsSettings(
     val tapToSeek: Boolean = true,
     val fontSize: WearLyricFontSize = WearLyricFontSize.Medium,
     val highlightStyle: String = LyricWordHighlightStyles.FADE,
-    val glow: Boolean = true,
     val focusBlur: Boolean = true,
 )
 
@@ -69,7 +68,6 @@ internal class WearLyricsController @Inject constructor(
         highlightStyle = if (prefs.getString("style", null) == LyricWordHighlightStyles.SWEEP) {
             LyricWordHighlightStyles.SWEEP
         } else LyricWordHighlightStyles.FADE,
-        glow = prefs.getBoolean("glow", true),
         focusBlur = prefs.getBoolean("focusBlur", true),
         showTranslation = prefs.getBoolean("translation", true),
         showRomaji = prefs.getBoolean("romaji", false),
@@ -123,7 +121,6 @@ internal class WearLyricsController @Inject constructor(
         prefs.edit()
             .putBoolean("wordHighlight", settings.wordHighlight)
             .putString("style", settings.highlightStyle)
-            .putBoolean("glow", settings.glow)
             .putBoolean("focusBlur", settings.focusBlur)
             .putBoolean("translation", settings.showTranslation)
             .putBoolean("romaji", settings.showRomaji)

@@ -1,8 +1,5 @@
 package cn.guoyujie666.music.compose.ui.playdetail.components
 
-import android.graphics.Bitmap
-import android.graphics.BlurMaskFilter
-import android.graphics.Paint
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -13,23 +10,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -56,7 +43,6 @@ internal fun WordLyricLine(
     fontWeight: FontWeight,
     dimColor: Color,
     activeColor: Color,
-    glow: Shadow?,
     textAlign: TextAlign
 ) {
     val words = line.words.orEmpty()
@@ -90,20 +76,12 @@ internal fun WordLyricLine(
             val layout = textLayout
             val highlights = layout?.let { prepareHighlights(it, words) }.orEmpty()
             val completedMask = Path()
-            val halo = if (glow != null && glow.blurRadius > 0f && layout != null && highlights.isNotEmpty()) {
-                WordLyricHalo(this, layout, glow)
-            } else null
             onDrawWithContent {
                 if (layout == null || highlights.isEmpty()) {
                     drawContent()
                     return@onDrawWithContent
                 }
                 val elapsed = currentTime() - line.timeMs
-                if (halo != null) translate(halo.shift.x, halo.shift.y) {
-                    drawHighlights(highlights, completedMask, elapsed, highlightStyle) { alpha ->
-                        halo.draw(this, alpha)
-                    }
-                }
                 drawContent()
                 drawHighlights(highlights, completedMask, elapsed, highlightStyle) { alpha ->
                     drawText(layout, color = activeColor.copy(alpha = activeColor.alpha * alpha), shadow = Shadow.None)
@@ -159,49 +137,6 @@ private inline fun DrawScope.drawHighlights(
         }
     }
     if (!completedMask.isEmpty) clipPath(completedMask) { draw(1f) }
-}
-
-/** Rasterize and blur once per layout. Playback only changes the clip and opacity. */
-private class WordLyricHalo(scope: androidx.compose.ui.draw.CacheDrawScope, layout: TextLayoutResult, glow: Shadow) {
-    private val tint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { color = glow.color.toArgb() }
-    private val fullAlpha = tint.alpha
-    private val destination = android.graphics.RectF()
-    val shift = glow.offset - Offset(0f, glow.blurRadius * 0.6f)
-    private val blurred: Bitmap
-
-    init {
-        val rasterScale = 0.5f
-        val mask = Bitmap.createBitmap(
-            ((layout.size.width + 1) / 2).coerceAtLeast(1),
-            ((layout.size.height + 1) / 2).coerceAtLeast(1), Bitmap.Config.ALPHA_8,
-        )
-        val upperInk = Path().apply {
-            repeat(layout.lineCount) { index ->
-                val top = layout.getLineTop(index)
-                val baseline = layout.getLineBaseline(index)
-                addRect(Rect(0f, top, layout.size.width.toFloat(), top + (baseline - top) * 0.77f))
-            }
-        }
-        val rasterSize = Size(mask.width.toFloat(), mask.height.toFloat())
-        CanvasDrawScope().draw(scope, scope.layoutDirection, Canvas(mask.asImageBitmap()), rasterSize) {
-            scale(rasterScale, rasterScale, pivot = Offset.Zero) {
-                clipPath(upperInk) { drawText(layout, color = Color.White, shadow = Shadow.None) }
-            }
-        }
-        val blur = Paint().apply {
-            maskFilter = BlurMaskFilter(glow.blurRadius * rasterScale, BlurMaskFilter.Blur.NORMAL)
-        }
-        val offset = IntArray(2)
-        blurred = mask.extractAlpha(blur, offset)
-        val left = offset[0] / rasterScale
-        val top = offset[1] / rasterScale
-        destination.set(left, top, left + blurred.width / rasterScale, top + blurred.height / rasterScale)
-    }
-
-    fun draw(scope: DrawScope, alpha: Float) {
-        tint.alpha = (fullAlpha * alpha).toInt()
-        scope.drawIntoCanvas { it.nativeCanvas.drawBitmap(blurred, null, destination, tint) }
-    }
 }
 
 private data class HighlightFragment(val path: Path, val bounds: Rect)

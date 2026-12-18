@@ -7,15 +7,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.filters.SdkSuppress
+import cn.guoyujie666.music.compose.core.lyric.LyricLine
 import cn.guoyujie666.music.compose.core.model.PlaybackProgress
 import cn.guoyujie666.music.compose.ui.i18n.Strings
 import kotlin.math.abs
@@ -26,6 +34,42 @@ import org.junit.Test
 
 class PlaybackControlsUiTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun tapsOnSeekBarCenterLyricsInBothDirectionsWithoutDragging() {
+        val lines = List(120) { LyricLine(timeMs = 1_000L * it, text = "Line $it") }
+        val scrub = mutableStateOf<Float?>(null)
+        var progress by mutableStateOf(PlaybackProgress(maxPlayTime = 120_000))
+        compose.setContent {
+            MaterialTheme {
+                Column {
+                    LyricView(
+                        lines, currentTime = progress.nowPlayTime, seekRevision = progress.seekRevision,
+                        positionProvider = { progress.nowPlayTime }, holdPlayback = scrub.value != null,
+                        modifier = Modifier.weight(1f).testTag("lyrics"),
+                    )
+                    PlaybackSeekBar(
+                        progress, isPlaying = false, scrubFraction = scrub,
+                        onSeek = { position ->
+                            progress = progress.copy(
+                                nowPlayTime = position, progress = position / 120_000f,
+                                seekRevision = progress.seekRevision + 1,
+                            )
+                        },
+                    )
+                }
+            }
+        }
+        for (fraction in listOf(0.8f, 0.15f)) {
+            compose.onNodeWithContentDescription(Strings.get("playback_position")).performTouchInput {
+                click(Offset(width * fraction, center.y))
+            }
+            val line = compose.runOnIdle { progress.nowPlayTime / 1_000 }
+            assertTrue(abs(line - fraction * 120) < 5)
+            val bounds = compose.onNodeWithTag("lyrics").fetchSemanticsNode().boundsInRoot
+            val row = compose.onNodeWithText("Line $line").fetchSemanticsNode().boundsInRoot
+            assertEquals(bounds.center.y, row.center.y, 2f)
+        }
+    }
 
     @Test fun transportActionsRemainAvailableAndSeekWorksWhenPaused() {
         var playing by mutableStateOf(false)

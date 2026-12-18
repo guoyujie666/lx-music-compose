@@ -317,6 +317,7 @@ private fun PlayerLyrics(
     LyricView(
         lyrics = lines,
         currentTime = progress.nowPlayTime,
+        seekRevision = progress.seekRevision,
         holdPlayback = timedLyrics && dragging,
         scrubTimeMs = if (timedLyrics) null else scrubFraction.value?.let { seekPositionMs(it, progress.maxPlayTime) },
         lyricFontSize = fontSize.sp,

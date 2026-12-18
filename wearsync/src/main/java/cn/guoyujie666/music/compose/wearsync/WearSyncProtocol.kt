@@ -36,6 +36,7 @@ data class RemoteTrackSnapshot(
     val artist: String = "",
     val artworkUri: String? = null,
     val source: String = "",
+    val lyricId: String = "",
 )
 
 @Serializable
@@ -49,6 +50,7 @@ data class RemotePlaybackState(
     val isLoved: Boolean = false,
     val queuePreview: List<RemoteTrackSnapshot> = emptyList(),
     val updatedAtMs: Long = 0L,
+    val playbackSpeed: Float = 1f,
 )
 
 @Serializable

@@ -9,6 +9,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +51,13 @@ import androidx.wear.compose.material3.Text
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+
+internal fun Modifier.scrollLongTitle(): Modifier = basicMarquee(
+    iterations = Int.MAX_VALUE,
+    initialDelayMillis = 1_200,
+    repeatDelayMillis = 1_800,
+    velocity = 28.dp,
+)
 
 private val TrackRowContentPadding = PaddingValues(start = 8.dp, top = 6.dp, end = 14.dp, bottom = 6.dp)
 private val TrackCoverShape = RoundedCornerShape(10.dp)
@@ -104,6 +112,7 @@ internal fun WearTrackRow(
         label = {
             Text(
                 text = track.title,
+                modifier = Modifier.scrollLongTitle(),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 fontWeight = if (isCurrent) FontWeight.SemiBold else null,

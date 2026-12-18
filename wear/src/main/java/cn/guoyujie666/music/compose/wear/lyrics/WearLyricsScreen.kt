@@ -33,7 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -52,6 +51,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.wear.compose.foundation.ScrollInfoProvider
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
@@ -139,19 +139,13 @@ private fun WearLyricsContent(
         return
     }
 
-    val listState = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
-    val clock = remember(playback.currentTrack.mediaId, lyricsState.songId, lines) {
-        mutableLongStateOf(playback.positionMs)
+    val clock = remember(playback.currentTrack.mediaId, lyricsState.songId, lines, playback.seekRevision) {
+        mutableLongStateOf(if (isVisible) positionProvider?.invoke() ?: playback.positionMs else playback.positionMs)
     }
     // LrcParser already includes the file offset in line.timeMs, including seek targets.
     val isTimed = lyricsState.isTimed
     val density = LocalDensity.current
-    val primary = MaterialTheme.colorScheme.primary
-    val activeShadow = remember(density, primary, settings.glow) {
-        if (settings.glow) Shadow(primary.copy(alpha = 0.8f), blurRadius = with(density) { 4.dp.toPx() })
-        else Shadow.None
-    }
     val focusEffects = remember(density, settings.focusBlur) {
         WearLyricFocus.entries.map { tier ->
             if (settings.focusBlur && Build.VERSION.SDK_INT >= 31 && tier.blurDp > 0f) {
@@ -163,21 +157,28 @@ private fun WearLyricsContent(
     val activeLineIndex by remember(clock, lines, isTimed) {
         derivedStateOf { if (isTimed) LyricHighlightTiming.lineIndexAt(lines, clock.longValue) else -1 }
     }
+    // Discard old flings and saved offsets when switching timed lyrics or seeking.
+    val listState = if (isTimed) {
+        remember(clock) { TransformingLazyColumnState(initialAnchorItemIndex = activeLineIndex) }
+    } else rememberTransformingLazyColumnState()
     val hasActiveWords = settings.wordHighlight && !lines.getOrNull(activeLineIndex)?.words.isNullOrEmpty()
     val latestProvider by rememberUpdatedState(positionProvider)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val anchor = remember(clock, playback.positionMs, playback.isPlaying, playback.playbackSpeed, playback.durationMs) {
-        WearLyricAnchor(playback.positionMs, SystemClock.elapsedRealtime(), playback.playbackSpeed, playback.durationMs)
+    val sampleTime = playback.remoteSampleTimeMs
+    val advancing = playback.isPlaying && !playback.isBuffering && playback.playbackSpeed > 0f
+    val anchor = remember(clock, playback.positionMs, advancing, playback.playbackSpeed, playback.durationMs, sampleTime) {
+        WearLyricAnchor(
+            playback.positionMs, sampleTime ?: SystemClock.elapsedRealtime(),
+            if (advancing) playback.playbackSpeed else 0f, playback.durationMs, remote = sampleTime != null,
+        )
     }
-    LaunchedEffect(clock, anchor, playback.isPlaying, isVisible, lifecycle, hasActiveWords) {
+    LaunchedEffect(clock, anchor, isTimed, isVisible, lifecycle, hasActiveWords) {
         if (!isVisible || !isTimed) return@LaunchedEffect
-        if (!playback.isPlaying) {
-            clock.longValue = anchor.positionMs
-            return@LaunchedEffect
-        }
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // Refresh even when paused, including on return from the background after a seek.
             while (isActive) {
                 clock.longValue = anchor.positionAt(SystemClock.elapsedRealtime(), latestProvider?.invoke())
+                if (!advancing) break
                 delay(if (hasActiveWords) 34L else 100L)
             }
         }
@@ -290,7 +291,6 @@ private fun WearLyricsContent(
                             line = line,
                             isActive = isActive,
                             isSung = LyricHighlightTiming.isSungLine(index, activeLineIndex, settings.wordHighlight),
-                            glow = if (isActive && !browsing) activeShadow else Shadow.None,
                             clock = clock,
                             settings = settings,
                             onTap = if (isTimed && settings.tapToSeek && onPlaybackAction != null) {
@@ -317,7 +317,6 @@ private fun WearLyricLineItem(
     line: LyricLine,
     isActive: Boolean,
     isSung: Boolean,
-    glow: Shadow,
     clock: LongState,
     settings: WearLyricsSettings,
     onTap: (() -> Unit)?,
@@ -349,12 +348,11 @@ private fun WearLyricLineItem(
                 dimColor = inactiveColor,
                 activeColor = activeColor,
                 style = settings.highlightStyle,
-                glow = glow,
             )
         } else {
             Text(
                 text = line.text,
-                style = MaterialTheme.typography.bodyMedium.copy(shadow = glow),
+                style = MaterialTheme.typography.bodyMedium,
                 fontSize = settings.fontSize.mainSp.sp,
                 lineHeight = (settings.fontSize.mainSp + 4f).sp,
                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
@@ -438,17 +436,6 @@ internal fun WearLyricsSettingsScreen(
                         label = { Text(stringResource(label), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     )
                 }
-            }
-            item {
-                SwitchButton(
-                    checked = settings.glow,
-                    onCheckedChange = { value -> onUpdateSettings { it.copy(glow = value) } },
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    label = { Text(stringResource(R.string.lyrics_glow)) },
-                )
             }
             item {
                 SwitchButton(

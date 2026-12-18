@@ -272,6 +272,8 @@ internal data class WearPlaybackState(
     val sleepTimerFinishTrack: Boolean = false,
     val isBuffering: Boolean = false,
     val playbackErrorCode: Int? = null,
+    val remoteSampleTimeMs: Long? = null,
+    val seekRevision: Long = 0L,
 ) {
     val progress: Float?
         get() = durationMs.takeIf { currentTrack != null && it > 0L }?.let {
@@ -547,7 +549,7 @@ internal fun WearMusicApp(
         val activeAction = onPlaybackAction.takeIf { playback.isReady }
         val isPhoneRemote = phase5State.sync.target == PlaybackTarget.Phone
         val displayPlayback = if (isPhoneRemote) {
-            phase5State.sync.remotePlayback.toWearPlaybackState()
+            phase5State.sync.remotePlayback.toWearPlaybackState(phase5State.sync.remoteSampleTimeMs)
         } else {
             playback
         }

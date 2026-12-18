@@ -1,9 +1,12 @@
 package cn.guoyujie666.music.compose.wear.sync
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
+import cn.guoyujie666.music.compose.core.model.KnownSources
 import cn.guoyujie666.music.compose.core.model.ListIds
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.core.songlist.SongListManager
 import cn.guoyujie666.music.compose.core.userapi.UserApiManager
@@ -23,6 +26,7 @@ import cn.guoyujie666.music.compose.wearsync.ProxyUrlRequest
 import cn.guoyujie666.music.compose.wearsync.ProxyUrlResponse
 import cn.guoyujie666.music.compose.wearsync.RemoteControlCommand
 import cn.guoyujie666.music.compose.wearsync.RemotePlaybackState
+import cn.guoyujie666.music.compose.wearsync.RemoteTrackSnapshot
 import cn.guoyujie666.music.compose.wearsync.SyncBundlePayload
 import cn.guoyujie666.music.compose.wearsync.SyncMergeStrategy
 import cn.guoyujie666.music.compose.wearsync.SyncPlaylistMeta
@@ -65,6 +69,7 @@ internal data class WearSyncUiState(
     val transferProgress: Float? = null,
     val statusMessage: String? = null,
     val remotePlayback: RemotePlaybackState = RemotePlaybackState(),
+    val remoteSampleTimeMs: Long? = null,
     val phoneOfflineCatalog: List<OfflineTrackDescriptor> = emptyList(),
     val isLoadingOfflineCatalog: Boolean = false,
 ) {
@@ -85,7 +90,22 @@ internal fun parseHostPort(raw: String, defaultPort: Int = WearSyncCodec.DEFAULT
     }
 }
 
-internal fun RemotePlaybackState.toWearPlaybackState(): WearPlaybackState {
+internal const val REMOTE_POLL_MS = 2_000L
+
+internal fun RemoteTrackSnapshot.lyricSong(): MusicInfo? {
+    // A phone-local file is not accessible through a watch-local URI.
+    if (source.isBlank() || source == KnownSources.LOCAL || mediaId.isBlank()) return null
+    val id = lyricId.ifBlank { mediaId.removePrefix("${source}_") }
+    return MusicInfo(mediaId, title, artist, source, meta = MusicInfoMetaOnline(id, "", artworkUri))
+}
+
+internal fun WearSyncUiState.withRemotePlayback(remote: RemotePlaybackState, receivedAtMs: Long): WearSyncUiState {
+    // An older poll can finish after a seek command. Compare phone timestamps only with each other.
+    if (remote.updatedAtMs > 0 && remote.updatedAtMs < remotePlayback.updatedAtMs) return this
+    return copy(remotePlayback = remote, remoteSampleTimeMs = receivedAtMs)
+}
+
+internal fun RemotePlaybackState.toWearPlaybackState(sampleTimeMs: Long? = null): WearPlaybackState {
     val track = currentTrack?.let {
         WearTrack(
             title = it.title,
@@ -102,6 +122,8 @@ internal fun RemotePlaybackState.toWearPlaybackState(): WearPlaybackState {
         currentQueueIndex = if (track != null) 0 else null,
         isPlaying = isPlaying,
         positionMs = positionMs,
+        playbackSpeed = playbackSpeed.coerceIn(0f, 2f),
+        remoteSampleTimeMs = sampleTimeMs,
         durationMs = durationMs,
         canSkipPrevious = track != null,
         canSkipNext = track != null,
@@ -151,7 +173,7 @@ internal class WearSyncController @Inject constructor(
 
     private fun WearSyncUiState.disconnected() = copy(
         activeChannel = null, connectedDeviceName = null, statusMessage = null,
-        remotePlayback = RemotePlaybackState(), phoneOfflineCatalog = emptyList(),
+        remotePlayback = RemotePlaybackState(), remoteSampleTimeMs = null, phoneOfflineCatalog = emptyList(),
     )
 
     private var remotePollJob: Job? = null
@@ -282,7 +304,7 @@ internal class WearSyncController @Inject constructor(
         scope.launch {
             val transport = resolveTransport() ?: return@launch
             transport.sendCommand(command).onSuccess { remote ->
-                _uiState.update { if (it.activeChannel == transport.kind) it.copy(remotePlayback = remote) else it }
+                _uiState.update { if (it.activeChannel == transport.kind) it.withRemotePlayback(remote, SystemClock.elapsedRealtime()) else it }
             }
         }
     }
@@ -294,7 +316,7 @@ internal class WearSyncController @Inject constructor(
             transport.sendCommand(
                 RemoteControlCommand(RemoteControlCommand.ACTION_SET_VOLUME, intArg = clamped),
             ).onSuccess { remote ->
-                _uiState.update { it.copy(remotePlayback = remote) }
+                _uiState.update { it.withRemotePlayback(remote, SystemClock.elapsedRealtime()) }
             }
         }
     }
@@ -431,7 +453,7 @@ internal class WearSyncController @Inject constructor(
         remotePollJob = scope.launch {
             while (isActive && _uiState.value.target == PlaybackTarget.Phone) {
                 refreshRemoteStateNow()
-                delay(2_000L)
+                delay(REMOTE_POLL_MS)
             }
         }
     }
@@ -445,7 +467,7 @@ internal class WearSyncController @Inject constructor(
         val transport = resolveTransport() ?: return
         val peer = _uiState.value
         transport.fetchRemoteState().onSuccess { remote ->
-            _uiState.update { if (it.samePeer(peer) && it.activeChannel == transport.kind) it.copy(remotePlayback = remote) else it }
+            _uiState.update { if (it.samePeer(peer) && it.activeChannel == transport.kind) it.withRemotePlayback(remote, SystemClock.elapsedRealtime()) else it }
         }.onFailure {
             Log.d(TAG, "Remote state poll failed: ${it.javaClass.simpleName}")
             _uiState.update { state ->

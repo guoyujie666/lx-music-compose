@@ -47,6 +47,7 @@ import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearTrackCover
+import cn.guoyujie666.music.compose.wear.scrollLongTitle
 import cn.guoyujie666.music.compose.wear.wearSourceName
 
 @Composable
@@ -97,8 +98,8 @@ internal fun SongDetailScreen(
                         text = song.name,
                         style = MaterialTheme.typography.titleSmall,
                         textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.scrollLongTitle(),
+                        maxLines = 1,
                     )
                     Text(
                         text = stringResource(R.string.song_meta_artist, song.singer.ifBlank { unknown }),

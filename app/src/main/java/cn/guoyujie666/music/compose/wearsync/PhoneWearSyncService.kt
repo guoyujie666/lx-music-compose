@@ -157,13 +157,17 @@ class PhoneWearSyncManager @Inject constructor(
 
     override fun deviceName(): String = Build.MODEL?.takeIf(String::isNotBlank) ?: "LX Music Phone"
 
-    override fun currentPlaybackState(): RemotePlaybackState {
+    override suspend fun currentPlaybackState(): RemotePlaybackState = withContext(Dispatchers.Main.immediate) {
+        val songId = playerController.currentMusicInfo.value?.musicInfo?.id
+        val loved = songId != null && withContext(Dispatchers.IO) {
+            songListManager.containsSong(ListIds.LOVE, songId)
+        }
+        // Read the track and Media3 clock together after the playlist lookup.
         val current = playerController.currentMusicInfo.value?.musicInfo
         val progress = playerController.progress.value
         val artwork = playerController.albumArt.value
             ?: (current?.meta as? MusicInfoMetaOnline)?.picUrl
-        val isLoved = current?.let { songListManager.containsSong(ListIds.LOVE, it.id) } ?: false
-        return RemotePlaybackState(
+        RemotePlaybackState(
             currentTrack = current?.let {
                 RemoteTrackSnapshot(
                     mediaId = it.id,
@@ -171,13 +175,17 @@ class PhoneWearSyncManager @Inject constructor(
                     artist = it.singer,
                     artworkUri = artwork,
                     source = it.source,
+                    lyricId = (it.meta as? MusicInfoMetaOnline)?.let { meta ->
+                        meta.extra["hash"] ?: meta.extra["copyrightId"] ?: meta.songId
+                    }.orEmpty(),
                 )
             },
             isPlaying = playerController.isPlaying.value,
-            positionMs = progress.nowPlayTime,
+            positionMs = playerController.lyricPlaybackPosition(),
+            playbackSpeed = playerController.lyricPlaybackSpeed(),
             durationMs = progress.maxPlayTime,
             volumePercent = (playerController.volume.value * 100f).roundToInt().coerceIn(0, 100),
-            isLoved = isLoved,
+            isLoved = loved && current?.id == songId,
             updatedAtMs = System.currentTimeMillis(),
         )
     }

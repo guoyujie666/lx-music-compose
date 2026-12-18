@@ -34,7 +34,7 @@ interface WearPeerTransport {
 interface WearSyncServerHandler {
     fun deviceName(): String
 
-    fun currentPlaybackState(): RemotePlaybackState
+    suspend fun currentPlaybackState(): RemotePlaybackState
 
     suspend fun handleCommand(command: RemoteControlCommand): RemotePlaybackState
 

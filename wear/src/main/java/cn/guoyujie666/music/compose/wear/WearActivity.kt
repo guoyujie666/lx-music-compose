@@ -40,6 +40,7 @@ import cn.guoyujie666.music.compose.wear.library.toPlayableMediaItem
 import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsController
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
 import cn.guoyujie666.music.compose.wear.sync.WearSyncController
+import cn.guoyujie666.music.compose.wear.sync.lyricSong
 import cn.guoyujie666.music.compose.wear.system.LxWearTileService
 import cn.guoyujie666.music.compose.wear.userapi.WearResolveUrlResult
 import cn.guoyujie666.music.compose.wear.userapi.WearUserApiController
@@ -112,7 +113,12 @@ class WearActivity : ComponentActivity() {
             val settingsState by settingsController.uiState.collectAsStateWithLifecycle()
             val syncState by syncController.uiState.collectAsStateWithLifecycle()
 
-            LaunchedEffect(playback.currentMediaId, playback.currentTrack, knownOnlineSongs, playlistState, library) {
+            val remoteTrack = syncState.remotePlayback.currentTrack
+            LaunchedEffect(syncState.target, remoteTrack, playback.currentMediaId, playback.currentTrack, knownOnlineSongs, playlistState, library) {
+                if (syncState.target == PlaybackTarget.Phone) {
+                    lyricsController.loadForSong(remoteTrack?.lyricSong())
+                    return@LaunchedEffect
+                }
                 val current = playback.currentTrack
                 if (current == null) {
                     lyricsController.loadForSong(null)

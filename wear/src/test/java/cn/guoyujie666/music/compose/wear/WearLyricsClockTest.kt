@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,6 +44,34 @@ class WearLyricsClockTest {
     @Test
     @Config(qualifiers = "w227dp-h227dp-round-xhdpi")
     fun roundClockStaysVisibleAcrossLines() = checkAutoScroll()
+
+    @Test
+    @Config(qualifiers = "w192dp-h240dp-notround-xhdpi")
+    fun pausedLivePositionWinsAfterForwardAndBackwardSeeks() {
+        val playback = mutableStateOf(WearPlaybackState(currentTrack = WearTrack("Song", "Artist")))
+        var actual = 12_000L
+        val lyrics = WearLyricsUiState(
+            parsed = LrcParser().parse((10..50).joinToString("\n") { "[00:$it.00]Line $it" }),
+        )
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            WearMusicScaffold(isWatch = true) {
+                WearLyricsScreen(playback.value, lyrics, onPlaybackAction = null, positionProvider = { actual })
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        for (line in listOf(43, 15)) {
+            compose.runOnIdle {
+                actual = line * 1_000L
+                playback.value = playback.value.copy(seekRevision = playback.value.seekRevision + 1)
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            }
+            compose.mainClock.advanceTimeBy(800)
+            val center = compose.onRoot().fetchSemanticsNode().boundsInRoot.center.y
+            val row = compose.onNodeWithText("Line $line").fetchSemanticsNode().boundsInRoot
+            assertEquals(center, row.center.y, 3f)
+        }
+    }
 
     private fun checkAutoScroll() {
         var position = 20_000L

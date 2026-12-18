@@ -5,11 +5,11 @@ import kotlin.math.roundToLong
 
 internal enum class LyricFocusTier(val blurDp: Float, val opacity: Float) {
     CURRENT(0f, 1f),
-    NEIGHBOR(0.55f, 0.94f),
-    NEAR(1.35f, 0.84f),
-    SOFT(2.9f, 0.71f),
-    DISTANT(5.2f, 0.56f),
-    PERIPHERY(7.2f, 0.44f)
+    NEIGHBOR(1f, 0.94f),
+    NEAR(2.25f, 0.84f),
+    SOFT(4.25f, 0.71f),
+    DISTANT(6.5f, 0.56f),
+    PERIPHERY(9f, 0.44f)
 }
 
 /** The same tiers on both sides keep long lines and translations in the same focus band. */

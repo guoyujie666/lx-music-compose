@@ -39,6 +39,7 @@ import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearEdgeButton
+import cn.guoyujie666.music.compose.wear.scrollLongTitle
 import cn.guoyujie666.music.compose.wear.wearSourceName
 
 @Composable
@@ -156,7 +157,7 @@ internal fun PlaylistDuplicatesScreen(
                             .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
                             .transformedHeight(this, spec),
                         transformation = SurfaceTransformation(spec),
-                        label = { Text(entry.song.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = { Text(entry.song.name, modifier = Modifier.scrollLongTitle(), maxLines = 1) },
                         secondaryLabel = { Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     )
                 }

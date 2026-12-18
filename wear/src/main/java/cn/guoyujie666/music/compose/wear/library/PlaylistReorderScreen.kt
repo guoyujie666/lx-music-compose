@@ -47,6 +47,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.scrollLongTitle
 import cn.guoyujie666.music.compose.wear.WearEdgeButton
 
 @Composable
@@ -198,8 +199,8 @@ internal fun PlaylistReorderScreen(
                     label = {
                         Text(
                             text = song.name,
+                            modifier = Modifier.scrollLongTitle(),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             fontWeight = if (isSelected) FontWeight.SemiBold else null,
                         )
                     },

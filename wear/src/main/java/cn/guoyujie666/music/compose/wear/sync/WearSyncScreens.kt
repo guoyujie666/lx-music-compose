@@ -52,6 +52,7 @@ import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearEdgeButton
 import cn.guoyujie666.music.compose.wear.download.formatStorageBytes
+import cn.guoyujie666.music.compose.wear.scrollLongTitle
 import cn.guoyujie666.music.compose.wear.library.WearTextInputDialog
 import cn.guoyujie666.music.compose.wearsync.DiscoveredLanPeer
 import cn.guoyujie666.music.compose.wearsync.OfflineTrackDescriptor
@@ -483,7 +484,7 @@ internal fun WearOfflinePullScreen(
                                 .transformedHeight(this, spec),
                             transformation = SurfaceTransformation(spec),
                             icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                            label = { Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            label = { Text(item.title, modifier = Modifier.scrollLongTitle(), maxLines = 1) },
                             secondaryLabel = {
                                 Text(
                                     listOf(item.artist, formatStorageBytes(item.sizeBytes))

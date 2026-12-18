@@ -26,7 +26,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,9 +55,7 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
@@ -91,23 +88,26 @@ fun LyricView(
     modifier: Modifier = Modifier,
     scrubTimeMs: Long? = null,
     holdPlayback: Boolean = false,
+    seekRevision: Long = 0L,
 ) {
     val scrubbing = scrubTimeMs != null || holdPlayback
     // The player remains the source of truth. A word-timed drag holds this clock until release.
-    val clock = remember(lyrics) { mutableLongStateOf(positionProvider?.invoke() ?: currentTime) }
+    // A quick tap may never compose the dragging state. Drop any old preview and
+    // in-flight centering animation when the player commits a new position.
+    val clock = remember(lyrics, seekRevision) { mutableLongStateOf(positionProvider?.invoke() ?: currentTime) }
     val latestScrub = rememberUpdatedState(scrubTimeMs)
     val lyricTime = remember(clock) { { latestScrub.value ?: clock.longValue } }
     val activeLineIndex by remember(lyrics, lyricTime) {
         derivedStateOf { LyricHighlightTiming.lineIndexAt(lyrics, lyricTime()) }
     }
     // Never restore a stale pager scroll offset: first layout starts on the playing line.
-    val listState = remember(lyrics) { LazyListState(firstVisibleItemIndex = activeLineIndex) }
-    var browsing by remember(lyrics, isVisible, scrubbing) { mutableStateOf(false) }
+    val listState = remember(clock) { LazyListState(firstVisibleItemIndex = activeLineIndex) }
+    var browsing by remember(listState, isVisible, scrubbing) { mutableStateOf(false) }
     val listIsDragged by listState.interactionSource.collectIsDraggedAsState()
     val manualScroll = isVisible && !scrubbing && (listIsDragged || browsing)
     val previewVisible = allowSeek && manualScroll
     val density = LocalDensity.current
-    val preview = remember(lyrics) {
+    val preview = remember(listState) {
         derivedStateOf {
             val layout = listState.layoutInfo
             val y = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
@@ -169,7 +169,7 @@ fun LyricView(
         }
     }
 
-    LaunchedEffect(isVisible, lyrics, scrubbing) {
+    LaunchedEffect(isVisible, listState, scrubbing) {
         if (isVisible && !scrubbing) {
             listState.interactionSource.interactions.collect { interaction ->
                 if (interaction is DragInteraction.Start) browsing = true
@@ -178,7 +178,7 @@ fun LyricView(
     }
     // A new drag or fling restarts the delay. Playback line changes must not reset it.
     val listIsScrolling = browsing && listState.isScrollInProgress
-    LaunchedEffect(browsing, listIsDragged, listIsScrolling, lyrics, isVisible, scrubbing) {
+    LaunchedEffect(browsing, listIsDragged, listIsScrolling, listState, isVisible, scrubbing) {
         if (browsing && !listIsDragged && !listIsScrolling) {
             delay(3_000L)
             clock.longValue = latestPositionProvider.value?.invoke() ?: latestCurrentTime.value
@@ -197,7 +197,7 @@ fun LyricView(
         return
     }
 
-    // Reuse five blur effects and a single active-line shadow across lyric rows.
+    // Reuse the blur effects across lyric rows.
     val focusEffects = remember(density) {
         LyricFocusTier.entries.map { tier ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && tier.blurDp > 0f) {
@@ -208,11 +208,6 @@ fun LyricView(
     }
     val colors = MaterialTheme.colorScheme
     val activeColor = colors.onSurface
-    val glowColor = colors.primary.copy(alpha = if (colors.surface.luminance() < 0.5f) 0.74f else 0.40f)
-    val glow = remember(density, glowColor) {
-        Shadow(color = glowColor, blurRadius = with(density) { 7.dp.toPx() })
-    }
-
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
@@ -280,8 +275,6 @@ fun LyricView(
 
                 val tier = lyricFocusTier(index, focusIndex, browsing = readingManually)
                 val wordTimed = showWordHighlight && !line.words.isNullOrEmpty()
-                val textStyle = LocalTextStyle.current
-                val lyricStyle = if (isActive && !wordTimed) textStyle.copy(shadow = glow) else textStyle
                 val focusModifier = if (tier == LyricFocusTier.CURRENT) Modifier else Modifier.graphicsLayer {
                     alpha = tier.opacity
                     renderEffect = focusEffects[tier.ordinal]
@@ -295,7 +288,6 @@ fun LyricView(
                             fontSize = fontSize, fontWeight = fontWeight,
                             dimColor = colors.onSurfaceVariant,
                             activeColor = activeColor,
-                            glow = if (isActive) glow else null,
                             textAlign = when (roleArrangement) {
                                 Arrangement.Start -> TextAlign.Start
                                 Arrangement.End -> TextAlign.End
@@ -305,7 +297,7 @@ fun LyricView(
                     } else {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = roleArrangement) {
                             Text(text = line.text, fontSize = fontSize, fontWeight = fontWeight,
-                                color = roleColor, style = lyricStyle)
+                                color = roleColor)
                         }
                     }
                     if (showTranslation && line.translation != null)
@@ -315,7 +307,6 @@ fun LyricView(
                             color = transColor,
                             textAlign = textAlign,
                             modifier = Modifier.fillMaxWidth(),
-                            style = if (translationHighlighted) lyricStyle else textStyle,
                         )
                     if (showRomaji && line.romaji != null)
                         Text(line.romaji!!, fontSize = transFontSize, color = romaColor, textAlign = textAlign, modifier = Modifier.fillMaxWidth())

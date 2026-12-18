@@ -57,6 +57,7 @@ import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearTrackRow
+import cn.guoyujie666.music.compose.wear.scrollLongTitle
 import cn.guoyujie666.music.compose.wear.library.WearConfirmDialog
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -216,8 +217,7 @@ internal fun WearDownloadScreen(
                                     text = task.song.name,
                                     style = MaterialTheme.typography.titleSmall,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).scrollLongTitle(),
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.Close,

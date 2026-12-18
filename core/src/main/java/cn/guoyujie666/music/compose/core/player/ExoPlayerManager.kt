@@ -99,6 +99,7 @@ class ExoPlayerManager @Inject constructor(
     var onPlayerError: ((Long, String) -> Unit)? = null
     var onDurationReady: ((Long, Long) -> Unit)? = null
     var onCompletion: ((Long) -> Unit)? = null
+    internal var onSeekAdjusted: ((Long, Long) -> Unit)? = null
     internal var onPlaybackPaused: ((Long) -> Unit)? = null
 
     var currentRequestId: Long? = null
@@ -373,6 +374,16 @@ class ExoPlayerManager @Inject constructor(
                 if (state == Player.STATE_ENDED && !completionNotified) {
                     completionNotified = true
                     onCompletion?.invoke(requestId)
+                }
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                if (isCurrent() && reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                    onSeekAdjusted?.invoke(requestId, newPosition.positionMs)
                 }
             }
 
