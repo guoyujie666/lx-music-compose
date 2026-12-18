@@ -1,6 +1,8 @@
 package cn.guoyujie666.music.compose.wear.discover
 
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
@@ -61,7 +64,6 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.rememberRevealState
-import cn.guoyujie666.music.compose.core.model.KnownSources
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.music.LeaderboardItem
 import cn.guoyujie666.music.compose.core.music.SongListItem
@@ -70,8 +72,8 @@ import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearTrackCover
 import cn.guoyujie666.music.compose.wear.WearTrackRow
 import cn.guoyujie666.music.compose.wear.library.WearTextInputDialog
-import cn.guoyujie666.music.compose.wear.library.sourceLabelRes
 import cn.guoyujie666.music.compose.wear.library.toWearTrack
+import cn.guoyujie666.music.compose.wear.wearSourceName
 import kotlinx.coroutines.launch
 
 @Composable
@@ -166,6 +168,8 @@ internal fun WearSearchScreen(
     currentMediaId: String?,
     isPlaying: Boolean,
     onSearch: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    fetchSuggestions: suspend (String, String) -> List<String>,
     onLoadMore: () -> Unit,
     onSwitchTab: (WearSearchTab) -> Unit,
     onCycleSource: () -> Unit,
@@ -179,12 +183,6 @@ internal fun WearSearchScreen(
     val spec = rememberTransformationSpec()
     val scope = rememberCoroutineScope()
     var showInputDialog by remember { mutableStateOf(false) }
-
-    val sourceLabel = if (uiState.source == KnownSources.ALL) {
-        stringResource(R.string.source_all)
-    } else {
-        stringResource(sourceLabelRes(uiState.source))
-    }
 
     ScreenScaffold(
         modifier = Modifier.testTag("wear-search"),
@@ -207,26 +205,39 @@ internal fun WearSearchScreen(
                 ) { Text(stringResource(R.string.search_title)) }
             }
             item {
-                FilledTonalButton(
-                    onClick = { showInputDialog = true },
+                Row(
                     modifier = Modifier.fillMaxWidth()
                         .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
                         .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                        iconColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    label = {
-                        Text(
-                            uiState.query.ifBlank { stringResource(R.string.search_hint) },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                )
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilledTonalButton(
+                        onClick = { showInputDialog = true },
+                        modifier = Modifier.weight(1f),
+                        transformation = SurfaceTransformation(spec),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            iconColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        label = {
+                            Text(
+                                uiState.query.ifBlank { stringResource(R.string.search_hint) },
+                                modifier = Modifier.basicMarquee(),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                    if (uiState.query.isNotBlank()) {
+                        FilledTonalIconButton(onClick = onClearSearch, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.search_clear_query))
+                        }
+                    }
+                }
             }
             item {
                 Row(
@@ -255,7 +266,15 @@ internal fun WearSearchScreen(
                         onClick = onCycleSource,
                         modifier = Modifier.weight(1f),
                         transformation = SurfaceTransformation(spec),
-                        label = { Text(sourceLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        label = {
+                            Text(
+                                wearSourceName(uiState.source),
+                                modifier = Modifier.fillMaxWidth().basicMarquee(),
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                            )
+                        },
                     )
                 }
             }
@@ -400,17 +419,17 @@ internal fun WearSearchScreen(
         }
     }
 
-    WearTextInputDialog(
-        visible = showInputDialog,
-        title = stringResource(R.string.search_title),
-        placeholder = stringResource(R.string.search_hint),
-        initialText = uiState.query,
-        onDismiss = { showInputDialog = false },
-        onConfirm = { q ->
-            showInputDialog = false
-            onSearch(q)
-        },
-    )
+    if (showInputDialog) {
+        WearSearchInputDialog(
+            uiState = uiState,
+            fetchSuggestions = fetchSuggestions,
+            onDismiss = { showInputDialog = false },
+            onSearch = { keyword ->
+                showInputDialog = false
+                onSearch(keyword)
+            },
+        )
+    }
 }
 
 @Composable
@@ -463,8 +482,8 @@ internal fun WearSongListPlazaScreen(
                         icon = { Icon(Icons.Rounded.Public, contentDescription = null) },
                         label = {
                             Text(
-                                stringResource(sourceLabelRes(uiState.source)),
-                                maxLines = 1,
+                                wearSourceName(uiState.source),
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         },
@@ -631,11 +650,20 @@ internal fun WearOnlinePlaylistScreen(
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                 ) {
-                    Text(
-                        uiState.info.name.ifBlank { uiState.listId },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            uiState.info.name.ifBlank { uiState.listId },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            wearSourceName(uiState.source),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             item {
@@ -767,7 +795,7 @@ internal fun WearLeaderboardScreen(
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     icon = { Icon(Icons.Rounded.Public, contentDescription = null) },
-                    label = { Text(stringResource(sourceLabelRes(uiState.source)), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(wearSourceName(uiState.source), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                 )
             }
             if (uiState.isLoadingBoards) {

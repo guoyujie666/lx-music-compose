@@ -33,8 +33,6 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.EdgeButton
-import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
@@ -49,6 +47,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.WearEdgeButton
 
 @Composable
 internal fun PlaylistReorderScreen(
@@ -99,9 +98,8 @@ internal fun PlaylistReorderScreen(
         scrollState = state,
         scrollIndicator = { CaptureAwareScrollIndicator(state) },
         edgeButton = {
-            EdgeButton(
+            WearEdgeButton(
                 onClick = { onSaveOrder(workingSongs) },
-                buttonSize = EdgeButtonSize.Medium,
             ) {
                 Text(stringResource(R.string.reorder_save), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

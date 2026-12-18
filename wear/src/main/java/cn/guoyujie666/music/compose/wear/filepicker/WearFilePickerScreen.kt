@@ -26,8 +26,6 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.EdgeButton
-import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
@@ -40,6 +38,7 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.WearEdgeButton
 import java.io.File
 
 @Composable
@@ -217,12 +216,11 @@ internal fun WearFilePickerScreen(
             scrollState = listState,
             scrollIndicator = { CaptureAwareScrollIndicator(listState) },
             edgeButton = {
-                EdgeButton(
+                WearEdgeButton(
                     onClick = {
                         if (showSelectDirEdge) currentDir?.let(onDirectorySelected)
                         else onRequestAllFilesAccess()
                     },
-                    buttonSize = EdgeButtonSize.Medium,
                 ) {
                     Text(
                         stringResource(

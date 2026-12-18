@@ -31,7 +31,6 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.AlertDialog
-import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.FilledTonalButton
@@ -53,11 +52,12 @@ import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.UserApiInfo
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.WearEdgeButton
 import cn.guoyujie666.music.compose.wear.WearTrackRow
 import cn.guoyujie666.music.compose.wear.library.WearConfirmDialog
 import cn.guoyujie666.music.compose.wear.library.WearTextInputDialog
-import cn.guoyujie666.music.compose.wear.library.sourceLabelRes
 import cn.guoyujie666.music.compose.wear.library.toWearTrack
+import cn.guoyujie666.music.compose.wear.wearSourceName
 import kotlinx.coroutines.launch
 
 @Composable
@@ -277,7 +277,7 @@ internal fun WearUserApiScreen(
                 Text(alert.log, textAlign = TextAlign.Center)
             },
             edgeButton = {
-                AlertDialogDefaults.EdgeButton(onClick = onDismissUpdateAlert) {
+                WearEdgeButton(onClick = onDismissUpdateAlert) {
                     Text(stringResource(R.string.action_done), maxLines = 1)
                 }
             },
@@ -317,7 +317,7 @@ internal fun SourceSwitchScreen(
             }
             item {
                 Text(
-                    text = "${originSong.name} · ${stringResource(sourceLabelRes(originSong.source))}",
+                    text = "${originSong.name} · ${wearSourceName(originSong.source)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -367,7 +367,7 @@ internal fun SourceSwitchScreen(
                 }
                 else -> {
                     items(alternatives, key = { "${it.source}_${it.id}" }) { alt ->
-                        val sourceTag = stringResource(sourceLabelRes(alt.source))
+                        val sourceTag = wearSourceName(alt.source)
                         val trackWithSource = alt.toWearTrack().copy(
                             artist = listOf(sourceTag, alt.singer).filter { it.isNotBlank() }.joinToString(" · "),
                         )

@@ -17,12 +17,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.wear.compose.material3.TimeSource
 import cn.guoyujie666.music.compose.core.player.SleepTimerState
+import cn.guoyujie666.music.compose.wear.discover.WearSearchInputDialog
+import cn.guoyujie666.music.compose.wear.discover.WearSearchUiState
 import cn.guoyujie666.music.compose.wear.filepicker.WearFileEntry
 import cn.guoyujie666.music.compose.wear.filepicker.WearFileFilter
 import cn.guoyujie666.music.compose.wear.filepicker.WearFilePickerMode
@@ -118,12 +121,17 @@ class WearScreenshotTest {
         return bmp.asImageBitmap()
     }
 
-    private fun captureWear(name: String, content: @Composable () -> Unit) {
+    private fun captureWear(
+        name: String,
+        sourceNameType: String = "alias",
+        content: @Composable () -> Unit,
+    ) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             CompositionLocalProvider(LocalWearArtworkOverride provides { uri -> uri?.let(sampleArtworks::get) }) {
-                Box(Modifier.fillMaxSize().clip(CircleShape)) {
-                    WearMusicScaffold(isWatch = true, timeSource = fixedTimeSource) {
+                val screen = if (LocalConfiguration.current.isScreenRound) Modifier.clip(CircleShape) else Modifier
+                Box(Modifier.fillMaxSize().then(screen)) {
+                    WearMusicScaffold(isWatch = true, timeSource = fixedTimeSource, sourceNameType = sourceNameType) {
                         content()
                     }
                 }
@@ -162,6 +170,42 @@ class WearScreenshotTest {
             onOpenMore = {},
             onOpenVolume = {},
             initialPage = 1,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w192dp-h240dp-notround-xhdpi")
+    fun squareLyricsPager() = captureWear("square_lyrics_pager") {
+        val parsed = cn.guoyujie666.music.compose.core.lyric.LrcParser().parse(
+            lrc = """
+                [01:08.00]街角的灯依次亮起
+                [01:11.00]风吹过屋顶
+                [01:14.00]远处最后一班列车
+                [01:17.00]带走了白昼的声音
+                [01:20.00]漫步在午夜的微光中
+                [01:26.00]蓝调时刻渐隐天际
+                [01:32.00]城市灯火悄然点亮
+                [01:38.00]回声在夜色里飘荡
+                [01:44.00]从桥上看向远方
+                [01:50.00]星光落进了江心
+                [01:56.00]我沿着河岸慢慢走
+            """.trimIndent(),
+        )
+        WearTopLevelPager(
+            playback = activePlayback,
+            onPlaybackAction = {},
+            onOpenLocalLibrary = {},
+            onOpenQueue = {},
+            onOpenFilePicker = {},
+            onOpenSleepTimer = {},
+            onOpenSeekSpeed = {},
+            onOpenMore = {},
+            onOpenVolume = {},
+            lyricsState = cn.guoyujie666.music.compose.wear.lyrics.WearLyricsUiState(
+                songId = "blue_hour",
+                parsed = parsed,
+            ),
+            initialPage = 2,
         )
     }
 
@@ -646,11 +690,33 @@ class WearScreenshotTest {
 
     @Test
     fun p3_02_searchSongs() = captureWear("p3_02_search_songs") {
+        sampleSearch(cn.guoyujie666.music.compose.core.model.KnownSources.ALL)
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w192dp-h240dp-notround-xhdpi")
+    fun squareSearchRealSource() = captureWear("square_search_real_source", sourceNameType = "real") {
+        sampleSearch(cn.guoyujie666.music.compose.core.model.KnownSources.WY)
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w192dp-h240dp-notround-xhdpi")
+    fun squareSearchSuggestions() = captureWear("square_search_suggestions") {
+        WearSearchInputDialog(
+            uiState = WearSearchUiState(query = "夜", history = listOf("夜曲")),
+            fetchSuggestions = { _, _ -> listOf("夜空中最亮的星", "夜的第七章") },
+            onDismiss = {},
+            onSearch = {},
+        )
+    }
+
+    @Composable
+    private fun sampleSearch(source: String) {
         cn.guoyujie666.music.compose.wear.discover.WearSearchScreen(
             uiState = cn.guoyujie666.music.compose.wear.discover.WearSearchUiState(
                 query = "Blue Hour",
                 tab = cn.guoyujie666.music.compose.wear.discover.WearSearchTab.Songs,
-                source = cn.guoyujie666.music.compose.core.model.KnownSources.ALL,
+                source = source,
                 songResults = sampleOnlineSongs,
                 hasMore = true,
                 searched = true,
@@ -658,6 +724,8 @@ class WearScreenshotTest {
             currentMediaId = sampleOnlineSongs.first().id,
             isPlaying = true,
             onSearch = {},
+            onClearSearch = {},
+            fetchSuggestions = { _, _ -> emptyList() },
             onLoadMore = {},
             onSwitchTab = {},
             onCycleSource = {},
@@ -1009,7 +1077,6 @@ class WearScreenshotTest {
     @Test
     fun p4_06_settingsSources() = captureWear("p4_06_settings_sources") {
         cn.guoyujie666.music.compose.wear.settings.WearSourceSettingsScreen(
-            sourceNameType = "alias",
             activeUserApiName = "六音自定义源",
             onOpenUserApi = {},
             onSelectSourceNameType = {},
@@ -1021,6 +1088,7 @@ class WearScreenshotTest {
         cn.guoyujie666.music.compose.wear.settings.WearAppearanceSettingsScreen(
             uiState = sampleSettingsState,
             onToggleCoverColors = {},
+            onSelectScreenType = {},
             onSelectAppearanceMode = {},
             onSelectLanguage = {},
         )

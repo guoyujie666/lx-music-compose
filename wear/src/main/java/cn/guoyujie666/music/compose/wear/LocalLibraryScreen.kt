@@ -35,8 +35,6 @@ import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.EdgeButton
-import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
@@ -98,10 +96,9 @@ internal fun LocalLibraryScreen(
                 )
             }
             if (library != WearLocalLibraryState.Loading) {
-                EdgeButton(
+                WearEdgeButton(
                     onClick = if (needsPermission) onRequestAccess else onRefresh,
                     modifier = Modifier.align(Alignment.BottomCenter),
-                    buttonSize = EdgeButtonSize.Medium,
                 ) {
                     Text(
                         stringResource(if (needsPermission) R.string.allow_audio_access else R.string.refresh_library),

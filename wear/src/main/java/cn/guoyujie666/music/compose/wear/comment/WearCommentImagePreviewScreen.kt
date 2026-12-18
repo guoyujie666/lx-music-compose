@@ -32,21 +32,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.rememberPagerState
-import androidx.wear.compose.material3.AnimatedPage
-import androidx.wear.compose.material3.HorizontalPagerScaffold
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import cn.guoyujie666.music.compose.wear.LocalWearArtworkOverride
 import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.WearHorizontalPager
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 
 /**
- * Fullscreen circular image gallery preview for comment attachments.
+ * Fullscreen image gallery preview for comment attachments.
  * Supports HorizontalPager swiping between images, double-tap zoom, pinch/pan gestures, and
  * rotary crown zoom while capping image decode size to 512px for watch RAM safety.
  */
@@ -60,22 +58,18 @@ internal fun WearCommentImagePreviewScreen(
     val clampedStart = initialIndex.coerceIn(0, images.lastIndex)
     val pagerState = rememberPagerState(initialPage = clampedStart, pageCount = { images.size })
 
-    HorizontalPagerScaffold(pagerState = pagerState) {
-        HorizontalPager(state = pagerState) { page ->
-            AnimatedPage(pageIndex = page, pagerState = pagerState) {
-                ZoomableCircularImagePage(
-                    imageUrl = images[page],
-                    pageNumber = page + 1,
-                    totalPages = images.size,
-                    initialScale = initialScale,
-                )
-            }
-        }
+    WearHorizontalPager(pagerState) { page ->
+        ZoomableImagePage(
+            imageUrl = images[page],
+            pageNumber = page + 1,
+            totalPages = images.size,
+            initialScale = initialScale,
+        )
     }
 }
 
 @Composable
-private fun ZoomableCircularImagePage(
+private fun ZoomableImagePage(
     imageUrl: String,
     pageNumber: Int,
     totalPages: Int,

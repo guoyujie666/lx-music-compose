@@ -34,7 +34,6 @@ import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
-import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
@@ -51,6 +50,7 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.WearEdgeButton
 import cn.guoyujie666.music.compose.wear.download.formatStorageBytes
 import cn.guoyujie666.music.compose.wear.library.WearTextInputDialog
 import cn.guoyujie666.music.compose.wearsync.DiscoveredLanPeer
@@ -290,7 +290,7 @@ internal fun WearLanPairingScreen(
         scrollState = state,
         scrollIndicator = { CaptureAwareScrollIndicator(state) },
         edgeButton = {
-            EdgeButton(
+            WearEdgeButton(
                 onClick = onVerifyConnection,
                 buttonSize = EdgeButtonSize.Small,
                 enabled = uiState.lanHost.isNotBlank() && uiState.pairingCode.length == 6 && !uiState.isSyncing,

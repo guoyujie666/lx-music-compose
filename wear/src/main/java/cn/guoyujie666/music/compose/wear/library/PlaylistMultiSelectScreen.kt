@@ -29,8 +29,6 @@ import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CheckboxButton
-import androidx.wear.compose.material3.EdgeButton
-import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
@@ -45,6 +43,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.WearEdgeButton
 
 @Composable
 internal fun PlaylistMultiSelectScreen(
@@ -68,10 +67,9 @@ internal fun PlaylistMultiSelectScreen(
         scrollState = state,
         scrollIndicator = { CaptureAwareScrollIndicator(state) },
         edgeButton = {
-            EdgeButton(
+            WearEdgeButton(
                 onClick = { if (selectedIds.isNotEmpty()) showActionMenu = true },
                 enabled = selectedIds.isNotEmpty(),
-                buttonSize = EdgeButtonSize.Medium,
             ) {
                 Text(
                     stringResource(R.string.multiselect_action, selectedIds.size),

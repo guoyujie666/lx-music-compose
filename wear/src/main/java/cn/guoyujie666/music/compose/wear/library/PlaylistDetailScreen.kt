@@ -39,8 +39,6 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.EdgeButton
-import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
@@ -58,6 +56,7 @@ import androidx.wear.compose.material3.rememberRevealState
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.WearEdgeButton
 import cn.guoyujie666.music.compose.wear.WearTrackRow
 import kotlinx.coroutines.launch
 
@@ -113,10 +112,9 @@ internal fun PlaylistDetailScreen(
                     textAlign = TextAlign.Center,
                 )
             }
-            EdgeButton(
+            WearEdgeButton(
                 onClick = onOpenBackup,
                 modifier = Modifier.align(Alignment.BottomCenter),
-                buttonSize = EdgeButtonSize.Medium,
             ) {
                 Text(stringResource(R.string.backup_import_short), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

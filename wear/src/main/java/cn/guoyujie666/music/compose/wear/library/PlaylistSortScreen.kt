@@ -18,8 +18,6 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.EdgeButton
-import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.ListSubHeader
@@ -31,6 +29,7 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.WearEdgeButton
 
 @Composable
 internal fun PlaylistSortScreen(
@@ -48,9 +47,8 @@ internal fun PlaylistSortScreen(
         scrollState = state,
         scrollIndicator = { CaptureAwareScrollIndicator(state) },
         edgeButton = {
-            EdgeButton(
+            WearEdgeButton(
                 onClick = { onApplySort(selectedField, selectedOrder) },
-                buttonSize = EdgeButtonSize.Medium,
             ) {
                 Text(stringResource(R.string.sort_apply), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

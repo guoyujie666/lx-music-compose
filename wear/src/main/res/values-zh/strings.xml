@@ -167,6 +167,11 @@
     <string name="source_tx">小秋 (tx)</string>
     <string name="source_wy">小芸 (wy)</string>
     <string name="source_mg">小蜜 (mg)</string>
+    <string name="source_real_kw">酷我音乐</string>
+    <string name="source_real_kg">酷狗音乐</string>
+    <string name="source_real_tx">企鹅音乐</string>
+    <string name="source_real_wy">网易音乐</string>
+    <string name="source_real_mg">咪咕音乐</string>
     <string name="source_other">在线来源</string>
 
     <string name="backup_title">备份与恢复</string>
@@ -227,6 +232,7 @@
     <string name="search_tab_lists">歌单</string>
     <string name="search_hot">热门搜索</string>
     <string name="search_history">搜索历史</string>
+    <string name="search_clear_query">清空搜索词</string>
     <string name="search_clear_history">清空历史</string>
     <string name="search_suggestions">搜索联想</string>
     <string name="search_loading">正在搜索…</string>
@@ -309,11 +315,14 @@
     <string name="setting_save_play_time">断点续播</string>
     <string name="setting_auto_skip_failed">自动跳过失败曲目</string>
 
-    <string name="setting_source_name_style">平台名称显示</string>
-    <string name="setting_source_name_alias">别名（小芸/小秋）</string>
-    <string name="setting_source_name_real">真实平台名</string>
+    <string name="setting_show_real_source_names">显示真实来源名</string>
+    <string name="setting_show_real_source_names_desc">用平台名代替别名</string>
 
     <string name="setting_cover_colors">封面动态取色</string>
+    <string name="setting_screen_type">屏幕类型</string>
+    <string name="screen_type_auto">自动</string>
+    <string name="screen_type_round">圆屏</string>
+    <string name="screen_type_square">方屏</string>
     <string name="setting_theme_mode">主题模式</string>
     <string name="theme_mode_dark">深色</string>
     <string name="theme_mode_system">跟随系统</string>

@@ -47,6 +47,7 @@ import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearTrackCover
+import cn.guoyujie666.music.compose.wear.wearSourceName
 
 @Composable
 internal fun SongDetailScreen(
@@ -62,7 +63,7 @@ internal fun SongDetailScreen(
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
-    val sourceText = stringResource(sourceLabelRes(song.source))
+    val sourceText = wearSourceName(song.source)
     val unknown = stringResource(R.string.unknown_group)
 
     ScreenScaffold(

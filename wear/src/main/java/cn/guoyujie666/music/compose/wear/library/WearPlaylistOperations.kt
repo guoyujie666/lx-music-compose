@@ -8,7 +8,6 @@ import cn.guoyujie666.music.compose.core.model.ListIds
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaLocal
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
-import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearLocalTrack
 import cn.guoyujie666.music.compose.wear.WearTrack
 import cn.guoyujie666.music.compose.wear.formatDurationMmSs
@@ -261,14 +260,4 @@ internal fun WearTrack.toLocalMusicInfoFallback(mediaIdOverride: String? = null)
             ext = "",
         ),
     )
-}
-
-internal fun sourceLabelRes(source: String): Int = when (source.lowercase()) {
-    KnownSources.LOCAL -> R.string.source_local
-    KnownSources.KW -> R.string.source_kw
-    KnownSources.KG -> R.string.source_kg
-    KnownSources.TX -> R.string.source_tx
-    KnownSources.WY -> R.string.source_wy
-    KnownSources.MG -> R.string.source_mg
-    else -> R.string.source_other
 }

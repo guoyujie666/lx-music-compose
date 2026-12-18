@@ -20,8 +20,6 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.EdgeButton
-import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
@@ -66,7 +64,7 @@ internal fun SleepTimerScreen(
         scrollState = listState,
         scrollIndicator = { CaptureAwareScrollIndicator(listState) },
         edgeButton = {
-            EdgeButton(
+            WearEdgeButton(
                 onClick = {
                     if (timerState.isActive) {
                         onAction?.invoke(WearPlaybackAction.CancelSleepTimer)
@@ -75,7 +73,6 @@ internal fun SleepTimerScreen(
                     }
                 },
                 enabled = onAction != null,
-                buttonSize = EdgeButtonSize.Medium,
             ) {
                 Text(
                     stringResource(if (timerState.isActive) R.string.sleep_timer_cancel else R.string.sleep_timer_start),

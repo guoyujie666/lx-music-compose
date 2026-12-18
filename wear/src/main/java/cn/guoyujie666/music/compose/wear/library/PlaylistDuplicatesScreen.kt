@@ -25,8 +25,6 @@ import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CheckboxButton
-import androidx.wear.compose.material3.EdgeButton
-import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
@@ -40,6 +38,8 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.WearEdgeButton
+import cn.guoyujie666.music.compose.wear.wearSourceName
 
 @Composable
 internal fun PlaylistDuplicatesScreen(
@@ -89,10 +89,9 @@ internal fun PlaylistDuplicatesScreen(
         scrollState = state,
         scrollIndicator = { CaptureAwareScrollIndicator(state) },
         edgeButton = {
-            EdgeButton(
+            WearEdgeButton(
                 onClick = { onCleanIndices(checkedIndices) },
                 enabled = checkedIndices.isNotEmpty(),
-                buttonSize = EdgeButtonSize.Medium,
             ) {
                 Text(
                     stringResource(R.string.duplicates_clean, checkedIndices.size),
@@ -136,7 +135,7 @@ internal fun PlaylistDuplicatesScreen(
                 }
                 items(group.entries, key = { "dup_${it.indexInList}_${it.song.id}" }) { entry ->
                     val checked = entry.indexInList in checkedIndices
-                    val sourceLabel = stringResource(sourceLabelRes(entry.song.source))
+                    val sourceLabel = wearSourceName(entry.song.source)
                     val sub = buildString {
                         append("#${entry.indexInList + 1} · $sourceLabel")
                         if (entry.keepByDefault) {

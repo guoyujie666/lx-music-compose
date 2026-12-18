@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.wear.compose.foundation.ScrollInfoProvider
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
@@ -228,9 +229,18 @@ private fun WearLyricsContent(
         }
     }
 
+    // Auto-centering should move the scroll indicator without scrolling the clock away.
+    val allowClockScrollAway by rememberUpdatedState(!isTimed || browsing)
+    val scrollInfo = remember(listState) {
+        val listInfo = ScrollInfoProvider(listState)
+        object : ScrollInfoProvider by listInfo {
+            override val isScrollAwayValid: Boolean
+                get() = allowClockScrollAway && listInfo.isScrollAwayValid
+        }
+    }
     ScreenScaffold(
         modifier = Modifier.testTag("wear-lyrics-page"),
-        scrollState = listState,
+        scrollInfoProvider = scrollInfo,
         scrollIndicator = { CaptureAwareScrollIndicator(listState) },
     ) { padding ->
         val edgeSpace = with(LocalDensity.current) { (height / 2f).toDp() - 10.dp }

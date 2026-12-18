@@ -18,7 +18,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+internal enum class WearScreenType(val key: String) {
+    Auto("auto"),
+    Round("round"),
+    Square("square");
+
+    companion object {
+        fun fromKey(key: String?): WearScreenType = entries.firstOrNull { it.key == key } ?: Auto
+    }
+}
+
 internal data class WearSettingsUiState(
+    val screenType: WearScreenType = WearScreenType.Auto,
     val playQuality: Quality = KnownQualities._128K,
     val audioOffloadEnabled: Boolean = false,
     val startupAutoPlay: Boolean = false,
@@ -48,6 +59,7 @@ internal class WearSettingsController @Inject constructor(
 
     private val _uiState = MutableStateFlow(
         WearSettingsUiState(
+            screenType = WearScreenType.fromKey(prefs.getString(KEY_SCREEN_TYPE, null)),
             audioOffloadEnabled = isAudioOffloadEnabled(),
             autoSkipFailedTrack = prefs.getBoolean(KEY_AUTO_SKIP_FAILED, true),
             cacheLimitMb = cacheManager.cacheLimitMb(),
@@ -120,6 +132,11 @@ internal class WearSettingsController @Inject constructor(
         }
     }
 
+    fun setScreenType(type: WearScreenType) {
+        prefs.edit().putString(KEY_SCREEN_TYPE, type.key).apply()
+        _uiState.update { it.copy(screenType = type) }
+    }
+
     fun setAppearanceMode(mode: AppearanceMode) {
         scope.launch {
             settingsManager.updateAppearanceMode(mode)
@@ -157,6 +174,7 @@ internal class WearSettingsController @Inject constructor(
 
     companion object {
         internal const val PREFS_NAME = "wear_extra_settings"
+        private const val KEY_SCREEN_TYPE = "screen_type"
         internal const val KEY_AUTO_SKIP_FAILED = "auto_skip_failed"
         internal const val KEY_SAVE_PLAY_TIME = "save_play_time"
         internal const val KEY_STARTUP_AUTO_PLAY = "startup_auto_play"

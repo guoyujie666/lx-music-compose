@@ -169,6 +169,11 @@
     <string name="source_tx">TX</string>
     <string name="source_wy">WY</string>
     <string name="source_mg">MG</string>
+    <string name="source_real_kw">Kuwo Music</string>
+    <string name="source_real_kg">Kugou Music</string>
+    <string name="source_real_tx">QQ Music</string>
+    <string name="source_real_wy">NetEase Cloud Music</string>
+    <string name="source_real_mg">Migu Music</string>
     <string name="source_other">Online</string>
 
     <string name="backup_title">Backup &amp; restore</string>
@@ -230,6 +235,7 @@
     <string name="search_tab_lists">Playlists</string>
     <string name="search_hot">Hot search</string>
     <string name="search_history">History</string>
+    <string name="search_clear_query">Clear search query</string>
     <string name="search_clear_history">Clear history</string>
     <string name="search_suggestions">Suggestions</string>
     <string name="search_loading">Searching…</string>
@@ -312,11 +318,14 @@
     <string name="setting_save_play_time">Resume last position</string>
     <string name="setting_auto_skip_failed">Skip failed tracks</string>
 
-    <string name="setting_source_name_style">Platform names</string>
-    <string name="setting_source_name_alias">Friendly alias</string>
-    <string name="setting_source_name_real">Official name</string>
+    <string name="setting_show_real_source_names">Show real source names</string>
+    <string name="setting_show_real_source_names_desc">Use platform names instead of aliases</string>
 
     <string name="setting_cover_colors">Dynamic cover tint</string>
+    <string name="setting_screen_type">Screen shape</string>
+    <string name="screen_type_auto">Auto</string>
+    <string name="screen_type_round">Round</string>
+    <string name="screen_type_square">Square</string>
     <string name="setting_theme_mode">Theme mode</string>
     <string name="theme_mode_dark">Dark</string>
     <string name="theme_mode_system">System</string>

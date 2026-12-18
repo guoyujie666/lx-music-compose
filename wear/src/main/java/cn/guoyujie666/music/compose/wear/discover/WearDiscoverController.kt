@@ -20,7 +20,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal enum class WearSearchTab {
     Songs,
@@ -33,14 +35,20 @@ internal data class WearSearchUiState(
     val source: String = KnownSources.ALL,
     val hotKeywords: List<String> = emptyList(),
     val history: List<String> = emptyList(),
-    val suggestions: List<String> = emptyList(),
     val songResults: List<MusicInfo> = emptyList(),
     val listResults: List<SongListItem> = emptyList(),
     val page: Int = 1,
     val hasMore: Boolean = false,
     val isLoading: Boolean = false,
     val searched: Boolean = false,
-)
+) {
+    fun withoutQuery() = WearSearchUiState(
+        tab = tab,
+        source = source,
+        history = history,
+        hotKeywords = hotKeywords,
+    )
+}
 
 internal data class WearPlazaUiState(
     val source: String = KnownSources.WY,
@@ -144,6 +152,7 @@ internal class WearDiscoverController @Inject constructor(
     val leaderboardState: StateFlow<WearLeaderboardUiState> = _leaderboardState.asStateFlow()
 
     private var searchJob: Job? = null
+    private var hotSearchJob: Job? = null
     private var plazaJob: Job? = null
     private var playlistDetailJob: Job? = null
     private var boardJob: Job? = null
@@ -162,14 +171,16 @@ internal class WearDiscoverController @Inject constructor(
 
     fun ensureHotSearchLoaded() {
         val current = _searchState.value
-        if (current.hotKeywords.isNotEmpty()) return
-        scope.launch {
+        if (current.hotKeywords.isNotEmpty() || hotSearchJob?.isActive == true) return
+        hotSearchJob = scope.launch {
             val hot = if (current.source == KnownSources.ALL) {
                 aggregateSearch.hotSearchAll().values.flatten().distinct().take(12)
             } else {
                 aggregateSearch.hotSearchOne(current.source).distinct().take(12)
             }
-            _searchState.update { it.copy(hotKeywords = hot) }
+            _searchState.update {
+                if (isActive && it.source == current.source) it.copy(hotKeywords = hot) else it
+            }
         }
     }
 
@@ -183,6 +194,7 @@ internal class WearDiscoverController @Inject constructor(
     }
 
     fun cycleSearchSource() {
+        hotSearchJob?.cancel()
         val next = nextSearchSource(_searchState.value.source)
         _searchState.update { it.copy(source = next, hotKeywords = emptyList()) }
         ensureHotSearchLoaded()
@@ -191,17 +203,15 @@ internal class WearDiscoverController @Inject constructor(
         }
     }
 
-    fun fetchSuggestions(keyword: String) {
-        val trimmed = keyword.trim()
-        if (trimmed.isEmpty()) {
-            _searchState.update { it.copy(suggestions = emptyList()) }
-            return
-        }
-        scope.launch {
-            val source = _searchState.value.source.takeIf { it != KnownSources.ALL } ?: KnownSources.WY
-            val tips = aggregateSearch.getSource(source)?.tipSearch(trimmed)?.getOrNull()?.list.orEmpty().take(6)
-            _searchState.update { it.copy(suggestions = tips) }
-        }
+    suspend fun fetchSuggestions(source: String, keyword: String): List<String> = withContext(Dispatchers.IO) {
+        val platform = if (source == KnownSources.ALL) KnownSources.WY else source
+        aggregateSearch.getSource(platform)?.tipSearch(keyword)?.getOrNull()?.list.orEmpty()
+    }
+
+    fun clearSearch() {
+        searchJob?.cancel()
+        _searchState.update { it.withoutQuery() }
+        ensureHotSearchLoaded()
     }
 
     fun clearHistory() {
@@ -215,16 +225,15 @@ internal class WearDiscoverController @Inject constructor(
         val trimmed = keyword.trim()
         if (trimmed.isEmpty()) return
         searchJob?.cancel()
-        val prev = _searchState.value
-        val nextPage = if (reset) 1 else prev.page + 1
+        val state = _searchState.value
+        val nextPage = if (reset) 1 else state.page + 1
 
         if (reset) {
-            val updatedHistory = (listOf(trimmed) + prev.history.filterNot { it.equals(trimmed, ignoreCase = true) }).take(10)
+            val updatedHistory = (listOf(trimmed) + state.history.filterNot { it.equals(trimmed, ignoreCase = true) }).take(10)
             _searchState.update {
                 it.copy(
                     query = trimmed,
                     history = updatedHistory,
-                    suggestions = emptyList(),
                     songResults = emptyList(),
                     listResults = emptyList(),
                     page = 1,
@@ -241,7 +250,6 @@ internal class WearDiscoverController @Inject constructor(
         }
 
         searchJob = scope.launch {
-            val state = _searchState.value
             when (state.tab) {
                 WearSearchTab.Songs -> {
                     val fetched = if (state.source == KnownSources.ALL) {
@@ -251,6 +259,8 @@ internal class WearDiscoverController @Inject constructor(
                         aggregateSearch.searchOne(state.source, trimmed, page = nextPage, limit = 20).list
                     }
                     _searchState.update { cur ->
+                        // Some providers return a Result even after cancellation.
+                        if (!isActive) return@update cur
                         val merged = (if (reset) emptyList() else cur.songResults) + fetched
                         cur.copy(
                             songResults = merged.distinctBy { "${it.source}:${it.id}" },
@@ -267,6 +277,8 @@ internal class WearDiscoverController @Inject constructor(
                         aggregateSearch.searchSongListOne(state.source, trimmed, page = nextPage)
                     }
                     _searchState.update { cur ->
+                        // Some providers return a Result even after cancellation.
+                        if (!isActive) return@update cur
                         val merged = (if (reset) emptyList() else cur.listResults) + fetched
                         cur.copy(
                             listResults = merged.distinctBy { "${it.source}:${it.id}" },

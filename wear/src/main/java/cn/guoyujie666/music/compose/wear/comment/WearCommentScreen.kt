@@ -37,17 +37,12 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
-import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.rememberPagerState
-import androidx.wear.compose.material3.AnimatedPage
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
-import androidx.wear.compose.material3.EdgeButton
-import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.FilledTonalButton
-import androidx.wear.compose.material3.HorizontalPagerScaffold
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
@@ -64,6 +59,8 @@ import cn.guoyujie666.music.compose.core.music.SongCommentsState
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.LocalWearArtworkOverride
 import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.WearEdgeButton
+import cn.guoyujie666.music.compose.wear.WearHorizontalPager
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -115,20 +112,16 @@ internal fun WearCommentScreen(
         }
     }
 
-    HorizontalPagerScaffold(pagerState = pagerState) {
-        HorizontalPager(state = pagerState) { page ->
-            AnimatedPage(pageIndex = page, pagerState = pagerState) {
-                val sort = if (page == 0) CommentSort.HOT else CommentSort.NEW
-                CommentTabPage(
-                    sort = sort,
-                    pageState = commentsState.page(sort),
-                    onRefresh = { onRefresh(sort) },
-                    onLoadMore = { onLoadMore(sort) },
-                    onRetry = { onRetry(sort) },
-                    onOpenImages = onOpenImages,
-                )
-            }
-        }
+    WearHorizontalPager(pagerState) { page ->
+        val sort = if (page == 0) CommentSort.HOT else CommentSort.NEW
+        CommentTabPage(
+            sort = sort,
+            pageState = commentsState.page(sort),
+            onRefresh = { onRefresh(sort) },
+            onLoadMore = { onLoadMore(sort) },
+            onRetry = { onRetry(sort) },
+            onOpenImages = onOpenImages,
+        )
     }
 }
 
@@ -163,10 +156,9 @@ private fun CommentTabPage(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            EdgeButton(
+            WearEdgeButton(
                 onClick = onRetry,
                 modifier = Modifier.align(Alignment.BottomCenter),
-                buttonSize = EdgeButtonSize.Medium,
             ) {
                 Text(stringResource(R.string.retry), maxLines = 1)
             }

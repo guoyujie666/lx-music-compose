@@ -51,6 +51,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.core.model.AppearanceMode
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
+import cn.guoyujie666.music.compose.wear.LocalShowRealSourceNames
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.download.WearPlaybackCacheManager
 import cn.guoyujie666.music.compose.wear.download.formatStorageBytes
@@ -293,7 +294,6 @@ internal fun WearPlaybackSettingsScreen(
 
 @Composable
 internal fun WearSourceSettingsScreen(
-    sourceNameType: String,
     activeUserApiName: String?,
     onOpenUserApi: () -> Unit,
     onSelectSourceNameType: (String) -> Unit,
@@ -322,6 +322,22 @@ internal fun WearSourceSettingsScreen(
                 ) { Text(stringResource(R.string.settings_sources)) }
             }
             item {
+                SwitchButton(
+                    checked = LocalShowRealSourceNames.current,
+                    onCheckedChange = { onSelectSourceNameType(if (it) "real" else "alias") },
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = {
+                        Text(stringResource(R.string.setting_show_real_source_names), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    },
+                    secondaryLabel = {
+                        Text(stringResource(R.string.setting_show_real_source_names_desc), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    },
+                )
+            }
+            item {
                 FilledTonalButton(
                     onClick = onOpenUserApi,
                     modifier = Modifier.fillMaxWidth()
@@ -339,34 +355,6 @@ internal fun WearSourceSettingsScreen(
                     },
                 )
             }
-            item {
-                ListSubHeader(
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                ) { Text(stringResource(R.string.setting_source_name_style)) }
-            }
-            item {
-                RadioButton(
-                    selected = sourceNameType != "real",
-                    onSelect = { onSelectSourceNameType("alias") },
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    label = { Text(stringResource(R.string.setting_source_name_alias), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-            }
-            item {
-                RadioButton(
-                    selected = sourceNameType == "real",
-                    onSelect = { onSelectSourceNameType("real") },
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    label = { Text(stringResource(R.string.setting_source_name_real), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-            }
         }
     }
 }
@@ -375,6 +363,7 @@ internal fun WearSourceSettingsScreen(
 internal fun WearAppearanceSettingsScreen(
     uiState: WearSettingsUiState,
     onToggleCoverColors: (Boolean) -> Unit,
+    onSelectScreenType: (WearScreenType) -> Unit,
     onSelectAppearanceMode: (AppearanceMode) -> Unit,
     onSelectLanguage: (String?) -> Unit,
 ) {
@@ -410,6 +399,28 @@ internal fun WearAppearanceSettingsScreen(
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     label = { Text(stringResource(R.string.setting_cover_colors), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            item {
+                ListSubHeader(
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                ) { Text(stringResource(R.string.setting_screen_type)) }
+            }
+            val screenTypes = listOf(
+                WearScreenType.Auto to R.string.screen_type_auto,
+                WearScreenType.Round to R.string.screen_type_round,
+                WearScreenType.Square to R.string.screen_type_square,
+            )
+            items(screenTypes, key = { it.first.key }) { (type, labelRes) ->
+                RadioButton(
+                    selected = uiState.screenType == type,
+                    onSelect = { onSelectScreenType(type) },
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = { Text(stringResource(labelRes), maxLines = 1) },
                 )
             }
             item {
