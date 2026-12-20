@@ -1,15 +1,12 @@
 package cn.guoyujie666.music.compose.ui.navigation
 
-import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -61,9 +58,8 @@ internal fun slidePages(direction: Int, shared: Boolean) =
      else EnterTransition.None) togetherWith
         slideOutHorizontally(tween(300, easing = LinearEasing)) { direction * it }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+fun AppNavigation(backGestures: BackGestureSettings) {
     val predictiveBackHandler: PredictiveBackAnimationHandler = remember { MiuixPredictiveBackAnimation() }
 
     val backStack = rememberNavBackStack(HomeRoute)
@@ -73,12 +69,9 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
     // Keep the outgoing player's selection available until the pop transition finishes.
     val flipCover = rememberSaveable { mutableStateOf(false) }
     val coverSettled = rememberSaveable { mutableStateOf(true) }
-    val sharedScope = this
 
     CompositionLocalProvider(
         LocalNavigator provides navigator,
-        LocalPlayerSharedTransition provides sharedScope,
-        LocalPlayerCoverFlip provides flipCover.value,
         LocalBackGestures provides backGestures,
     ) {
         val onBack: () -> Unit = navigator::pop
@@ -136,7 +129,6 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
             entries = entries,
             sceneStrategies = listOf(SinglePaneSceneStrategy()),
             sceneDecoratorStrategies = listOf(motion),
-            sharedTransitionScope = sharedScope,
             onBack = onBack
         )
         val canGoBack = sceneState.currentScene.previousEntries.isNotEmpty()
@@ -153,8 +145,10 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
             motion.shared = sharedBackground
         }
         val dispatcher = checkNotNull(LocalNavigationEventDispatcherOwner.current).navigationEventDispatcher
-        Box(
-            Modifier.fillMaxSize().horizontalBackGesture(
+        PlayerCoverHost(
+            flip = flipCover.value,
+            backProgress = motion::backProgress,
+            modifier = Modifier.fillMaxSize().horizontalBackGesture(
                 dispatcher,
                 enabled = backGestures.horizontalBackEnabled && canGoBack,
                 route = navigator.current(),

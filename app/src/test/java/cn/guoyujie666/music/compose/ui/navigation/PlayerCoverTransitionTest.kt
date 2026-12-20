@@ -67,13 +67,13 @@ class PlayerCoverTransitionTest {
 
     @Test fun sharedCornerInterpolatesInBothDirectionsAndCanSeekBackToTheStart() {
         val expand = TargetBasedAnimation(
-            animationSpec = playerCoverCornerAnimationSpec(),
+            animationSpec = playerCoverAnimationSpec(),
             typeConverter = Dp.VectorConverter,
             initialValue = playerCoverCornerRadius(expanded = true, visible = false),
             targetValue = playerCoverCornerRadius(expanded = true, visible = true)
         )
         val collapse = TargetBasedAnimation(
-            animationSpec = playerCoverCornerAnimationSpec(),
+            animationSpec = playerCoverAnimationSpec(),
             typeConverter = Dp.VectorConverter,
             initialValue = playerCoverCornerRadius(expanded = false, visible = false),
             targetValue = playerCoverCornerRadius(expanded = false, visible = true)

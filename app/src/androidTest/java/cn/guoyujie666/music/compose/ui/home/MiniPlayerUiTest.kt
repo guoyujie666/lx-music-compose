@@ -10,12 +10,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -47,7 +49,6 @@ class MiniPlayerUiTest {
                     Box(Modifier.fillMaxSize().clickable { tapsBehindPlayer++ })
                     MiniPlayer(
                         song = MusicInfo(id = "1", name = "Sample track", singer = "Sample artist", source = "wy"),
-                        albumArt = null,
                         progress = PlaybackProgress(maxPlayTime = 120_000, progress = 0.1f),
                         isPlaying = playing,
                         lyricLines = listOf(cn.guoyujie666.music.compose.core.lyric.LyricLine(0L, "Sample lyric")),
@@ -57,7 +58,7 @@ class MiniPlayerUiTest {
                         onNext = { skipped++ },
                         onSeek = { seeks += it },
                         onOpen = { opened++ },
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp),
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp).testTag("miniPlayer"),
                     )
                 }
             }
@@ -70,6 +71,8 @@ class MiniPlayerUiTest {
         compose.onNodeWithText("Sample track - Sample artist").performClick()
         val timeline = compose.onNodeWithContentDescription(Strings.get("playback_position"))
         timeline.assert(!SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+        val player = compose.onNodeWithTag("miniPlayer")
+        val playerBounds = player.fetchSemanticsNode().boundsInRoot
         val bounds = timeline.fetchSemanticsNode().boundsInRoot
         val root = compose.onRoot()
         val center = bounds.center - root.fetchSemanticsNode().boundsInRoot.topLeft
@@ -77,7 +80,10 @@ class MiniPlayerUiTest {
         compose.runOnIdle { assertEquals(1, tapsBehindPlayer) }
 
         compose.runOnIdle { allowSeek = true }
-        assertEquals(bounds.height, timeline.fetchSemanticsNode().boundsInRoot.height, 1f)
+        // Slider and the read-only track expose different semantics bounds. The row
+        // must keep its center and the player's layout (including the cover) must stay put.
+        assertEquals(playerBounds, player.fetchSemanticsNode().boundsInRoot)
+        assertEquals(bounds.center.y, timeline.fetchSemanticsNode().boundsInRoot.center.y, 1f)
         timeline.performSemanticsAction(SemanticsActions.SetProgress) { it(0.75f) }
         compose.runOnIdle {
             assertEquals(1, opened)

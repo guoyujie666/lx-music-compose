@@ -1,6 +1,5 @@
 package cn.guoyujie666.music.compose.ui.playdetail
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,7 +28,6 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Settings
@@ -62,8 +60,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,9 +70,11 @@ import cn.guoyujie666.music.compose.R
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.MusicToggleModes
 import cn.guoyujie666.music.compose.ui.common.AppBarBackButton
+import cn.guoyujie666.music.compose.ui.common.LocalPlayerCover
+import cn.guoyujie666.music.compose.ui.common.MaxPlayerCoverSize
+import cn.guoyujie666.music.compose.ui.common.PlayerCover
 import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
 import cn.guoyujie666.music.compose.ui.i18n.t
-import cn.guoyujie666.music.compose.ui.navigation.sharedPlayerCover
 import cn.guoyujie666.music.compose.ui.playdetail.components.LyricView
 import cn.guoyujie666.music.compose.ui.playdetail.components.LocalBackgroundArtwork
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlaybackActionGroup
@@ -89,9 +87,6 @@ import cn.guoyujie666.music.compose.ui.playdetail.components.rememberPlayerArtwo
 import cn.guoyujie666.music.compose.ui.theme.LocalThemeColors
 import cn.guoyujie666.music.compose.ui.theme.LocalThemeIsDark
 import cn.guoyujie666.music.compose.ui.theme.materialColorScheme
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import kotlinx.coroutines.launch
 
 @Composable
@@ -105,12 +100,10 @@ fun PlayDetailScreen(
 ) {
     val current by viewModel.currentMusicInfo.collectAsStateWithLifecycle()
     val quality by viewModel.currentQuality.collectAsStateWithLifecycle()
-    val albumArt by viewModel.albumArt.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val song = current?.musicInfo
     val track = song?.let(::trackIdentity)
     val scrubFraction = remember(track) { mutableStateOf<Float?>(null) }
-    val cover = song?.let { albumArt?.takeIf(String::isNotBlank) ?: it.meta.picUrl?.takeIf(String::isNotBlank) }
 
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showSleepTimer by rememberSaveable { mutableStateOf(false) }
@@ -124,7 +117,8 @@ fun PlayDetailScreen(
     val appColors = MaterialTheme.colorScheme
     val darkTheme = LocalThemeIsDark.current
     val colorSettings = LocalThemeColors.current
-    val artwork = if (colorSettings.dynamicBackground) LocalBackgroundArtwork.current else rememberPlayerArtwork(cover)
+    val artwork = if (colorSettings.dynamicBackground) LocalBackgroundArtwork.current
+        else rememberPlayerArtwork(LocalPlayerCover.current?.url)
     val seed = artwork?.seed?.takeIf { colorSettings.coverColorsEnabled && !colorSettings.usesDynamicCoverColors }
     val playerColors = remember(seed, darkTheme, colorSettings.style, colorSettings.effectiveSpec, appColors) {
         if (seed == null) appColors else materialColorScheme(seed, darkTheme, colorSettings.style, colorSettings.effectiveSpec)
@@ -161,7 +155,6 @@ fun PlayDetailScreen(
                     PlayerMediaPager(
                         pager = pager,
                         track = track,
-                        cover = cover,
                         albumName = song?.meta?.albumName,
                         shareCover = shareCover && coverSettled,
                         lyricsVisible = (lyricsSelected || pager.targetPage == 1) && unobscured,
@@ -268,7 +261,6 @@ private fun PagerState.lyricPageFraction(): Float = (currentPage + currentPageOf
 private fun PlayerMediaPager(
     pager: PagerState,
     track: Triple<String, String, String>?,
-    cover: String?,
     albumName: String?,
     shareCover: Boolean,
     lyricsVisible: Boolean,
@@ -280,40 +272,18 @@ private fun PlayerMediaPager(
     HorizontalPager(state = pager, modifier = modifier) { page ->
         if (page == 0) {
             BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-                val side = minOf(maxHeight, maxWidth, 448.dp)
-                AlbumCover(
-                    cover = cover,
-                    albumName = albumName,
-                    modifier = Modifier.size(side).sharedPlayerCover(
-                        enabled = shareCover,
-                        expanded = true,
-                        miniCornerRadius = if (cover == null) 8.dp else 6.dp,
-                    ),
+                val side = minOf(maxHeight, maxWidth, MaxPlayerCoverSize)
+                PlayerCover(
+                    modifier = Modifier.size(side),
+                    expanded = true,
+                    shared = shareCover,
+                    contentDescription = albumName?.takeIf(String::isNotBlank) ?: t("album_cover"),
                 )
             }
         } else {
             key(track) {
                 PlayerLyrics(viewModel, isPlaying, lyricsVisible, scrubFraction)
             }
-        }
-    }
-}
-
-@Composable
-private fun AlbumCover(cover: String?, albumName: String?, modifier: Modifier) {
-    val context = LocalContext.current
-    val model = remember(context, cover) {
-        cover?.let { ImageRequest.Builder(context).data(it).crossfade(210).build() }
-    }
-    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-        Icon(Icons.Rounded.MusicNote, contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (model != null) {
-            AsyncImage(
-                model = model,
-                contentDescription = albumName?.takeIf(String::isNotBlank) ?: t("album_cover"),
-                modifier = Modifier.matchParentSize(),
-                contentScale = ContentScale.Crop,
-            )
         }
     }
 }

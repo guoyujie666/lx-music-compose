@@ -260,7 +260,6 @@ private fun HomeTabLabel(label: String) {
 private fun HomeMiniPlayer(player: PlayerViewModel, allowSeek: Boolean, onOpenPlayer: () -> Unit, modifier: Modifier) {
     val current by player.currentMusicInfo.collectAsStateWithLifecycle()
     val isPlaying by player.isPlaying.collectAsStateWithLifecycle()
-    val albumArt by player.albumArt.collectAsStateWithLifecycle()
     val progress by player.progress.collectAsStateWithLifecycle()
     val lyricLines by player.lyricLines.collectAsStateWithLifecycle()
     val song = current?.musicInfo
@@ -268,7 +267,6 @@ private fun HomeMiniPlayer(player: PlayerViewModel, allowSeek: Boolean, onOpenPl
     key(track) {
         MiniPlayer(
             song = song,
-            albumArt = albumArt,
             progress = progress,
             isPlaying = isPlaying,
             lyricLines = lyricLines,

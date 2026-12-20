@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -39,7 +38,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -49,19 +47,16 @@ import cn.guoyujie666.music.compose.core.lyric.LyricLine
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.PlaybackProgress
 import cn.guoyujie666.music.compose.ui.i18n.t
-import cn.guoyujie666.music.compose.ui.navigation.sharedPlayerCover
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlaybackSeekTrack
 import cn.guoyujie666.music.compose.ui.playdetail.components.formatSeekTime
 import cn.guoyujie666.music.compose.ui.playdetail.components.playbackSeekThumbSize
 import cn.guoyujie666.music.compose.ui.playdetail.components.playerButton
 import cn.guoyujie666.music.compose.ui.playdetail.components.seekPositionMs
-import coil3.compose.AsyncImage
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun MiniPlayer(
     song: MusicInfo?,
-    albumArt: String?,
     progress: PlaybackProgress,
     isPlaying: Boolean,
     lyricLines: List<LyricLine>,
@@ -77,7 +72,6 @@ internal fun MiniPlayer(
     val shapes = MaterialTheme.shapes
     val title = song?.let { listOf(it.name, it.singer).filter(String::isNotBlank).joinToString(" - ") }
         ?.takeIf(String::isNotBlank) ?: t("not_playing")
-    val cover = song?.let { albumArt?.takeIf(String::isNotBlank) ?: it.meta.picUrl?.takeIf(String::isNotBlank) }
     val openLabel = t("play_detail")
     // Draw the floating background without adding the pointer-blocking layer of a Surface.
     Column(
@@ -98,15 +92,7 @@ internal fun MiniPlayer(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier.size(44.dp).sharedPlayerCover().background(colors.secondaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = colors.onSecondaryContainer)
-                    if (cover != null) {
-                        AsyncImage(cover, contentDescription = null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-                    }
-                }
+                PlayerCover(Modifier.size(44.dp))
                 Column(Modifier.weight(1f)) {
                     Text(title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)

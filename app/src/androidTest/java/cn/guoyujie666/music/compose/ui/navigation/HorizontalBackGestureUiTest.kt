@@ -1,6 +1,6 @@
 package cn.guoyujie666.music.compose.ui.navigation
 
-import androidx.compose.animation.SharedTransitionLayout
+import android.os.Build
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
@@ -18,9 +18,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -42,6 +47,9 @@ import androidx.navigationevent.NavigationEventInput
 import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationEventState
+import cn.guoyujie666.music.compose.ui.common.LocalPlayerCover
+import cn.guoyujie666.music.compose.ui.common.PlayerCover
+import cn.guoyujie666.music.compose.ui.common.PlayerCoverImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -154,9 +162,10 @@ class HorizontalBackGestureUiTest {
         shared: Boolean, systemEdge: Int? = null, waitAfterCancel: Long = 800L, commitSystem: Boolean = false,
     ) {
         val stack = mutableStateListOf("home")
+        val cover = PlayerCoverImage("test", ColorPainter(Color.Red))
         compose.setContent {
             CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
-                SharedTransitionLayout(Modifier.fillMaxSize()) {
+                CompositionLocalProvider(LocalPlayerCover provides cover) {
                     Box(Modifier.fillMaxSize().testTag("viewport").horizontalBackGesture(
                         owner.navigationEventDispatcher, stack.size > 1, null,
                     )) {
@@ -166,18 +175,18 @@ class HorizontalBackGestureUiTest {
                             entries = stack.map { key ->
                                 NavEntry(key) {
                                     Box(Modifier.fillMaxSize().testTag(key)) {
-                                        if (commitSystem) {
-                                            CompositionLocalProvider(LocalPlayerSharedTransition provides this@SharedTransitionLayout) {
-                                                val expanded = key != "home"
-                                                Box(Modifier.size(if (expanded) 220.dp else 44.dp).sharedPlayerCover(expanded = expanded))
-                                            }
+                                        if (systemEdge != null) {
+                                            val expanded = key != "home"
+                                            PlayerCover(
+                                                Modifier.align(AbsoluteAlignment.TopLeft).size(if (expanded) 220.dp else 44.dp),
+                                                expanded = expanded,
+                                            )
                                         }
                                     }
                                 }
                             },
                             sceneStrategies = listOf(SinglePaneSceneStrategy()),
                             sceneDecoratorStrategies = listOf(motion),
-                            sharedTransitionScope = this@SharedTransitionLayout,
                             onBack = back,
                         )
                         val display = rememberBackGestureState(
@@ -189,24 +198,36 @@ class HorizontalBackGestureUiTest {
                             motion.display = display
                             motion.shared = shared
                         }
-                        NavDisplay(
-                            sceneState = scene, navigationEventState = display,
-                            transitionEffects = NavDisplayTransitionEffects(dimAmount = 0f, blockInputDuringTransition = true),
-                            transitionSpec = {
-                                if (shared) slidePages(-1, true) else defaultTransitionSpec<String>().invoke(this)
-                            },
-                            popTransitionSpec = {
-                                if (commitSystem && !shared) playerCoverSceneTransform(opening = false)
-                                else EnterTransition.None togetherWith ExitTransition.None
-                            },
-                            predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
-                        )
+                        PlayerCoverHost(flip = false, backProgress = motion::backProgress) {
+                            NavDisplay(
+                                sceneState = scene, navigationEventState = display,
+                                transitionEffects = NavDisplayTransitionEffects(dimAmount = 0f, blockInputDuringTransition = true),
+                                transitionSpec = {
+                                    if (shared) slidePages(-1, true) else defaultTransitionSpec<String>().invoke(this)
+                                },
+                                popTransitionSpec = {
+                                    if (commitSystem && !shared) playerCoverSceneTransform(opening = false)
+                                    else EnterTransition.None togetherWith ExitTransition.None
+                                },
+                                predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+                            )
+                        }
                     }
                 }
             }
         }
         compose.runOnIdle { stack.add("theme") }
         val viewport = compose.onNodeWithTag("viewport")
+        // Check the actual pixels. The page anchors keep their layout size even while hidden.
+        fun assertCoverWidth(widthDp: Float) {
+            if (Build.VERSION.SDK_INT < 26) return
+            val pixels = viewport.captureToImage().toPixelMap()
+            val density = compose.density.density
+            val y = (22 * density).toInt()
+            fun isCover(x: Float) = pixels[(x * density).toInt(), y] == Color.Red
+            assertTrue("Cover disappeared or moved with the page", isCover(22f) && isCover(widthDp - 5f))
+            assertFalse("Full-size artwork remained visible", isCover(widthDp + 5f))
+        }
         fun assertAligned(tag: String) {
             val expected = viewport.fetchSemanticsNode().boundsInRoot
             val actual = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
@@ -222,6 +243,7 @@ class HorizontalBackGestureUiTest {
                 compose.mainClock.advanceTimeByFrame()
                 compose.waitForIdle()
             }
+            if (systemEdge != null && fraction == .20f) assertCoverWidth(220f - (220f - 44f) * fraction)
             viewport.performTouchInput { up() }
             compose.waitForIdle()
         }
@@ -237,6 +259,7 @@ class HorizontalBackGestureUiTest {
             repeat(6) { compose.mainClock.advanceTimeByFrame() }
             assertTrue(compose.onNodeWithTag("theme").fetchSemanticsNode().positionInRoot.x != 0f)
             compose.onNodeWithTag("home").assertExists()
+            assertCoverWidth(220f - (220f - 44f) * .30f)
             if (commitSystem) {
                 val direction = if (systemEdge == NavigationEvent.EDGE_RIGHT) -1f else 1f
                 val origin = viewport.fetchSemanticsNode().positionInRoot.x
@@ -252,6 +275,7 @@ class HorizontalBackGestureUiTest {
                 }
                 compose.onNodeWithTag("theme").assertDoesNotExist()
                 assertAligned("home")
+                assertCoverWidth(44f)
                 compose.mainClock.autoAdvance = true
                 compose.runOnIdle {
                     owner.navigationEventDispatcher.removeInput(system)
@@ -265,7 +289,17 @@ class HorizontalBackGestureUiTest {
                 system.cancel()
                 androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
             }
-            compose.mainClock.advanceTimeBy(waitAfterCancel)
+            if (waitAfterCancel >= 120L) {
+                compose.mainClock.advanceTimeBy(64)
+                val page = compose.onNodeWithTag("theme").fetchSemanticsNode()
+                val root = viewport.fetchSemanticsNode()
+                val remaining = kotlin.math.abs(page.positionInRoot.x - root.positionInRoot.x) / root.size.width
+                assertCoverWidth(220f - (220f - 44f) * remaining)
+                compose.mainClock.advanceTimeBy(waitAfterCancel - 64L)
+                assertCoverWidth(220f)
+            } else {
+                compose.mainClock.advanceTimeBy(waitAfterCancel)
+            }
             repeat(6) {
                 drag(.14f)
                 compose.mainClock.advanceTimeBy(800)

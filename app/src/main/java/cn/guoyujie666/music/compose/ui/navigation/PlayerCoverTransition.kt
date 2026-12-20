@@ -4,24 +4,43 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.toSize
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
+import cn.guoyujie666.music.compose.ui.common.LocalPlayerCover
+import cn.guoyujie666.music.compose.ui.common.MaxPlayerCoverSize
+import cn.guoyujie666.music.compose.ui.common.PlayerCoverContent
 
 internal enum class PlayerTransitionRoute { OTHER, HOME, PLAYER }
 
@@ -33,11 +52,6 @@ internal fun usesPlayerCoverTransition(
     else -> false
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
-internal val LocalPlayerSharedTransition = staticCompositionLocalOf<SharedTransitionScope?> { null }
-
-internal val LocalPlayerCoverFlip = staticCompositionLocalOf { false }
-
 internal fun playerCoverFlipTarget(expanded: Boolean, visible: Boolean): Float =
     if (expanded == visible) 1f else 0f
 
@@ -45,66 +59,119 @@ internal fun playerCoverFlipTarget(expanded: Boolean, visible: Boolean): Float =
 internal fun playerCoverRotationY(progress: Float): Float =
     if (progress < 0.5f) progress * 180f else (progress - 1f) * 180f
 
-private const val PLAYER_COVER_KEY = "playback-shared-cover"
 internal const val PLAYER_COVER_TRANSITION_MS = 320
+
+internal fun <T> playerCoverAnimationSpec() = tween<T>(PLAYER_COVER_TRANSITION_MS, easing = FastOutSlowInEasing)
 
 /** Home stays anchored underneath; only the player surface fades around the traveling cover. */
 internal fun playerCoverSceneTransform(opening: Boolean): ContentTransform = if (opening) {
-    fadeIn(tween(PLAYER_COVER_TRANSITION_MS, easing = FastOutSlowInEasing)) togetherWith ExitTransition.None
+    fadeIn(playerCoverAnimationSpec()) togetherWith ExitTransition.None
 } else {
-    EnterTransition.None togetherWith fadeOut(tween(PLAYER_COVER_TRANSITION_MS, easing = FastOutSlowInEasing))
+    EnterTransition.None togetherWith fadeOut(playerCoverAnimationSpec())
 }
 
 /** Both sides describe the same shape at each end of the shared transition. */
 internal fun playerCoverCornerRadius(expanded: Boolean, visible: Boolean, miniRadius: Dp = 6.dp): Dp =
     if (expanded == visible) 16.dp else miniRadius
 
-internal fun playerCoverCornerAnimationSpec() =
-    tween<Dp>(PLAYER_COVER_TRANSITION_MS, easing = FastOutSlowInEasing)
+private class CoverAnchor(val fraction: State<Float>?) {
+    var bounds by mutableStateOf(Rect.Zero)
+}
 
-/** Share one clip with the image; its radius follows the seekable navigation transition. */
-@OptIn(ExperimentalSharedTransitionApi::class)
+private class CoverPair {
+    var mini by mutableStateOf<CoverAnchor?>(null)
+    var player by mutableStateOf<CoverAnchor?>(null)
+
+    val paired get() = mini?.bounds?.isEmpty == false && player?.bounds?.isEmpty == false
+}
+
+private val LocalCoverPair = staticCompositionLocalOf<CoverPair?> { null }
+private class SceneOrigin { var coordinates: LayoutCoordinates? = null }
+private val LocalSceneOrigin = staticCompositionLocalOf<SceneOrigin?> { null }
+
+// Measure relative to each page, so neither page's horizontal slide affects the cover path.
+@Composable
+internal fun PlayerCoverScene(modifier: Modifier, content: @Composable () -> Unit) {
+    val origin = remember { SceneOrigin() }
+    CompositionLocalProvider(LocalSceneOrigin provides origin) {
+        Box(modifier.onPlaced { origin.coordinates = it }) { content() }
+    }
+}
+
+/** Keep the overlay at a fixed resolution. Only its layer changes as the user drags. */
+@Composable
+internal fun PlayerCoverHost(
+    flip: Boolean,
+    backProgress: () -> Float?,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val pair = remember { CoverPair() }
+    val miniRadius = miniCoverRadius()
+    Box(modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalCoverPair provides pair, content = content)
+        PlayerCoverContent(
+            modifier = Modifier.align(AbsoluteAlignment.TopLeft)
+                .widthIn(max = MaxPlayerCoverSize).aspectRatio(1f).graphicsLayer {
+                    val mini = pair.mini
+                    val player = pair.player
+                    if (mini == null || player == null || !pair.paired || size.isEmpty()) {
+                        alpha = 0f
+                        return@graphicsLayer
+                    }
+                    // Prefer the live gesture, including its settle/rollback frames. A normal
+                    // push or button pop follows the player's NavDisplay animation instead.
+                    val fraction = backProgress()?.let { 1f - it } ?: player.fraction?.value ?: 1f
+                    val bounds = lerp(mini.bounds, player.bounds, fraction)
+                    translationX = bounds.center.x - size.width / 2
+                    translationY = bounds.center.y - size.height / 2
+                    scaleX = bounds.width / size.width
+                    scaleY = scaleX
+                    if (flip) {
+                        rotationY = playerCoverRotationY(fraction)
+                        cameraDistance = size.width * 4f
+                    }
+                    shape = RoundedCornerShape(lerp(miniRadius, 16.dp, fraction) / scaleX)
+                    clip = true
+                },
+            expanded = true,
+            contentDescription = null,
+        )
+    }
+}
+
+@Composable
+private fun miniCoverRadius() = if (LocalPlayerCover.current == null) 8.dp else 6.dp
+
 @Composable
 internal fun Modifier.sharedPlayerCover(
     enabled: Boolean = true,
     expanded: Boolean = false,
-    miniCornerRadius: Dp = 6.dp
 ): Modifier {
-    val sharedScope = LocalPlayerSharedTransition.current
-    // During an interactive back slide the artwork must stay inside its page's layer.
-    if (!enabled || sharedScope == null || LocalSlidingBack.current) {
-        return clip(RoundedCornerShape(playerCoverCornerRadius(expanded, visible = true, miniRadius = miniCornerRadius)))
-    }
-    val visibility = LocalNavAnimatedContentScope.current
-    val cornerRadius = visibility.transition.animateDp(
-        transitionSpec = { playerCoverCornerAnimationSpec() },
-        label = "playerCoverCornerRadius"
-    ) { state ->
-        playerCoverCornerRadius(expanded, visible = state == EnterExitState.Visible, miniRadius = miniCornerRadius)
-    }
-    val flipProgress = if (LocalPlayerCoverFlip.current) {
-        visibility.transition.animateFloat(
-            transitionSpec = { tween(PLAYER_COVER_TRANSITION_MS, easing = FastOutSlowInEasing) },
-            label = "playerCoverFlip"
+    val pair = LocalCoverPair.current
+    val origin = LocalSceneOrigin.current
+    val clipped = clip(RoundedCornerShape(playerCoverCornerRadius(expanded, visible = true, miniRadius = miniCoverRadius())))
+    if (!enabled || pair == null || origin == null) return clipped
+    val fraction = if (expanded) {
+        LocalNavAnimatedContentScope.current.transition.animateFloat(
+            transitionSpec = { playerCoverAnimationSpec() },
+            label = "playerCoverExpansion"
         ) { state ->
             playerCoverFlipTarget(expanded, visible = state == EnterExitState.Visible)
         }
     } else null
-    return with(sharedScope) {
-        val coverState = rememberSharedContentState(PLAYER_COVER_KEY)
-        this@sharedPlayerCover.sharedElement(
-            sharedContentState = coverState,
-            animatedVisibilityScope = visibility,
-            boundsTransform = { _, _ -> tween(PLAYER_COVER_TRANSITION_MS, easing = FastOutSlowInEasing) },
-            zIndexInOverlay = 1f
-        ).graphicsLayer {
-            // Read the animation during drawing, including a partially cancelled back gesture.
-            if (flipProgress != null && coverState.isMatchFound) {
-                rotationY = playerCoverRotationY(flipProgress.value)
-                cameraDistance = (size.width * 4f).coerceAtLeast(1f)
-            }
-            shape = RoundedCornerShape(cornerRadius.value)
-            clip = true
+    val anchor = remember(fraction) { CoverAnchor(fraction) }
+    DisposableEffect(pair, anchor) {
+        if (expanded) pair.player = anchor else pair.mini = anchor
+        onDispose {
+            if (pair.player === anchor) pair.player = null
+            if (pair.mini === anchor) pair.mini = null
         }
+    }
+    return clipped.onPlaced { coordinates ->
+        val page = origin.coordinates ?: return@onPlaced
+        anchor.bounds = Rect(page.localPositionOf(coordinates), coordinates.size.toSize())
+    }.drawWithContent {
+        if (!pair.paired) drawContent()
     }
 }

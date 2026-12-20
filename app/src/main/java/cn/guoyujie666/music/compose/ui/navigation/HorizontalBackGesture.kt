@@ -5,15 +5,14 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,7 +47,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 internal val LocalBackGestures = compositionLocalOf { BackGestureSettings() }
-internal val LocalSlidingBack = compositionLocalOf { false }
 
 private const val returnFraction = 0.25f
 
@@ -61,9 +59,18 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
     var shared by mutableStateOf(false)
     private data class Exit(val key: Any, val direction: Float)
     private var departure by mutableStateOf<Exit?>(null)
+    private val mounted = mutableStateSetOf<Any>()
+    private var previewKey by mutableStateOf<Any?>(null)
+
+    fun backProgress(): Float? {
+        if (departure != null) return 1f
+        val gesture = display?.transitionState as? NavigationEventTransitionState.InProgress
+        return gesture?.latestEvent?.progress?.coerceIn(0f, 1f)
+    }
 
     fun holdExit(edge: Int) {
         // The dispatcher goes idle before NavDisplay disposes the outgoing scene.
+        previewKey = null
         departure = display?.currentInfo?.scene?.let { Exit(it.key, slideDirection(edge)) }
     }
 
@@ -76,31 +83,40 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
     ) : Scene<T> by page {
         override val content: @Composable () -> Unit = {
             DisposableEffect(motion, key) {
-                onDispose { if (motion.departure?.key == key) motion.departure = null }
-            }
-            val sliding by remember(motion) {
-                derivedStateOf {
-                    motion.departure != null ||
-                        motion.display?.transitionState is NavigationEventTransitionState.InProgress
+                motion.mounted.add(key)
+                val state = motion.display
+                if (state?.transitionState is NavigationEventTransitionState.InProgress &&
+                    key == state.backInfo.lastOrNull()?.scene?.key
+                ) motion.previewKey = key
+                onDispose {
+                    motion.mounted.remove(key)
+                    if (motion.previewKey == key) motion.previewKey = null
+                    if (motion.departure?.key == key) motion.departure = null
                 }
             }
-            Box(Modifier.fillMaxSize().graphicsLayer {
+            PlayerCoverScene(Modifier.fillMaxSize().graphicsLayer {
                 val state = motion.display
                 val gesture = state?.transitionState as? NavigationEventTransitionState.InProgress
                 val exit = motion.departure
+                val target = state?.backInfo?.lastOrNull()?.scene?.key
+                // A cancelled preview may survive briefly behind a transparent player.
+                if (motion.shared && gesture == null && key == motion.previewKey && key == target) {
+                    alpha = 0f
+                }
                 translationX = if (exit?.key == key) exit.direction * size.width
-                else if (gesture == null) 0f else {
+                // NavDisplay needs a frame to compose the destination and both cover anchors.
+                else if (gesture == null || target == null || target !in motion.mounted) 0f else {
                     val event = gesture.latestEvent
                     val progress = event.progress.coerceIn(0f, 1f)
                     val offset = when {
                         key == state.currentInfo.scene.key -> progress
-                        motion.shared && key == state.backInfo.lastOrNull()?.scene?.key -> progress - 1f
+                        motion.shared && key == target -> progress - 1f
                         else -> 0f
                     }
                     slideDirection(event.swipeEdge) * size.width * offset
                 }
             }) {
-                CompositionLocalProvider(LocalSlidingBack provides sliding) { page.content() }
+                page.content()
             }
         }
     }

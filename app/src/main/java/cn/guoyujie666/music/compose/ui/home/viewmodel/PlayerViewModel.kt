@@ -118,7 +118,6 @@ class PlayerViewModel @Inject constructor(
     val playInfo: StateFlow<PlayInfo> = playerController.playInfo
     val defaultListVersion: StateFlow<Long> = playerController.defaultListVersion
     val lyricLines: StateFlow<List<LyricLine>> = playerController.lyricLines
-    val albumArt: StateFlow<String?> = playerController.albumArt
     val comments = playerController.comments
     fun fetchComments() = playerController.fetchComments()
     fun loadMoreComments(sort: cn.guoyujie666.music.compose.core.music.CommentSort) = playerController.loadMoreComments(sort)

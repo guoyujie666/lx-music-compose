@@ -18,6 +18,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import cn.guoyujie666.music.compose.core.model.BackGestureSettings
+import cn.guoyujie666.music.compose.ui.common.LocalPlayerCover
+import cn.guoyujie666.music.compose.ui.common.rememberPlayerCover
 import cn.guoyujie666.music.compose.ui.navigation.AppNavigation
 import cn.guoyujie666.music.compose.ui.home.tabs.PhoneUpdateResult
 import cn.guoyujie666.music.compose.ui.playdetail.components.LocalBackgroundArtwork
@@ -41,21 +43,22 @@ fun LxMusicApp(viewModel: MainViewModel, onDarkThemeChanged: (Boolean) -> Unit) 
     val colorSettings = themeColors ?: return
     SideEffect { onDarkThemeChanged(darkTheme) }
 
-    val artwork = if (uiState.isAppInitialized && colorSettings.dynamicBackground) {
+    val cover = if (uiState.isAppInitialized) {
         val current by viewModel.currentMusicInfo.collectAsStateWithLifecycle()
         val albumArt by viewModel.albumArt.collectAsStateWithLifecycle()
-        val cover = current?.musicInfo?.let {
+        val url = current?.musicInfo?.let {
             albumArt?.takeIf(String::isNotBlank) ?: it.meta.picUrl?.takeIf(String::isNotBlank)
         }
-        rememberPlayerArtwork(cover)
+        rememberPlayerCover(url)
     } else null
+    val artwork = if (colorSettings.dynamicBackground) rememberPlayerArtwork(cover?.url) else null
     LxMusicTheme(darkTheme = darkTheme, colorSettings = colorSettings, artworkSeed = artwork?.seed) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.surface
         ) {
             if (uiState.isAppInitialized) {
-                CompositionLocalProvider(LocalBackgroundArtwork provides artwork) {
+                CompositionLocalProvider(LocalBackgroundArtwork provides artwork, LocalPlayerCover provides cover) {
                     // Keep the navigation host in the same slot when either option changes.
                     Box(Modifier.fillMaxSize()) {
                         if (colorSettings.usesSharedBackground) {
