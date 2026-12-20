@@ -13,6 +13,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.ui.i18n.Strings
+import cn.guoyujie666.music.compose.core.player.AudioStreamInfo
+import cn.guoyujie666.music.compose.core.player.ProbedStream
 import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.*
 import org.junit.Rule
@@ -33,7 +35,7 @@ class SongQualityMenuTest {
                     PlayDetailHeader(title, "Artist", rememberPagerState { 2 }, {}, {}) {
                         SongQualityMenu(quality, probe = {
                             probes += it
-                            if (it == "flac") url else null
+                            if (it == "flac") ProbedStream(url, AudioStreamInfo(bytes = 12500000, bits = 24, sampleRate = 96000)) else null
                         }, onSelect = { tier, stream ->
                             quality = tier
                             selected = stream
@@ -51,10 +53,11 @@ class SongQualityMenuTest {
         assertTrue(qualityBounds.right <= lyrics.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left)
         ui.runOnIdle { assertTrue(probes.isEmpty()) }
         button.performClick()
+        ui.onNodeWithText("24 bit · 96 kHz · 12.5 MB").assertIsDisplayed()
         ui.onNodeWithText("FLAC", substring = true).assertIsDisplayed().performClick()
         ui.runOnIdle {
             assertEquals(url, selected)
-            assertEquals(listOf("192k", "320k", "flac", "flac24bit"), probes)
+            assertEquals(listOf("128k", "192k", "320k", "flac", "flac24bit"), probes)
         }
         ui.onNodeWithText("FLAC").assertIsDisplayed()
     }

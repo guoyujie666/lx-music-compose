@@ -930,17 +930,20 @@ class PlayerController @Inject constructor(
         return url
     }
 
-    suspend fun probeQuality(song: MusicInfo, quality: Quality): String? {
+    suspend fun probeQuality(song: MusicInfo, quality: Quality): ProbedStream? {
         val stream = activeStream ?: return null
         if (song.isLocal || _currentMusicInfo.value?.musicInfo != song || quality !in playbackQualityOptions) return null
-        val apiId = settingsManager.getSettings().apiSource
-        val target = stream.song
-        val url = resolveUrl(target, quality, playbackSource(target, apiId), apiId, probing = true)
-        if (url == stream.url || (!url.startsWith("https://") && !url.startsWith("http://"))) return null
-        if (!exoPlayerManager.validateAudioCache(url, clearIncomplete = false) &&
-            !canOpenAudioStream(android.net.Uri.parse(url))
-        ) return null
-        return url.takeIf { activeStream === stream && pendingStream == null }
+        val url = if (quality == stream.quality) stream.url else {
+            val apiId = settingsManager.getSettings().apiSource
+            val target = stream.song
+            resolveUrl(target, quality, playbackSource(target, apiId), apiId, probing = true)
+                .takeUnless { it == stream.url } ?: return null
+        }
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return null
+        val info = if (exoPlayerManager.validateAudioCache(url, clearIncomplete = false)) {
+            exoPlayerManager.inspectCachedAudio(url)
+        } else probeAudioStream(android.net.Uri.parse(url)) ?: return null
+        return ProbedStream(url, info).takeIf { activeStream === stream && pendingStream == null }
     }
 
     @MainThread

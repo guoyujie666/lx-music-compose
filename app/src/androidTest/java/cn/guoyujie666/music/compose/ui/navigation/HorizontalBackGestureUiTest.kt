@@ -50,6 +50,7 @@ import androidx.navigationevent.compose.NavigationEventState
 import cn.guoyujie666.music.compose.ui.common.LocalPlayerCover
 import cn.guoyujie666.music.compose.ui.common.PlayerCover
 import cn.guoyujie666.music.compose.ui.common.PlayerCoverImage
+import cn.guoyujie666.music.compose.ui.common.swapEntrance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -126,6 +127,43 @@ class HorizontalBackGestureUiTest {
         }
         page.performTouchInput { up() }
         compose.runOnIdle { assertEquals(0, pops) }
+    }
+
+    @Test
+    fun previewRestoresContentInPlaceButChangingListStillAnimates() {
+        var visible by mutableStateOf(false)
+        var playlist by mutableStateOf("default")
+        compose.setContent {
+            Box(Modifier.fillMaxSize().testTag("frame")) {
+                if (visible) {
+                    Box(Modifier.fillMaxSize().swapEntrance(playlist)) {
+                        Box(Modifier.size(24.dp).testTag("row"))
+                    }
+                }
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        fun offset() = compose.onNodeWithTag("row").fetchSemanticsNode().positionInRoot.y -
+            compose.onNodeWithTag("frame").fetchSemanticsNode().positionInRoot.y
+        fun render(change: () -> Unit) {
+            compose.runOnIdle {
+                change()
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            }
+            repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        }
+        repeat(2) {
+            render { visible = true }
+            assertEquals(0f, offset(), 0f)
+            render { visible = false }
+            compose.onNodeWithTag("row").assertDoesNotExist()
+        }
+        render { visible = true }
+        render { playlist = "love" }
+        assertTrue(offset() > 0f)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(0f, offset(), 0f)
     }
 
     @Test

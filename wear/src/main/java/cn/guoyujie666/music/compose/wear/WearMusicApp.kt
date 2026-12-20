@@ -47,6 +47,7 @@ import cn.guoyujie666.music.compose.core.music.CommentSort
 import cn.guoyujie666.music.compose.core.music.LeaderboardItem
 import cn.guoyujie666.music.compose.core.music.SongCommentsState
 import cn.guoyujie666.music.compose.core.player.SleepTimerState
+import cn.guoyujie666.music.compose.core.player.ProbedStream
 import cn.guoyujie666.music.compose.wear.comment.WearCommentImagePreviewScreen
 import cn.guoyujie666.music.compose.wear.comment.WearCommentScreen
 import cn.guoyujie666.music.compose.wear.discover.WearDiscoverHomeScreen
@@ -359,7 +360,7 @@ internal data class WearPhase3Callbacks(
     val onDismissNoCustomSourcePrompt: () -> Unit = {},
     val onNowPlayingShown: () -> Unit = {},
     val watchPositionMs: (() -> Long?)? = null,
-    val probeQuality: suspend (MusicInfo, Quality) -> String? = { _, _ -> null },
+    val probeQuality: suspend (MusicInfo, Quality) -> ProbedStream? = { _, _ -> null },
     val onSelectSongQuality: (String, Quality, String?) -> Boolean = { _, _, _ -> false },
     val onEnsureHotSearch: () -> Unit = {},
     val onSearch: (String) -> Unit = {},

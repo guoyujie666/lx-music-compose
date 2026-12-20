@@ -186,7 +186,10 @@ class PlayerControllerTest {
         controller.pause()
         position = 73_500
         val request = loads.single().requestId
-        val url = controller.probeQuality(a, "flac")
+        coEvery { manager.inspectCachedAudio(any()) } returns AudioStreamInfo(bytes = 1234567)
+        val probe = controller.probeQuality(a, "flac")
+        assertEquals(1234567L, probe?.info?.bytes)
+        val url = probe?.url
         assertEquals("https://audio.test/A/flac", url)
         assertTrue(controller.selectQuality(a, "flac", url))
         assertEquals(request, loads.last().requestId)

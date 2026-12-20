@@ -57,6 +57,10 @@ class ExoPlayerManager @Inject constructor(
         return withContext(Dispatchers.IO) { validatePlaybackCache(cache, url, clearIncomplete) }
     }
 
+    internal suspend fun inspectCachedAudio(url: String) = withContext(Dispatchers.IO) {
+        probeCachedAudio(cache, url)
+    }
+
     private val preparationLock = PlaybackPreparationLock {
         (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
             ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lx-music:prepare")

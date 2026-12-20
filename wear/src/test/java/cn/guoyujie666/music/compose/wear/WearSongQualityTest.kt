@@ -1,6 +1,8 @@
 package cn.guoyujie666.music.compose.wear
 
 import android.content.Context
+import cn.guoyujie666.music.compose.core.player.AudioStreamInfo
+import cn.guoyujie666.music.compose.core.player.ProbedStream
 import android.net.Uri
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
@@ -10,7 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
-import cn.guoyujie666.music.compose.core.player.canOpenAudioStream
+import cn.guoyujie666.music.compose.core.player.probeAudioStream
 import cn.guoyujie666.music.compose.wear.userapi.WearResolveUrlResult
 import cn.guoyujie666.music.compose.wearsync.ProxyUrlRequest
 import cn.guoyujie666.music.compose.wearsync.ProxyUrlResponse
@@ -48,7 +50,7 @@ class WearSongQualityTest {
                 probes.add(quality)
                 when (quality) {
                     "192k" -> error("source unavailable")
-                    "flac" -> url
+                    "flac" -> ProbedStream(url, AudioStreamInfo(bytes = 12345678, codec = "FLAC", bits = 16, sampleRate = 44100, channels = 2))
                     else -> null
                 }
             },
@@ -73,7 +75,8 @@ class WearSongQualityTest {
         ui.onNodeWithText("128k Standard").assertIsSelected()
         ui.onNodeWithText("192k High").assertDoesNotExist()
         ui.onNodeWithText("320k HQ").assertDoesNotExist()
-        ui.runOnIdle { assertEquals(listOf("192k", "320k", "flac", "flac24bit"), probes) }
+        ui.runOnIdle { assertEquals(listOf("128k", "192k", "320k", "flac", "flac24bit"), probes) }
+        ui.onNodeWithText("12.3 MB", substring = true).assertExists()
         ui.onNodeWithText("FLAC Lossless").performClick()
         ui.runOnIdle { assertEquals(Triple(song.id, "flac", url), selected) }
         ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Switch quality"))
@@ -88,7 +91,8 @@ class WearSongQualityTest {
                 SongQualityScreen(track.value, "128k", probe = { music, quality ->
                     when {
                         music.id != song.id -> null
-                        quality == "192k" -> url
+                        quality == "128k" -> null
+                        quality == "192k" -> ProbedStream(url, AudioStreamInfo())
                         else -> try { awaitCancellation() } finally { cancelled = true }
                     }
                 }, onSelect = { _, _ -> false })
@@ -167,6 +171,39 @@ class WearSongQualityTest {
         assertEquals(listOf("replaceMediaItem", "seekTo"), calls)
     }
 
+    @Test fun skipsLargeCoverWithOneBoundedRangeAndHandlesIgnoredRanges() = runBlocking {
+        for (supportsRange in listOf(true, false)) {
+            ServerSocket(0, 2, java.net.InetAddress.getByName("127.0.0.1")).use { server ->
+                server.soTimeout = 5000
+                val requests = async(Dispatchers.IO) {
+                    List(2) { index ->
+                        server.accept().use { socket ->
+                            socket.soTimeout = 5000
+                            val range = socket.getInputStream().bufferedReader().lineSequence()
+                                .takeWhile { it.isNotEmpty() }.single { it.startsWith("Range:", true) }
+                            val payload = if (index == 0) {
+                                // ID3v2 with a 16 KiB picture. Audio starts at 16394.
+                                byteArrayOf(73, 68, 51, 3, 0, 0, 0, 1, 0, 0).copyOf(8192)
+                            } else byteArrayOf(-1, -5, -112, 0)
+                            val start = if (index == 0) 0 else 16394
+                            val status = if (index == 0 || supportsRange) {
+                                "206 Partial Content\r\nContent-Range: bytes $start-${start + payload.size - 1}/9400000"
+                            } else "200 OK"
+                            val response = "HTTP/1.1 $status\r\nContent-Type: audio/mpeg\r\n" +
+                                "Content-Length: ${payload.size}\r\nConnection: close\r\n\r\n"
+                            socket.getOutputStream().write(response.toByteArray() + payload)
+                            range.substringAfter(':').trim()
+                        }
+                    }
+                }
+                val info = probeAudioStream(Uri.parse("http://127.0.0.1:${server.localPort}/large"))
+                assertEquals(listOf("bytes=0-8191", "bytes=16394-24585"), requests.await())
+                assertEquals(9400000L, info?.bytes)
+                assertEquals(if (supportsRange) 128 else null, info?.kbps)
+            }
+        }
+    }
+
     @Test fun probeRequestsOnlyASmallRangeAndRejectsErrorPages() = runBlocking {
         for (type in listOf("audio/flac", "text/html")) {
             ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { server ->
@@ -176,14 +213,15 @@ class WearSongQualityTest {
                         socket.soTimeout = 5000
                         val headers = socket.getInputStream().bufferedReader().lineSequence().takeWhile { it.isNotEmpty() }.toList()
                         val response = "HTTP/1.1 206 Partial Content\r\nContent-Type: $type\r\n" +
-                            "Content-Length: 32\r\nConnection: close\r\n\r\n" + "fLaC".repeat(8)
+                            "Content-Range: bytes 0-31/23456789\r\nContent-Length: 32\r\nConnection: close\r\n\r\n" + "fLaC".repeat(8)
                         socket.getOutputStream().write(response.toByteArray())
                         headers
                     }
                 }
-                val opened = canOpenAudioStream(Uri.parse("http://127.0.0.1:${server.localPort}/stream"))
-                assertTrue(request.await().any { it.equals("Range: bytes=0-31", ignoreCase = true) })
-                assertEquals(type == "audio/flac", opened)
+                val opened = probeAudioStream(Uri.parse("http://127.0.0.1:${server.localPort}/stream"))
+                assertTrue(request.await().any { it.equals("Range: bytes=0-8191", ignoreCase = true) })
+                assertEquals(type == "audio/flac", opened != null)
+                if (opened != null) assertEquals(23456789L, opened.bytes)
             }
         }
     }

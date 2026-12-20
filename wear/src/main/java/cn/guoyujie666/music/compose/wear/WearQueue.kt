@@ -9,7 +9,8 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.Quality
-import cn.guoyujie666.music.compose.core.player.canOpenAudioStream
+import cn.guoyujie666.music.compose.core.player.ProbedStream
+import cn.guoyujie666.music.compose.core.player.probeAudioStream
 import cn.guoyujie666.music.compose.wear.library.toPlayableMediaItem
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
 import cn.guoyujie666.music.compose.wear.sync.WearSyncController
@@ -95,12 +96,15 @@ internal class WearStreamResolver @Inject constructor(
         return resolve(song, quality, exact = false)
     }
 
-    suspend fun probeQuality(song: MusicInfo, quality: Quality): String? {
+    suspend fun probeQuality(song: MusicInfo, quality: Quality): ProbedStream? {
         if (song.isLocal) return null
-        val result = resolve(song, quality, exact = true) as? WearResolveUrlResult.Resolved ?: return null
-        val uri = result.mediaItem.forWatchNetwork().localConfiguration?.uri ?: return null
-        if (preferences.sameStream(song.id, uri)) return null
-        return uri.toString().takeIf { canOpenAudioStream(uri) }
+        val uri = preferences.streamUri(song.id, quality) ?: run {
+            val result = resolve(song, quality, exact = true) as? WearResolveUrlResult.Resolved ?: return null
+            val candidate = result.mediaItem.forWatchNetwork().localConfiguration?.uri ?: return null
+            if (preferences.sameStream(song.id, candidate)) return null
+            candidate
+        }
+        return probeAudioStream(uri)?.let { ProbedStream(uri.toString(), it) }
     }
 
     private suspend fun resolve(song: MusicInfo, quality: Quality, exact: Boolean): WearResolveUrlResult {

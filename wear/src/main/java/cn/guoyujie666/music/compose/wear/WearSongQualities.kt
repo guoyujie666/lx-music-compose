@@ -25,6 +25,8 @@ internal class WearSongQualities @Inject constructor(@ApplicationContext context
 
     fun resolvedQuality(mediaId: String): Quality? = streams.get(mediaId)?.quality
 
+    fun streamUri(mediaId: String, quality: Quality): Uri? = streams.get(mediaId)?.takeIf { it.quality == quality }?.uri
+
     fun sameStream(mediaId: String, uri: Uri): Boolean = streams.get(mediaId)?.uri == uri
 
     fun get(mediaId: String): Quality? = prefs.getString(mediaId, null)?.takeIf { it in wearDownloadQualityOptions }

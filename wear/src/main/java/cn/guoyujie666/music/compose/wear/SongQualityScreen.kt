@@ -34,6 +34,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.core.player.probePlaybackQualities
+import cn.guoyujie666.music.compose.core.player.ProbedStream
 import cn.guoyujie666.music.compose.wear.download.qualityLabelRes
 import cn.guoyujie666.music.compose.wear.download.wearDownloadQualityOptions
 
@@ -41,20 +42,21 @@ import cn.guoyujie666.music.compose.wear.download.wearDownloadQualityOptions
 internal fun SongQualityScreen(
     song: MusicInfo,
     current: Quality?,
-    probe: suspend (MusicInfo, Quality) -> String?,
+    probe: suspend (MusicInfo, Quality) -> ProbedStream?,
     onSelect: (Quality, String?) -> Boolean,
 ) = key(song.id) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
     var attempt by remember { mutableIntStateOf(0) }
-    val streams = remember(attempt, current) { mutableStateMapOf<Quality, String>() }
+    val streams = remember(attempt, current) { mutableStateMapOf<Quality, ProbedStream>() }
+    val noAlternatives = streams.keys.none { it != current }
     var checking by remember(attempt, current) { mutableStateOf(true) }
     var failed by remember(attempt) { mutableStateOf(false) }
 
-    // The current stream is already known. Probe other tiers serially and discard URLs on exit.
+    // Read the active stream first. Discard URLs and their metadata together on exit.
     LaunchedEffect(attempt, current) {
-        probePlaybackQualities(current) { probe(song, it) }.collect { (quality, url) ->
-            streams[quality] = url
+        probePlaybackQualities(current) { probe(song, it) }.collect { (quality, stream) ->
+            streams[quality] = stream
         }
         checking = false
     }
@@ -78,19 +80,22 @@ internal fun SongQualityScreen(
             items(wearDownloadQualityOptions.filter { it == current || it in streams }, key = { it }) { quality ->
                 RadioButton(
                     selected = quality == current,
-                    onSelect = { failed = !onSelect(quality, streams[quality]) },
+                    onSelect = { failed = !onSelect(quality, streams[quality]?.url) },
                     modifier = Modifier.fillMaxWidth()
                         .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     label = { Text(stringResource(qualityLabelRes(quality))) },
+                    secondaryLabel = streams[quality]?.info?.description()?.let { details ->
+                        { Text(details, style = MaterialTheme.typography.bodySmall, maxLines = 5) }
+                    },
                 )
             }
             item {
                 val message = when {
                     failed -> R.string.quality_switch_failed
                     checking -> R.string.quality_probing
-                    streams.isEmpty() -> R.string.quality_no_others
+                    noAlternatives -> R.string.quality_no_others
                     else -> R.string.quality_remember
                 }
                 Text(
@@ -101,7 +106,7 @@ internal fun SongQualityScreen(
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                 )
             }
-            if (!checking && (failed || streams.isEmpty())) {
+            if (!checking && (failed || noAlternatives)) {
                 item {
                     FilledTonalButton(
                         onClick = { attempt++ },

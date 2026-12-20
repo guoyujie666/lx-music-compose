@@ -129,11 +129,18 @@ internal fun SourceMenuButton(
 
 /** Single-choice menu row with the M3E selected shape and a check mark. */
 @Composable
-internal fun MenuChoice(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun MenuChoice(label: String, selected: Boolean, supporting: String? = null, onClick: () -> Unit) {
     SelectableDropdownMenuItem(
         selected = selected,
         onClick = onClick,
-        text = { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(Modifier.padding(vertical = 4.dp)) {
+                Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (supporting != null) {
+                    Text(supporting, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
         shapes = MenuDefaults.itemShapes(selectedShape = MaterialTheme.shapes.large),
         leadingIcon = { Box(Modifier.size(MenuDefaults.LeadingIconSize)) },
         selectedLeadingIcon = { Icon(Icons.Rounded.Check, null) },
@@ -281,11 +288,20 @@ internal fun CollectionPickerCard(
  */
 @Composable
 internal fun Modifier.swapEntrance(key: Any?): Modifier {
-    val progress = remember(key) { Animatable(0f) }
+    // A back preview composes the previous page anew. Only animate an in-place change.
+    var previous by remember { mutableStateOf(key) }
+    val progress = remember { Animatable(1f) }
     val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val rise = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    val offset = remember(key) { Animatable(1f) }
-    LaunchedEffect(key) { launch { offset.animateTo(0f, rise) }; progress.animateTo(1f, fade) }
+    val offset = remember { Animatable(0f) }
+    LaunchedEffect(key) {
+        if (previous == key) return@LaunchedEffect
+        previous = key
+        offset.snapTo(1f)
+        progress.snapTo(0f)
+        launch { offset.animateTo(0f, rise) }
+        progress.animateTo(1f, fade)
+    }
     val distance = with(LocalDensity.current) { 24.dp.toPx() }
     return graphicsLayer {
         alpha = progress.value
