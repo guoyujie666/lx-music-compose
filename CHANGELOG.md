@@ -6,6 +6,26 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [2.0.4](https://github.com/guoyujie666/lx-music-compose/releases/tag/v2.0.4)
+
+手机和手表统一使用版本名 2.0.4，版本码 100007。
+
+### 播放与音质
+
+- 手机播放详情页和手表播放器的「更多选项」可查看当前音质、探测可用音质，并显示能获取到的文件大小和音频参数。切换后，下次播放这首歌会沿用所选音质。
+- 修复切歌后播放详情和列表仍显示上一首歌曲的问题。
+
+### 应用内更新
+
+- 双端发现新版本后，可选择直连 GitHub 或通过 GH-Proxy 下载安装包，支持查看进度、取消和重试。
+- 安装前校验包名、版本码和签名。首次安装时，按系统提示授权，返回应用后再次点「安装更新」。手表无法打开系统安装器时可扫码获取安装包。
+
+### 界面与交互
+
+- 手机端优化侧滑返回时的封面过渡，修复预见性返回时页面重复播放入场动画、封面闪烁和播放设置底部遮挡问题。
+- 手表端新增全局封面背景开关，支持深色、浅色和跟随系统。优化页面动画，修复顶部时间随列表滚动和方屏左滑时操作图标被遮挡的问题。
+- 重新设计手机和手表的崩溃堆栈页，便于查看和复制设备、系统及异常信息。
+
 ## [2.0.3](https://github.com/guoyujie666/lx-music-compose/releases/tag/v2.0.3)
 
 手机和手表统一使用版本名 2.0.3，版本码 100006。
