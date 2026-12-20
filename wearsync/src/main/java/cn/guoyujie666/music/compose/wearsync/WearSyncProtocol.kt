@@ -106,6 +106,7 @@ data class SyncBundlePayload(
 data class ProxyUrlRequest(
     val song: MusicInfo,
     val quality: String = "128k",
+    val exactQuality: Boolean = false,
 )
 
 @Serializable
@@ -114,6 +115,7 @@ data class ProxyUrlResponse(
     val url: String? = null,
     val resolvedSong: MusicInfo? = null,
     val reason: String? = null,
+    val resolvedQuality: String? = null,
 )
 
 @Serializable

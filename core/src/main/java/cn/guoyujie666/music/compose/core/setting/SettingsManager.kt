@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import cn.guoyujie666.music.compose.core.R
 import cn.guoyujie666.music.compose.core.model.PlayerCoverAnimation
 import cn.guoyujie666.music.compose.core.model.AppSetting
 import cn.guoyujie666.music.compose.core.model.AppearanceMode
@@ -158,8 +159,14 @@ class SettingsManager @Inject constructor(
     val settingsFlow: Flow<AppSetting> = context.dataStore.data.map(::readSettings)
 
     val appearanceModeFlow: Flow<AppearanceMode> = context.dataStore.data
-        .map { AppearanceMode.fromStorage(it[APPEARANCE_MODE_KEY]) }
+        .map(::readAppearanceMode)
         .distinctUntilChanged()
+
+    private fun readAppearanceMode(prefs: Preferences): AppearanceMode {
+        val saved = prefs[APPEARANCE_MODE_KEY]
+        if (saved == null && context.resources.getBoolean(R.bool.default_dark_appearance)) return AppearanceMode.Dark
+        return AppearanceMode.fromStorage(saved)
+    }
 
     val backGesturesFlow: Flow<BackGestureSettings> = context.dataStore.data
         .map(::readBackGestures)
@@ -187,7 +194,7 @@ class SettingsManager @Inject constructor(
     private fun readSettings(prefs: Preferences): AppSetting =
         AppSetting(
             version = prefs[KEY_VERSION] ?: "2.0.0",
-            appearanceMode = AppearanceMode.fromStorage(prefs[APPEARANCE_MODE_KEY]),
+            appearanceMode = readAppearanceMode(prefs),
             playerCoverAnimation = PlayerCoverAnimation.entries.firstOrNull {
                 it.name == prefs[KEY_PLAYER_COVER_ANIMATION]
             } ?: PlayerCoverAnimation.Zoom,

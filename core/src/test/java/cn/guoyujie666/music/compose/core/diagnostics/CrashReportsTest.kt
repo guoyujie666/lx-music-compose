@@ -25,6 +25,26 @@ class CrashReportsTest {
         assertTrue(report.contains("Suppressed: java.lang.IllegalAccessException"))
         assertFalse(report.contains("secret"))
         assertFalse(report.contains("abc123"))
+        val details = CrashDetails(store.load().single())
+        assertEquals("IllegalStateException", details.exception)
+        assertEquals("GET [URL]", details.message)
+        assertEquals("Watch", details.fields.first().second)
+        assertTrue(details.stack.any { it.highlight && it.raw.startsWith("Caused by:") })
+        assertTrue(details.stack.any { it.highlight && it.raw.startsWith("Suppressed:") })
+    }
+
+    @Test fun separatesSourceLocationWithoutChangingTheRawFrame() {
+        val original = "    at example.WySource.parseYrcLyric(WySource.kt:447)"
+        val line = CrashLine(original, first = false)
+        assertEquals("example.WySource.parseYrcLyric", line.text)
+        assertEquals("WySource.kt:447", line.location)
+        assertEquals(original, line.raw)
+    }
+
+    @Test fun unknownReportHeadersDoNotHideOriginalText() {
+        val original = "legacy report\nBuild xyz\n\nFailure\n    at example"
+        val details = CrashDetails(CrashReport("legacy report", original))
+        assertEquals(original, details.stack.joinToString("\n") { it.raw })
     }
 
     @Test fun boundsHistoryAndSupportsReadAndClearAcrossRestarts() {

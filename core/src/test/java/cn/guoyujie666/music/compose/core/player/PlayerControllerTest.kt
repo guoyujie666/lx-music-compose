@@ -56,6 +56,8 @@ class PlayerControllerTest {
     private val dispatcher = StandardTestDispatcher()
     private val savedState = mutableMapOf<String, Any?>()
     private val cachedState = mutableMapOf<String, Any?>()
+    private val qualities = mutableMapOf<String, Any?>()
+    private var streamReady: ((Long) -> Unit)? = null
     private val loads = mutableListOf<Load>()
     private val urlGates = mutableListOf<CompletableDeferred<Result<String>>>()
     private lateinit var context: Context
@@ -108,6 +110,8 @@ class PlayerControllerTest {
         context = mockk(relaxed = true)
         val playPreferences = preferences(savedState)
         val cachePreferences = preferences(cachedState)
+        val qualityPreferences = preferences(qualities)
+        every { context.getSharedPreferences("lx_song_qualities", Context.MODE_PRIVATE) } returns qualityPreferences
         every { context.getSharedPreferences("lx_play_state", Context.MODE_PRIVATE) } returns playPreferences
         every { context.getSharedPreferences("lx_cache", Context.MODE_PRIVATE) } returns cachePreferences
 
@@ -132,6 +136,7 @@ class PlayerControllerTest {
         coEvery { source.getLyric(any()) } returns Result.success(LyricInfo())
 
         every { manager.currentRequestId } answers { loadedRequestId }
+        every { manager.onStreamReady = any() } answers { streamReady = firstArg() }
         every { manager.currentPosition } answers { position }
         every { manager.duration } answers { detectedDuration }
         every { manager.onCompletion = any() } answers { completion = firstArg() }
@@ -167,6 +172,71 @@ class PlayerControllerTest {
         // Each test destroys inside runTest so its progress ticker cannot keep runTest alive.
         Dispatchers.resetMain()
         unmockkAll()
+    }
+
+    @Test
+    fun qualitySwitchKeepsPausedPositionAndIsRememberedOnlyForThisSong() = regression {
+        coEvery { source.getMusicUrl(any(), any()) } answers {
+            Result.success("https://audio.test/${firstArg<MusicInfo>().id}/${secondArg<String>()}")
+        }
+        coEvery { manager.validateAudioCache(any(), any()) } returns true
+        createController(AppSetting(playQuality = "128k"))
+        controller.playInList("main", listOf(a, b), 0)
+        runCurrent()
+        controller.pause()
+        position = 73_500
+        val request = loads.single().requestId
+        val url = controller.probeQuality(a, "flac")
+        assertEquals("https://audio.test/A/flac", url)
+        assertTrue(controller.selectQuality(a, "flac", url))
+        assertEquals(request, loads.last().requestId)
+        assertEquals(73_500L, loads.last().startPositionMs)
+        assertFalse(loads.last().autoPlay)
+        assertNull(qualities[a.id])
+        streamReady!!.invoke(request)
+        assertEquals("flac", qualities[a.id])
+        assertEquals("flac", controller.currentQuality.value)
+        controller.playNext(isAuto = false)
+        runCurrent()
+        assertCurrent(b)
+        assertEquals("128k", controller.currentQuality.value)
+        assertFalse(controller.selectQuality(a, "flac", url))
+        controller.playPrev(isAuto = false)
+        runCurrent()
+        assertCurrent(a)
+        assertEquals(url, loads.last().url)
+        assertEquals("flac", controller.currentQuality.value)
+    }
+
+    @Test
+    fun failedQualityChangeRestoresTheOriginalStreamWithoutSkipping() = regression {
+        createController(AppSetting(playQuality = "128k"))
+        controller.playInList("main", listOf(a, b), 0)
+        runCurrent()
+        val initial = loads.single()
+        position = 19_000
+        assertTrue(controller.selectQuality(a, "flac", "https://audio.test/broken"))
+        playerError!!.invoke(initial.requestId, "failed")
+        runCurrent()
+        assertEquals(initial.url, loads.last().url)
+        assertEquals(19_000L, loads.last().startPositionMs)
+        assertTrue(loads.last().autoPlay)
+        assertEquals("128k", controller.currentQuality.value)
+        assertNull(qualities[a.id])
+        assertCurrent(a)
+    }
+
+    @Test
+    fun missingPreferredQualityFallsBackWithoutLosingThePreference() = regression {
+        qualities[a.id] = "flac"
+        coEvery { source.getMusicUrl(a, "flac") } returns Result.failure(IllegalStateException("offline"))
+        createController(AppSetting(playQuality = "320k"))
+        controller.playInList("main", listOf(a), 0)
+        runCurrent()
+        assertEquals("320k", controller.currentQuality.value)
+        assertEquals("flac", qualities[a.id])
+        assertNull(cachedState["@url__${a.id}_flac"])
+        assertEquals(loads.single().url, cachedState["@url__${a.id}_320k"])
     }
 
     @Test

@@ -44,7 +44,6 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.RevealValue
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
-import androidx.wear.compose.material3.SwipeToReveal
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
@@ -271,7 +270,7 @@ internal fun LocalLibraryScreen(
                             scope.launch { revealState.animateTo(RevealValue.Covered) }
                         }
                     }
-                    SwipeToReveal(
+                    WearSwipeToReveal(
                         primaryAction = {
                             PrimaryActionButton(
                                 onClick = triggerPlayNext,

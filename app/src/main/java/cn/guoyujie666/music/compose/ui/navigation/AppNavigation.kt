@@ -145,6 +145,7 @@ fun AppNavigation(backGestures: BackGestureSettings) = SharedTransitionLayout(mo
             backInfo = sceneState.previousScenes.map { SceneInfo(it) },
             canGoBack = canGoBack,
             predictiveBackEnabled = backGestures.predictiveBackEnabled,
+            onGestureCommitted = motion::holdExit,
             onBack = onBack,
         )
         SideEffect {

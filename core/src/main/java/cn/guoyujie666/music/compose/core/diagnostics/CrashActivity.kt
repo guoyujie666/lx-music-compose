@@ -1,151 +1,114 @@
 package cn.guoyujie666.music.compose.core.diagnostics
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.view.Gravity
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.util.Log
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.ComponentActivity
 import cn.guoyujie666.music.compose.core.R
+import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
-/**
- * Runs in :crash. Keep the viewer independent of the player, Compose, DI and the dying process.
- * Read bounded private reports from disk rather than passing stack traces through Binder.
- */
-class CrashActivity : Activity() {
+/** Runs in :crash. Never start the player or transfer diagnostics through Binder. */
+class CrashActivity : ComponentActivity() {
+    // Each APK supplies its own UI toolkit. Core never needs to load either Material library.
+    interface Host {
+        fun showCrashPage(activity: CrashActivity)
+    }
+
     private val store by lazy { CrashReports(this) }
-    private val compact by lazy { resources.configuration.screenWidthDp < 300 }
+    private val starting by lazy { File(noBackupFilesDir, "crash-viewer-starting") }
     private var reports = emptyList<CrashReport>()
-    private var selected = 0
-    private var justCrashed = false
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private val current = MutableStateFlow(CrashPage())
+    val page = current.asStateFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        justCrashed = savedInstanceState?.getBoolean("crashed")
-            ?: (intent.getBooleanExtra("crashed", false) || store.hasPending())
         reports = store.load()
-        selected = savedInstanceState?.getInt("index")?.takeIf { it in reports.indices } ?: 0
-        render()
-    }
+        val index = savedInstanceState?.getInt("index")?.takeIf { it in reports.indices } ?: 0
+        val crashed = savedInstanceState?.getBoolean("crashed")
+            ?: (intent.getBooleanExtra("crashed", false) || store.hasPending())
+        current.value = CrashPage(reports.getOrNull(index), index, reports.size, crashed)
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putInt("index", selected)
-        outState.putBoolean("crashed", justCrashed)
-        super.onSaveInstanceState(outState)
+        // Composition can fail after setContent returns. If the last attempt never reached
+        // the screen, the next launch must still let the user copy the report.
+        val host = application as? Host
+        if (host != null && !starting.exists()) {
+            runCatching { starting.createNewFile() }
+            try {
+                host.showCrashPage(this)
+                return
+            } catch (e: Exception) {
+                Log.w("CrashActivity", "Could not create crash UI", e)
+            } catch (e: LinkageError) {
+                Log.w("CrashActivity", "Crash UI unavailable", e)
+            }
+        }
+        showBasicReport()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && justCrashed) store.markRead()
+        if (hasFocus) {
+            starting.delete()
+            if (current.value.justCrashed) store.markRead()
+        }
     }
 
-    private fun render() {
-        val round = resources.configuration.isScreenRound
-        val horizontal = dp(if (compact) 10 else 20)
-        val vertical = dp(if (round) 40 else 20)
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("index", current.value.index)
+        outState.putBoolean("crashed", current.value.justCrashed)
+        super.onSaveInstanceState(outState)
+    }
+
+    fun selectReport(index: Int) {
+        if (reports.isEmpty()) return
+        val next = index.mod(reports.size)
+        current.value = CrashPage(reports[next], next, reports.size)
+    }
+
+    fun copyReport() {
+        val copied = current.value.report?.copyToClipboard(this) ?: return
+        Toast.makeText(this, if (copied) R.string.crash_copied else R.string.crash_copy_failed, Toast.LENGTH_SHORT).show()
+    }
+
+    fun clearReports() {
+        if (!store.clear()) Toast.makeText(this, R.string.crash_clear_failed, Toast.LENGTH_SHORT).show()
+        reports = store.load()
+        current.value = CrashPage(reports.firstOrNull(), 0, reports.size)
+    }
+
+    private fun showBasicReport() {
+        val report = current.value.report
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(horizontal, vertical, horizontal, vertical)
+            val inset = (resources.displayMetrics.density * if (resources.configuration.isScreenRound) 32 else 16).toInt()
+            setPadding(inset, inset, inset, inset)
         }
-        val scroll = ScrollView(this).apply {
-            isFocusableInTouchMode = true
-            setBackgroundColor(0xff101318.toInt())
-            isFillViewport = true
-            addView(column, MATCH_PARENT, WRAP_CONTENT)
-            setOnApplyWindowInsetsListener { view, insets ->
-                @Suppress("DEPRECATION")
-                view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-                insets
-            }
-        }
-        setContentView(scroll)
-
-        fun label(value: String, title: Boolean = false) {
-            column.addView(TextView(this).apply {
-                text = value
-                textSize = if (title) (if (compact) 17f else 24f) else (if (compact) 12f else 14f)
-                setTextColor(if (title) 0xffe4e8f2.toInt() else 0xffbac4d5.toInt())
-                if (title) setTypeface(typeface, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setPadding(0, dp(4), 0, dp(8))
-            }, MATCH_PARENT, WRAP_CONTENT)
-        }
-
-        fun action(value: String, primary: Boolean = false, click: () -> Unit) {
+        fun button(label: Int, action: () -> Unit) {
             column.addView(Button(this).apply {
-                text = value
-                isAllCaps = false
-                textSize = if (compact) 13f else 15f
-                minHeight = dp(48)
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(24).toFloat()
-                    setColor(if (primary) 0xffabc7ff.toInt() else 0xff272f3a.toInt())
-                }
-                setTextColor(if (primary) 0xff052f60.toInt() else 0xffdae5f8.toInt())
-                setOnClickListener { click() }
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) })
+                setText(label)
+                setOnClickListener { action() }
+            })
         }
-
-        val report = reports.getOrNull(selected)
-        label(getString(if (justCrashed) R.string.crash_stopped else R.string.crash_title), title = true)
-        if (report == null) {
-            label(getString(R.string.crash_empty))
-        } else {
-            if (!compact) label(report.time)
-            action(getString(R.string.crash_copy), primary = true) {
-                val copied = report.copyToClipboard(this)
-                Toast.makeText(this, if (copied) R.string.crash_copied else R.string.crash_copy_failed, Toast.LENGTH_SHORT).show()
-            }
-        }
-        action(getString(R.string.crash_close)) { finishAndRemoveTask() }
-        if (report == null) return
-        if (reports.size > 1) {
-            action(getString(R.string.crash_next, selected + 1, reports.size)) {
-                selected = (selected + 1) % reports.size
-                justCrashed = false
-                render()
-            }
-        }
-        if (compact) label(report.time)
-        label(getString(R.string.crash_privacy))
-        action(getString(R.string.crash_clear)) {
-            AlertDialog.Builder(this)
-                .setMessage(R.string.crash_confirm)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.crash_clear) { _, _ ->
-                    if (!store.clear()) Toast.makeText(this, R.string.crash_clear_failed, Toast.LENGTH_SHORT).show()
-                    reports = store.load()
-                    selected = 0
-                    justCrashed = false
-                    render()
-                }.show()
-        }
-        // Limit each layout's height even for very long exceptions on a small, round display.
-        report.text.lineSequence().chunked(12).forEach { lines ->
+        if (report != null) button(R.string.crash_copy, ::copyReport)
+        button(R.string.crash_close, ::finishAndRemoveTask)
+        (report?.text ?: getString(R.string.crash_empty)).lineSequence().chunked(12).forEach { lines ->
             column.addView(TextView(this).apply {
                 typeface = Typeface.MONOSPACE
-                textSize = if (compact) 11f else 13f
-                setTextColor(0xffe1e6ef.toInt())
-                setBackgroundColor(0xff1b212b.toInt())
-                setPadding(dp(8), 0, dp(8), 0)
                 text = lines.joinToString("\n")
                 setTextIsSelectable(true)
-            }, MATCH_PARENT, WRAP_CONTENT)
+            })
         }
-        if (compact) scroll.requestFocus()
+        setContentView(ScrollView(this).apply { addView(column) })
     }
 
     companion object {
@@ -157,8 +120,7 @@ class CrashActivity : Activity() {
         }
 
         fun showPending(activity: Activity) {
-            // Retry only once if the OS blocked the initial background launch. A broken
-            // viewer must not trap the main app in a restart loop.
+            // Retry only once if the OS blocked the initial background launch.
             val store = CrashReports(activity)
             if (store.hasPending() && store.markRead()) open(activity, crashed = true)
         }

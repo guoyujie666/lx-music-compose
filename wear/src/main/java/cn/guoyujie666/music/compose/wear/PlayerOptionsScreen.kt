@@ -16,6 +16,7 @@ import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.runtime.Composable
@@ -49,6 +50,7 @@ import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import cn.guoyujie666.music.compose.wear.download.qualityLabelRes
 import kotlin.math.roundToInt
 
 @Composable
@@ -61,6 +63,7 @@ internal fun PlayerOptionsScreen(
     onOpenCurrentDetail: () -> Unit = {},
     onOpenComments: () -> Unit = {},
     onOpenSourceSwitch: () -> Unit = {},
+    onOpenQuality: (() -> Unit)? = null,
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
@@ -137,6 +140,22 @@ internal fun PlayerOptionsScreen(
                         icon = { Icon(Icons.AutoMirrored.Rounded.Comment, contentDescription = null) },
                         label = { Text(stringResource(R.string.comments_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     )
+                }
+                if (onOpenQuality != null) {
+                    item {
+                        FilledTonalButton(
+                            onClick = onOpenQuality,
+                            modifier = Modifier.fillMaxWidth()
+                                .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                                .transformedHeight(this, spec),
+                            transformation = SurfaceTransformation(spec),
+                            icon = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },
+                            label = { Text(stringResource(R.string.switch_quality)) },
+                            secondaryLabel = {
+                                Text(stringResource(playback.currentQuality?.let(::qualityLabelRes) ?: R.string.quality_unknown))
+                            },
+                        )
+                    }
                 }
                 item {
                     FilledTonalButton(

@@ -131,7 +131,9 @@ internal fun NowPlayingScreen(
                     )
                 },
                 background = {
-                    WearPlayerBackdrop(appearance, Modifier.matchParentSize())
+                    if (LocalWearBackdrop.current == null) {
+                        WearPlayerBackdrop(appearance, Modifier.matchParentSize())
+                    }
                 },
             )
         }

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -32,21 +34,27 @@ import androidx.wear.compose.foundation.pager.PagerDefaults
 import androidx.wear.compose.foundation.pager.PagerState
 import androidx.wear.compose.material3.AnimatedPage
 import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.Dialog
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.HorizontalPageIndicator
 import androidx.wear.compose.material3.HorizontalPagerScaffold
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.PageIndicatorDefaults
+import androidx.wear.compose.material3.RevealState
 import androidx.wear.compose.material3.ScrollIndicator
 import androidx.wear.compose.material3.ScrollIndicatorDefaults
+import androidx.wear.compose.material3.SwipeToReveal
+import androidx.wear.compose.material3.SwipeToRevealScope
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeSource
 import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.TimeTextDefaults
+import androidx.wear.compose.material3.timeTextCurvedText
 import cn.guoyujie666.music.compose.wear.settings.WearScreenType
 
 internal val LocalWatchWindow = staticCompositionLocalOf { true }
+private val LocalSystemReduceMotion = staticCompositionLocalOf<Boolean?> { null }
 
 // Navigation3 also reads isScreenRound to clip the entire destination during swipe-back.
 internal fun Configuration.forScreenType(type: WearScreenType): Configuration {
@@ -64,29 +72,86 @@ internal fun Configuration.forScreenType(type: WearScreenType): Configuration {
 internal fun WearScreenLayout(type: WearScreenType, isWatch: Boolean, content: @Composable () -> Unit) {
     val system = LocalConfiguration.current
     val configuration = remember(system, type) { system.forScreenType(type) }
-    // Wear M3 uses a no-op list transformation for reduced motion, including item height.
+    // Keep rectangular lists flat, but preserve the actual accessibility preference for dialogs.
+    val reduceMotion = LocalReduceMotion.current
     CompositionLocalProvider(
         LocalWatchWindow provides isWatch,
         LocalConfiguration provides configuration,
-        LocalReduceMotion provides (!configuration.isScreenRound || LocalReduceMotion.current),
+        LocalSystemReduceMotion provides reduceMotion,
+        LocalReduceMotion provides (!configuration.isScreenRound || reduceMotion),
         content = content,
     )
 }
 
 @Composable
+internal fun WearDialog(visible: Boolean, onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
+    val flatLists = LocalReduceMotion.current
+    CompositionLocalProvider(LocalReduceMotion provides (LocalSystemReduceMotion.current ?: flatLists)) {
+        Dialog(visible = visible, onDismissRequest = onDismissRequest) {
+            CompositionLocalProvider(LocalReduceMotion provides flatLists) {
+                WearPageBackground(content)
+            }
+        }
+    }
+}
+
+// Remember the last payload inside the dialog, so it survives the exit transition only.
+@Composable
+internal fun <T : Any> WearDialog(target: T?, onDismissRequest: () -> Unit, content: @Composable (T) -> Unit) {
+    WearDialog(visible = target != null, onDismissRequest = onDismissRequest) {
+        val last = remember { mutableStateOf(target) }
+        if (target != null) SideEffect { last.value = target }
+        (target ?: last.value)?.let { content(it) }
+    }
+}
+
+@Composable
 internal fun WearTimeText(source: TimeSource) {
+    val background = MaterialTheme.colorScheme.background.copy(alpha = 0.94f)
     if (LocalConfiguration.current.isScreenRound) {
-        TimeText(timeSource = source)
+        val style = TimeTextDefaults.timeTextStyle(color = MaterialTheme.colorScheme.onBackground)
+        TimeText(timeSource = source, backgroundColor = background) { time ->
+            timeTextCurvedText(time, style)
+        }
     } else {
         Box(Modifier.fillMaxWidth().padding(top = 2.dp), contentAlignment = Alignment.TopCenter) {
             Text(
                 text = source.currentTime(),
                 style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
-                modifier = Modifier.background(TimeTextDefaults.backgroundColor(), RoundedCornerShape(50))
+                modifier = Modifier.background(background, RoundedCornerShape(50))
                     .padding(horizontal = 5.dp),
             )
         }
+    }
+}
+
+@Composable
+internal fun WearSwipeToReveal(
+    primaryAction: @Composable SwipeToRevealScope.() -> Unit,
+    onSwipePrimaryAction: () -> Unit,
+    revealState: RevealState,
+    modifier: Modifier = Modifier,
+    secondaryAction: (@Composable SwipeToRevealScope.() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    // WM3 uses 64/130 dp anchors but fades icons in over 15–21% / 30–36% of the screen.
+    // Keep the anchor past the fade, including list insets, without narrowing the actual row.
+    val configuration = LocalConfiguration.current
+    val revealConfiguration = remember(configuration) {
+        if (configuration.screenWidthDp <= 260) configuration
+        else Configuration(configuration).apply { screenWidthDp = 260 }
+    }
+    CompositionLocalProvider(LocalConfiguration provides revealConfiguration) {
+        SwipeToReveal(
+            primaryAction = primaryAction,
+            secondaryAction = secondaryAction,
+            onSwipePrimaryAction = onSwipePrimaryAction,
+            revealState = revealState,
+            modifier = modifier,
+            content = content,
+        )
     }
 }
 

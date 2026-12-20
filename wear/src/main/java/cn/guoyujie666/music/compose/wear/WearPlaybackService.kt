@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -27,10 +28,12 @@ import androidx.media3.session.SessionResult
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.core.player.SleepTimerState
 import cn.guoyujie666.music.compose.wear.download.WearPlaybackCacheManager
+import cn.guoyujie666.music.compose.wear.download.wearDownloadQualityOptions
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
 import cn.guoyujie666.music.compose.wear.system.LxWearTileService
 import cn.guoyujie666.music.compose.wear.system.WearOngoingActivityHelper
 import cn.guoyujie666.music.compose.wear.userapi.WearUserApiController
+import cn.guoyujie666.music.compose.wear.userapi.WearResolveUrlResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
@@ -51,6 +54,9 @@ class WearPlaybackService : MediaSessionService() {
     @Inject internal lateinit var settingsController: WearSettingsController
 
     @Inject internal lateinit var streams: WearStreamResolver
+    @Inject internal lateinit var songQualities: WearSongQualities
+    private data class QualityChange(val original: MediaItem, val quality: String, val position: Long)
+    private var qualityChange: QualityChange? = null
     @Inject internal lateinit var userApiController: WearUserApiController
     private var artworkJob: Job? = null
     private var artworkItem: MediaItem? = null
@@ -85,7 +91,17 @@ class WearPlaybackService : MediaSessionService() {
 
         val upstream = cacheManager.buildDataSourceFactory()
         val sources = DataSource.Factory {
-            ResolvingDataSource(upstream.createDataSource(), WearQueueResolver(streams::resolveSong))
+            ResolvingDataSource(upstream.createDataSource(), WearQueueResolver { song ->
+                val result = streams.resolveSong(song)
+                // A loader can resolve the next track while the current one is still playing.
+                val resolved = result as? WearResolveUrlResult.Resolved
+                val uri = resolved?.mediaItem?.forWatchNetwork()?.localConfiguration?.uri
+                serviceScope.launch {
+                    songQualities.recordStream(song.id, uri, resolved?.quality)
+                    if (player.currentMediaItem?.mediaId == song.id) publishSessionExtras()
+                }
+                result
+            })
         }
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(sources))
@@ -110,6 +126,11 @@ class WearPlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val previousToken = trackToken
                 trackToken++
+                qualityChange = qualityChange?.takeIf {
+                    mediaItem?.mediaId == it.original.mediaId && mediaItem.streamQuality == it.quality
+                }
+                mediaItem?.let { songQualities.recordStream(it.mediaId, it.localConfiguration?.uri, it.streamQuality) }
+                publishSessionExtras()
                 updateSessionArtwork(mediaItem, trackToken)
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     if (sleepTimer.shouldStopAtTrackEnd(previousToken)) {
@@ -131,8 +152,30 @@ class WearPlaybackService : MediaSessionService() {
                 }
             }
 
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState != Player.STATE_READY) return
+                val change = qualityChange ?: return
+                val item = player.currentMediaItem ?: return
+                if (item.mediaId == change.original.mediaId && item.streamQuality == change.quality) {
+                    songQualities.save(item.mediaId, change.quality)
+                    qualityChange = null
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 android.util.Log.w("WearPlayer", "Audio failure: ${error.errorCodeName}")
+                val change = qualityChange
+                qualityChange = null
+                if (change != null && player.currentMediaItem?.mediaId == change.original.mediaId) {
+                    val token = trackToken
+                    serviceScope.launch {
+                        yield()
+                        if (token != trackToken || player.playerError == null) return@launch
+                        player.replaceCurrentStream(change.original, change.position)
+                        Toast.makeText(this@WearPlaybackService, R.string.quality_switch_failed, Toast.LENGTH_SHORT).show()
+                    }
+                    return
+                }
                 failedIndices.add(player.currentMediaItemIndex)
                 val next = player.nextMediaItemIndex
                 if (!player.playWhenReady || !settingsController.isAutoSkipFailedEnabled() ||
@@ -192,6 +235,7 @@ class WearPlaybackService : MediaSessionService() {
                     if (controller.uid == Process.myUid()) {
                         val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                             .add(SessionCommand(CMD_SET_PLAY_MODE, Bundle.EMPTY))
+                            .add(SessionCommand(CMD_SET_QUALITY, Bundle.EMPTY))
                             .add(SessionCommand(CMD_SET_AUDIO_OFFLOAD, Bundle.EMPTY))
                             .add(SessionCommand(CMD_START_SLEEP_TIMER, Bundle.EMPTY))
                             .add(SessionCommand(CMD_CANCEL_SLEEP_TIMER, Bundle.EMPTY))
@@ -233,6 +277,7 @@ class WearPlaybackService : MediaSessionService() {
                         return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
                     }
                     when (customCommand.customAction) {
+                        CMD_SET_QUALITY -> changeQuality(args)
                         CMD_SET_PLAY_MODE -> {
                             val nextMode = parseWearPlayMode(args.getString(ARG_PLAY_MODE))
                             applyPlayMode(nextMode)
@@ -268,6 +313,24 @@ class WearPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun changeQuality(args: Bundle) {
+        val item = player.currentMediaItem ?: return
+        if (item.mediaId != args.getString(ARG_MEDIA_ID) || item.onlineSong() == null || qualityChange != null) return
+        val quality = args.getString(ARG_QUALITY)?.takeIf { it in wearDownloadQualityOptions } ?: return
+        if (quality == (item.streamQuality ?: songQualities.resolvedQuality(item.mediaId))) {
+            songQualities.save(item.mediaId, quality)
+            return
+        }
+        val uri = args.getString(ARG_STREAM_URL)?.let(Uri::parse) ?: return
+        if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank() ||
+            songQualities.sameStream(item.mediaId, uri)
+        ) return
+        val position = player.currentPosition
+        val replacement = item.buildUpon().setUri(uri).build().withStreamQuality(quality)
+        qualityChange = QualityChange(item, quality, position)
+        player.replaceCurrentStream(replacement, position)
+    }
+
     private fun applyPlayMode(mode: WearPlayMode) {
         playMode = mode
         player.shuffleModeEnabled = (mode == WearPlayMode.Random)
@@ -300,6 +363,12 @@ class WearPlaybackService : MediaSessionService() {
     }
 
     private fun buildSessionExtras(timerState: SleepTimerState): Bundle = Bundle().apply {
+        player.currentMediaItem?.let { item ->
+            if (item.localConfiguration?.uri?.scheme == "lxqueue") {
+                putString(ARG_MEDIA_ID, item.mediaId)
+                putString(ARG_QUALITY, songQualities.resolvedQuality(item.mediaId))
+            }
+        }
         putString(EXTRA_PLAY_MODE, playMode.name)
         putBoolean(EXTRA_AUDIO_OFFLOAD, audioOffloadEnabled)
         putInt(EXTRA_SLEEP_LAST_MINUTES, sleepTimer.lastMinutes.value)
@@ -357,7 +426,12 @@ class WearPlaybackService : MediaSessionService() {
                     break
                 }
             }
-            if (item == null || item.mediaMetadata.artworkData != null) return@launch
+            if (item == null) return@launch
+            if (item.mediaMetadata.artworkData != null) {
+                // A stream replacement keeps the current cover. Clear it as usual on the next song.
+                artworkItem = item
+                return@launch
+            }
             val song = item.onlineSong()
             val original = item.mediaMetadata.artworkUri?.toString()
             val reference = onlineCoverUrl(original) ?: onlineCoverUrl(song?.meta?.picUrl)
@@ -397,6 +471,10 @@ class WearPlaybackService : MediaSessionService() {
     }
 
     companion object {
+        internal const val CMD_SET_QUALITY = "cn.guoyujie666.music.wear.SET_QUALITY"
+        internal const val ARG_MEDIA_ID = "media_id"
+        internal const val ARG_QUALITY = "quality"
+        internal const val ARG_STREAM_URL = "stream_url"
         internal const val CMD_SET_PLAY_MODE = "cn.guoyujie666.music.wear.SET_PLAY_MODE"
         internal const val CMD_SET_AUDIO_OFFLOAD = "cn.guoyujie666.music.wear.SET_AUDIO_OFFLOAD"
         internal const val CMD_START_SLEEP_TIMER = "cn.guoyujie666.music.wear.START_SLEEP_TIMER"

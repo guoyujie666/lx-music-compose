@@ -71,7 +71,8 @@ internal fun Modifier.sharedPlayerCover(
     miniCornerRadius: Dp = 6.dp
 ): Modifier {
     val sharedScope = LocalPlayerSharedTransition.current
-    if (!enabled || sharedScope == null) {
+    // During an interactive back slide the artwork must stay inside its page's layer.
+    if (!enabled || sharedScope == null || LocalSlidingBack.current) {
         return clip(RoundedCornerShape(playerCoverCornerRadius(expanded, visible = true, miniRadius = miniCornerRadius)))
     }
     val visibility = LocalNavAnimatedContentScope.current

@@ -107,6 +107,9 @@ class PlayerViewModel @Inject constructor(
     fun cancelSleepTimer() = playerController.cancelSleepTimer()
 
     val currentMusicInfo: StateFlow<PlayMusicInfo?> = playerController.currentMusicInfo
+    val currentQuality = playerController.currentQuality
+    suspend fun probeQuality(song: MusicInfo, quality: String) = playerController.probeQuality(song, quality)
+    fun selectQuality(song: MusicInfo, quality: String, url: String?) = playerController.selectQuality(song, quality, url)
     val progress: StateFlow<PlaybackProgress> = playerController.progress
     val volume: StateFlow<Float> = playerController.volume
     val playbackRate: StateFlow<Float> = playerController.playbackRate

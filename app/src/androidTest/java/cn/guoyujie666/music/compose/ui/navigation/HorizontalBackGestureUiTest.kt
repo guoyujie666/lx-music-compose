@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
@@ -21,7 +22,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.navigation3.runtime.NavEntry
@@ -139,7 +142,17 @@ class HorizontalBackGestureUiTest {
     fun systemRightCancelThenHorizontalDragOnOpaquePage() =
         checkPageBounds(shared = false, systemEdge = NavigationEvent.EDGE_RIGHT)
 
-    private fun checkPageBounds(shared: Boolean, systemEdge: Int? = null, waitAfterCancel: Long = 800L) {
+    @Test
+    fun rightEdgeBackCannotRecenterThePlayerWhileTheCoverIsLeaving() =
+        checkPageBounds(shared = false, systemEdge = NavigationEvent.EDGE_RIGHT, commitSystem = true)
+
+    @Test
+    fun leftEdgeBackKeepsSharedBackgroundPagesMovingUntilRemoval() =
+        checkPageBounds(shared = true, systemEdge = NavigationEvent.EDGE_LEFT, commitSystem = true)
+
+    private fun checkPageBounds(
+        shared: Boolean, systemEdge: Int? = null, waitAfterCancel: Long = 800L, commitSystem: Boolean = false,
+    ) {
         val stack = mutableStateListOf("home")
         compose.setContent {
             CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
@@ -150,7 +163,18 @@ class HorizontalBackGestureUiTest {
                         val back: () -> Unit = { stack.removeAt(stack.lastIndex) }
                         val motion = remember { BackGestureDecorator<String>() }
                         val scene = rememberSceneState(
-                            entries = stack.map { key -> NavEntry(key) { Box(Modifier.fillMaxSize().testTag(key)) } },
+                            entries = stack.map { key ->
+                                NavEntry(key) {
+                                    Box(Modifier.fillMaxSize().testTag(key)) {
+                                        if (commitSystem) {
+                                            CompositionLocalProvider(LocalPlayerSharedTransition provides this@SharedTransitionLayout) {
+                                                val expanded = key != "home"
+                                                Box(Modifier.size(if (expanded) 220.dp else 44.dp).sharedPlayerCover(expanded = expanded))
+                                            }
+                                        }
+                                    }
+                                }
+                            },
                             sceneStrategies = listOf(SinglePaneSceneStrategy()),
                             sceneDecoratorStrategies = listOf(motion),
                             sharedTransitionScope = this@SharedTransitionLayout,
@@ -158,7 +182,8 @@ class HorizontalBackGestureUiTest {
                         )
                         val display = rememberBackGestureState(
                             SceneInfo(scene.currentScene), scene.previousScenes.map { SceneInfo(it) },
-                            canGoBack = stack.size > 1, predictiveBackEnabled = true, onBack = back,
+                            canGoBack = stack.size > 1, predictiveBackEnabled = true,
+                            onGestureCommitted = motion::holdExit, onBack = back,
                         )
                         SideEffect {
                             motion.display = display
@@ -170,7 +195,10 @@ class HorizontalBackGestureUiTest {
                             transitionSpec = {
                                 if (shared) slidePages(-1, true) else defaultTransitionSpec<String>().invoke(this)
                             },
-                            popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+                            popTransitionSpec = {
+                                if (commitSystem && !shared) playerCoverSceneTransform(opening = false)
+                                else EnterTransition.None togetherWith ExitTransition.None
+                            },
                             predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
                         )
                     }
@@ -209,6 +237,30 @@ class HorizontalBackGestureUiTest {
             repeat(6) { compose.mainClock.advanceTimeByFrame() }
             assertTrue(compose.onNodeWithTag("theme").fetchSemanticsNode().positionInRoot.x != 0f)
             compose.onNodeWithTag("home").assertExists()
+            if (commitSystem) {
+                val direction = if (systemEdge == NavigationEvent.EDGE_RIGHT) -1f else 1f
+                val origin = viewport.fetchSemanticsNode().positionInRoot.x
+                var distance = direction * (compose.onNodeWithTag("theme").fetchSemanticsNode().positionInRoot.x - origin)
+                compose.runOnIdle { system.complete() }
+                // Observe every frame until Navigation3 actually releases the outgoing scene.
+                for (frame in 1..80) {
+                    compose.mainClock.advanceTimeByFrame()
+                    val node = compose.onAllNodesWithTag("theme").fetchSemanticsNodes().singleOrNull() ?: break
+                    val next = direction * (node.positionInRoot.x - origin)
+                    assertTrue("Exit reversed from $distance to $next at frame $frame", next >= distance - 1f)
+                    distance = next
+                }
+                compose.onNodeWithTag("theme").assertDoesNotExist()
+                assertAligned("home")
+                compose.mainClock.autoAdvance = true
+                compose.runOnIdle {
+                    owner.navigationEventDispatcher.removeInput(system)
+                    assertEquals(listOf("home"), stack.toList())
+                    stack.add("theme")
+                }
+                assertAligned("theme")
+                return
+            }
             compose.runOnIdle {
                 system.cancel()
                 androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
@@ -300,6 +352,8 @@ class HorizontalBackGestureUiTest {
             system.start()
             assertTrue(display.transitionState is NavigationEventTransitionState.InProgress)
             system.complete()
+        }
+        compose.runOnIdle {
             assertEquals(2, pops)
             owner.navigationEventDispatcher.removeInput(system)
         }

@@ -13,6 +13,7 @@ android {
 }
 
 dependencies {
+    api("androidx.activity:activity:1.13.0")
     implementation(project(":nativelib"))
     implementation("com.google.dagger:hilt-android:2.60.1")
     ksp("com.google.dagger:hilt-android-compiler:2.60.1")

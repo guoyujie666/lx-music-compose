@@ -12,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,14 +48,24 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 internal val LocalBackGestures = compositionLocalOf { BackGestureSettings() }
+internal val LocalSlidingBack = compositionLocalOf { false }
 
 private const val returnFraction = 0.25f
+
+private fun slideDirection(edge: Int) = if (edge == NavigationEvent.EDGE_RIGHT) -1f else 1f
 
 // Navigation3 owns the two scenes and their lifecycle. Keep interactive translation out
 // of AnimatedContent's lookahead placement so a cancelled gesture cannot rebase a slide.
 internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
     var display by mutableStateOf<NavigationEventState<SceneInfo<T>>?>(null)
     var shared by mutableStateOf(false)
+    private data class Exit(val key: Any, val direction: Float)
+    private var departure by mutableStateOf<Exit?>(null)
+
+    fun holdExit(edge: Int) {
+        // The dispatcher goes idle before NavDisplay disposes the outgoing scene.
+        departure = display?.currentInfo?.scene?.let { Exit(it.key, slideDirection(edge)) }
+    }
 
     override fun SceneDecoratorStrategyScope<T>.decorateScene(scene: Scene<T>): Scene<T> =
         PreviewScene(scene, this@BackGestureDecorator)
@@ -64,21 +75,33 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
         val motion: BackGestureDecorator<T>,
     ) : Scene<T> by page {
         override val content: @Composable () -> Unit = {
+            DisposableEffect(motion, key) {
+                onDispose { if (motion.departure?.key == key) motion.departure = null }
+            }
+            val sliding by remember(motion) {
+                derivedStateOf {
+                    motion.departure != null ||
+                        motion.display?.transitionState is NavigationEventTransitionState.InProgress
+                }
+            }
             Box(Modifier.fillMaxSize().graphicsLayer {
                 val state = motion.display
                 val gesture = state?.transitionState as? NavigationEventTransitionState.InProgress
-                translationX = if (gesture == null) 0f else {
+                val exit = motion.departure
+                translationX = if (exit?.key == key) exit.direction * size.width
+                else if (gesture == null) 0f else {
                     val event = gesture.latestEvent
-                    val direction = if (event.swipeEdge == NavigationEvent.EDGE_RIGHT) -1f else 1f
                     val progress = event.progress.coerceIn(0f, 1f)
                     val offset = when {
                         key == state.currentInfo.scene.key -> progress
                         motion.shared && key == state.backInfo.lastOrNull()?.scene?.key -> progress - 1f
                         else -> 0f
                     }
-                    direction * size.width * offset
+                    slideDirection(event.swipeEdge) * size.width * offset
                 }
-            }) { page.content() }
+            }) {
+                CompositionLocalProvider(LocalSlidingBack provides sliding) { page.content() }
+            }
         }
     }
 }
@@ -89,6 +112,7 @@ internal fun <T : NavigationEventInfo> rememberBackGestureState(
     backInfo: List<T>,
     canGoBack: Boolean,
     predictiveBackEnabled: Boolean,
+    onGestureCommitted: (Int) -> Unit = {},
     onBack: () -> Unit,
 ): NavigationEventState<T> {
     // The system can cancel at a nonzero fraction. Give NavDisplay its own input so
@@ -106,6 +130,7 @@ internal fun <T : NavigationEventInfo> rememberBackGestureState(
     val scope = rememberCoroutineScope()
     val enabled = rememberUpdatedState(predictiveBackEnabled)
     val complete = rememberUpdatedState(onBack)
+    val holdExit = rememberUpdatedState(onGestureCommitted)
     val input = remember { HorizontalBackInput(owner.navigationEventDispatcher) }
     val handler = remember(parent) {
         object : NavigationEventHandler<T>(currentInfo, canGoBack) {
@@ -121,7 +146,7 @@ internal fun <T : NavigationEventInfo> rememberBackGestureState(
             override fun onBackCancelled() = input.cancelPreview(scope)
 
             override fun onBackCompleted() {
-                if (input.active) input.commit() else complete.value()
+                if (input.active) input.finishSwipe(scope) { holdExit.value(it) } else complete.value()
             }
         }
     }
@@ -236,15 +261,27 @@ private class HorizontalBackInput(private val dispatcher: NavigationEventDispatc
     var finishing = false
         private set
 
-    fun finishSwipe(scope: CoroutineScope) {
+    fun finishSwipe(scope: CoroutineScope, beforeCommit: (Int) -> Unit = {}) {
         val event = lastEvent ?: return
+        // App drags have already settled in the parent dispatcher. System gestures
+        // usually complete at a partial fraction and still need the remaining slide.
+        if (event.progress >= 1f || event.progress <= 0f) {
+            if (event.progress >= 1f) beforeCommit(event.swipeEdge)
+            commit()
+            return
+        }
         finishing = true
         settleJob = scope.launch {
             try {
                 animate(event.progress, 1f, animationSpec = tween(150, easing = LinearOutSlowInEasing)) { value, _ ->
                     dispatchOnBackProgressed(NavigationEvent(swipeEdge = event.swipeEdge, progress = value))
                 }
-                if (lastEvent === event) commit()
+                // Publish the fully settled preview before Navigation3 consumes the pop.
+                withFrameNanos { }
+                if (lastEvent === event) {
+                    beforeCommit(event.swipeEdge)
+                    commit()
+                }
             } finally {
                 finishing = false
                 if (lastEvent === event) cancel()

@@ -1,6 +1,7 @@
 package cn.guoyujie666.music.compose.ui.playdetail
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -58,6 +59,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -102,6 +104,7 @@ fun PlayDetailScreen(
     onShowDesktopLyrics: (() -> Unit)? = null,
 ) {
     val current by viewModel.currentMusicInfo.collectAsStateWithLifecycle()
+    val quality by viewModel.currentQuality.collectAsStateWithLifecycle()
     val albumArt by viewModel.albumArt.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val song = current?.musicInfo
@@ -144,6 +147,15 @@ fun PlayDetailScreen(
                     pager = pager,
                     onBack = onBack,
                     onSwitchPage = { scope.launch { pager.animateScrollToPage(1 - pager.targetPage) } },
+                    qualityAction = {
+                        if (song != null && !song.isLocal) key(track) {
+                            SongQualityMenu(
+                                current = quality,
+                                probe = { viewModel.probeQuality(song, it) },
+                                onSelect = { tier, url -> viewModel.selectQuality(song, tier, url) },
+                            )
+                        }
+                    },
                 )
                 val media: @Composable (Modifier) -> Unit = { modifier ->
                     PlayerMediaPager(
@@ -195,22 +207,32 @@ fun PlayDetailScreen(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PlayDetailHeader(
+internal fun PlayDetailHeader(
     songName: String,
     singer: String,
     pager: PagerState,
     onBack: () -> Unit,
     onSwitchPage: () -> Unit,
+    qualityAction: @Composable () -> Unit,
 ) {
     TopAppBar(
         title = {
-            Column {
-                Text(songName, style = MaterialTheme.typography.titleLargeEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.padding(end = 6.dp).clipToBounds()) {
+                key(songName) {
+                    Text(
+                        songName,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
                 Text(singer, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         },
         navigationIcon = { AppBarBackButton(onBack) },
         actions = {
+            qualityAction()
             val showingLyrics = pager.currentPage == 1
             val description = t(if (showingLyrics) "show_album_cover" else "show_lyrics")
             FilledTonalIconToggleButton(

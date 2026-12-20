@@ -114,12 +114,25 @@ internal fun RemotePlaybackState.toWearPlaybackState(sampleTimeMs: Long? = null)
             mediaId = it.mediaId,
         )
     }
+    val queue = queuePreview.mapTo(ArrayList()) {
+        WearTrack(title = it.title, artist = it.artist, artworkUri = it.artworkUri, mediaId = it.mediaId)
+    }
+    val currentIndex = track?.let { playing ->
+        val index = queue.indexOfFirst { it.mediaId == playing.mediaId && !playing.mediaId.isNullOrBlank() }
+        if (index >= 0) {
+            queue[index] = playing
+            index
+        } else {
+            // Older phones send just currentTrack. Never highlight an unrelated first item.
+            queue.add(0, playing)
+            0
+        }
+    }
     return WearPlaybackState(
         currentTrack = track,
-        queue = queuePreview.map {
-            WearTrack(title = it.title, artist = it.artist, artworkUri = it.artworkUri, mediaId = it.mediaId)
-        },
-        currentQueueIndex = if (track != null) 0 else null,
+        currentOnlineSong = currentTrack?.lyricSong(),
+        queue = queue,
+        currentQueueIndex = currentIndex,
         isPlaying = isPlaying,
         positionMs = positionMs,
         playbackSpeed = playbackSpeed.coerceIn(0f, 2f),
@@ -388,10 +401,10 @@ internal class WearSyncController @Inject constructor(
      * When connected to the phone, allows resolving online `musicUrl` through the phone's
      * user-imported custom JS source without loading QuickJS on the watch.
      */
-    suspend fun tryProxyResolveUrl(song: MusicInfo, quality: Quality): ProxyUrlResponse? {
+    suspend fun tryProxyResolveUrl(song: MusicInfo, quality: Quality, exactQuality: Boolean = false): ProxyUrlResponse? {
         if (!_uiState.value.isConnected) return null
         val transport = resolveTransport() ?: return null
-        return transport.requestProxyUrl(ProxyUrlRequest(song, quality)).getOrNull()
+        return transport.requestProxyUrl(ProxyUrlRequest(song, quality, exactQuality)).getOrNull()
     }
 
     fun fetchPhoneOfflineCatalog() {

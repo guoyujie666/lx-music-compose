@@ -11,9 +11,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -26,12 +29,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.wear.compose.foundation.LocalReduceMotion
 import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.material3.MaterialTheme
+import cn.guoyujie666.music.compose.core.model.AppearanceMode
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import cn.guoyujie666.music.compose.wear.download.WearPlaybackCacheManager
 import cn.guoyujie666.music.compose.wear.settings.WearAppearanceSettingsScreen
 import cn.guoyujie666.music.compose.wear.settings.WearScreenType
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsUiState
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -47,6 +53,83 @@ import org.robolectric.annotation.GraphicsMode
 class WearScreenLayoutTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun newWatchDefaultsToDarkAndExplicitSystemAndLightSurviveRecreation() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = SettingsManager(context)
+        assertEquals(AppearanceMode.Dark, settings.getSettings().appearanceMode)
+        for (mode in listOf(AppearanceMode.System, AppearanceMode.Light, AppearanceMode.Dark)) {
+            settings.updateAppearanceMode(mode)
+            val restored = SettingsManager(context)
+            assertEquals(mode, restored.appearanceModeFlow.first())
+            assertEquals(mode, restored.getSettings().appearanceMode)
+        }
+    }
+
+    @Test
+    fun explicitModeOverridesDeviceAndSystemTracksNightModeWithoutArtwork() {
+        val night = mutableStateOf(false)
+        val mode = mutableStateOf(AppearanceMode.Dark)
+        var background = Color.Unspecified
+        var text = Color.Unspecified
+        composeRule.setContent {
+            val config = Configuration(LocalConfiguration.current).apply {
+                uiMode = if (night.value) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+            }
+            CompositionLocalProvider(LocalConfiguration provides config) {
+                WearMusicScaffold(
+                    playback = WearPlaybackState(), coverColorsEnabled = false,
+                    isWatch = true, appearanceMode = mode.value,
+                ) {
+                    background = MaterialTheme.colorScheme.background
+                    text = MaterialTheme.colorScheme.onBackground
+                }
+            }
+        }
+        fun assertDark(expected: Boolean) {
+            composeRule.waitForIdle()
+            assertEquals(expected, background.luminance() < text.luminance())
+        }
+        assertDark(true)
+        mode.value = AppearanceMode.System
+        assertDark(false)
+        night.value = true
+        assertDark(true)
+        mode.value = AppearanceMode.Light
+        assertDark(false)
+    }
+
+    @Test
+    fun brightArtworkStaysDarkOnPlayerAndLyricsEvenWithoutWatchFeature() {
+        val cover = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.WHITE)
+            for (x in 0..7) for (y in 0 until height) setPixel(x, y, android.graphics.Color.YELLOW)
+        }.asImageBitmap()
+        val playback = WearPlaybackState(currentTrack = WearTrack("One", "Band", "https://example.com/cover"))
+        val lyrics = mutableStateOf(false)
+        val mode = mutableStateOf(AppearanceMode.Dark)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalWearArtworkOverride provides { cover }) {
+                WearMusicScaffold(playback = playback, isWatch = false, appearanceMode = mode.value) {
+                    val appearance = rememberWearPlayerAppearance(playback)
+                    WearPlayerBackdrop(appearance, Modifier.fillMaxSize(), lyrics.value)
+                }
+            }
+        }
+        fun peakBrightness(): Float {
+            val pixels = composeRule.onRoot().captureToImage().toPixelMap()
+            val x = pixels.width * 2 / 3
+            return (0 until pixels.height).maxOf { y -> pixels[x, y].luminance() }
+        }
+        for (showLyrics in listOf(false, true)) {
+            lyrics.value = showLyrics
+            val peak = peakBrightness()
+            assertTrue("Peak background luminance: $peak", peak <= 0.08f)
+        }
+        mode.value = AppearanceMode.Light
+        assertTrue(peakBrightness() > 0.7f)
+    }
 
     @Test
     fun screenTypeDefaultsToAutoAndSurvivesRecreation() {
@@ -90,7 +173,7 @@ class WearScreenLayoutTest {
                 )
             }
         }
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(4)
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(5)
         composeRule.onNodeWithText(context.getString(R.string.screen_type_auto)).assertIsSelected()
         composeRule.onNodeWithText(context.getString(R.string.screen_type_round)).performClick().assertIsSelected()
         assertEquals(WearScreenType.Round, type.value)
@@ -100,6 +183,53 @@ class WearScreenLayoutTest {
         val pixels = composeRule.onNodeWithText(context.getString(R.string.screen_type_auto))
             .captureToImage().toPixelMap()
         assertTrue(pixels[pixels.width / 2, pixels.height / 2] != Color.Black)
+    }
+
+    @Test
+    fun sharedCoverIsIndependentFromTintAndRestoresWithoutReloadingTheTrack() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = SettingsManager(context)
+        val controller = WearSettingsController(context, settings, WearPlaybackCacheManager(context))
+        val share = mutableStateOf(false)
+        val enabled = mutableStateOf(false)
+        val cover = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.RED)
+        }.asImageBitmap()
+        var background: WearPlayerAppearance? = null
+        val playback = WearPlaybackState(currentTrack = WearTrack("One", "Band", "https://example.com/cover"))
+        composeRule.setContent {
+            CompositionLocalProvider(LocalWearArtworkOverride provides { cover }) {
+                WearMusicScaffold(
+                    playback = playback, isWatch = true,
+                    shareBackground = share.value, coverColorsEnabled = enabled.value,
+                ) {
+                    background = LocalWearBackdrop.current
+                    WearPageBackground {
+                        WearAppearanceSettingsScreen(
+                            uiState = WearSettingsUiState(shareBackground = share.value, coverColorsEnabled = enabled.value),
+                            onToggleCoverColors = { enabled.value = it },
+                            onSelectScreenType = {}, onSelectAppearanceMode = {}, onSelectLanguage = {},
+                            onToggleShareBackground = {
+                                share.value = it
+                                controller.setShareBackground(it)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        val toggle = composeRule.onNodeWithText(context.getString(R.string.setting_share_background))
+        toggle.assertIsOff()
+        assertEquals(null, background)
+        toggle.performClick().assertIsOn()
+        composeRule.waitUntil(5000) { controller.uiState.value.shareBackground }
+        assertTrue(runBlocking { SettingsManager(context).getSettings().themeColors.shareBackground })
+        val artwork = requireNotNull(background?.artwork)
+        composeRule.onNodeWithText(context.getString(R.string.setting_cover_colors)).performClick().assertIsOn()
+        assertTrue(artwork === background?.artwork)
+        toggle.performClick().assertIsOff()
+        assertEquals(null, background)
+        composeRule.waitUntil(5000) { !controller.uiState.value.shareBackground }
     }
 
     @Test

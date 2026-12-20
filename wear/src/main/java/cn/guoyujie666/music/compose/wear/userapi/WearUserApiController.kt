@@ -1,7 +1,6 @@
 package cn.guoyujie666.music.compose.wear.userapi
 
 import android.net.Uri
-import android.util.Log
 import androidx.media3.common.MediaItem
 import cn.guoyujie666.music.compose.core.model.KnownQualities
 import cn.guoyujie666.music.compose.core.model.MusicInfo
@@ -28,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,7 +51,12 @@ internal data class WearUserApiUiState(
 )
 
 internal sealed interface WearResolveUrlResult {
-    data class Resolved(val mediaItem: MediaItem, val resolvedSong: MusicInfo, val switchedSource: Boolean = false) : WearResolveUrlResult
+    data class Resolved(
+        val mediaItem: MediaItem,
+        val resolvedSong: MusicInfo,
+        val switchedSource: Boolean = false,
+        val quality: Quality? = null,
+    ) : WearResolveUrlResult
     data object NoCustomSource : WearResolveUrlResult
     data class Failed(val reason: String) : WearResolveUrlResult
 }
@@ -254,6 +259,7 @@ internal class WearUserApiController @Inject constructor(
     suspend fun resolvePlayableItem(
         song: MusicInfo,
         quality: Quality = KnownQualities._128K,
+        exactQuality: Boolean = false,
     ): WearResolveUrlResult = withContext(Dispatchers.IO) {
         if (song.isLocal) {
             val localItem = song.toPlayableMediaItem()
@@ -267,26 +273,19 @@ internal class WearUserApiController @Inject constructor(
         val bridge = ensureActiveBridgeReady() ?: return@withContext WearResolveUrlResult.NoCustomSource
         scheduleIdleRelease()
 
-        val primaryUrl = tryResolveWithBridge(bridge, song, quality)
-        if (!primaryUrl.isNullOrBlank()) {
-            return@withContext WearResolveUrlResult.Resolved(
-                mediaItem = buildOnlineMediaItem(song, primaryUrl),
-                resolvedSong = song,
-                switchedSource = false,
-            )
+        val supported = bridge.apiInfo.sources?.get(song.source)?.qualitys
+        if (exactQuality && !supported.isNullOrEmpty() && quality !in supported) {
+            return@withContext WearResolveUrlResult.Failed("Unsupported quality")
         }
+        val candidates = if (exactQuality) listOf(quality)
+            else listOf(quality, KnownQualities._128K, KnownQualities._320K).distinct()
+        tryResolveWithBridge(bridge, song, candidates)?.let { return@withContext it }
+        if (exactQuality) return@withContext WearResolveUrlResult.Failed("Quality unavailable")
 
         // Silent cross-source fallback via AggregateSearch metadata + active custom JS source.
         val alternatives = findAlternativeSources(song, limitPerSource = 4).take(4)
         for (alt in alternatives) {
-            val altUrl = tryResolveWithBridge(bridge, alt, quality)
-            if (!altUrl.isNullOrBlank()) {
-                return@withContext WearResolveUrlResult.Resolved(
-                    mediaItem = buildOnlineMediaItem(alt, altUrl),
-                    resolvedSong = alt,
-                    switchedSource = true,
-                )
-            }
+            tryResolveWithBridge(bridge, alt, candidates)?.let { return@withContext it.copy(switchedSource = true) }
         }
 
         WearResolveUrlResult.Failed("Unable to resolve playable URL")
@@ -366,15 +365,19 @@ internal class WearUserApiController @Inject constructor(
     private suspend fun tryResolveWithBridge(
         bridge: UserApiSourceBridge,
         song: MusicInfo,
-        quality: Quality,
-    ): String? {
-        val candidates = listOf(quality, KnownQualities._128K, KnownQualities._320K).distinct()
+        candidates: List<Quality>,
+    ): WearResolveUrlResult.Resolved? {
         for (q in candidates) {
-            val url = runCatching { bridge.getMusicUrl(song, q).getOrNull() }
-                .onFailure { Log.w("WearUserApi", "getMusicUrl failed for ${song.source}/${song.name}: ${it.message}") }
-                .getOrNull()
+            val url = try {
+                bridge.getMusicUrl(song, q).getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            currentCoroutineContext().ensureActive()
             if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
-                return url
+                return WearResolveUrlResult.Resolved(buildOnlineMediaItem(song, url), song, quality = q)
             }
         }
         return null

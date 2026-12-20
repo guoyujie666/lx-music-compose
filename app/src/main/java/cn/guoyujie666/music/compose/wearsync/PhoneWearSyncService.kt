@@ -186,6 +186,9 @@ class PhoneWearSyncManager @Inject constructor(
             durationMs = progress.maxPlayTime,
             volumePercent = (playerController.volume.value * 100f).roundToInt().coerceIn(0, 100),
             isLoved = loved && current?.id == songId,
+            queuePreview = playerController.watchQueuePreview().map {
+                RemoteTrackSnapshot(mediaId = it.id, title = it.name, artist = it.singer, source = it.source)
+            },
             updatedAtMs = System.currentTimeMillis(),
         )
     }
@@ -283,14 +286,17 @@ class PhoneWearSyncManager @Inject constructor(
 
     override suspend fun resolveProxyUrl(request: ProxyUrlRequest): ProxyUrlResponse {
         // Strictly resolve exclusively via user-imported custom JS source bridge (no built-in sources).
-        val bridge = sourceRegistry.getAllSources().firstOrNull { it is UserApiSourceBridge }
+        val bridge = sourceRegistry.getAllSources().filterIsInstance<UserApiSourceBridge>().firstOrNull()
             ?: return ProxyUrlResponse(ok = false, reason = "Phone has no active custom JS source")
-        val candidates = listOf(request.quality, KnownQualities._128K, KnownQualities._320K).distinct()
+        val candidates = if (request.exactQuality) {
+            val supported = bridge.apiInfo.sources?.get(request.song.source)?.qualitys
+            listOf(request.quality).filter { supported.isNullOrEmpty() || it in supported }
+        } else listOf(request.quality, KnownQualities._128K, KnownQualities._320K).distinct()
         for (q in candidates) {
             val url = runCatching { bridge.getMusicUrl(request.song, q).getOrNull() }.getOrNull()
             if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
                 _uiState.update { it.copy(lastEvent = "已为手表代理解析：${request.song.name}") }
-                return ProxyUrlResponse(ok = true, url = url, resolvedSong = request.song)
+                return ProxyUrlResponse(ok = true, url = url, resolvedSong = request.song, resolvedQuality = q)
             }
         }
         return ProxyUrlResponse(ok = false, reason = "Unable to resolve playable URL on phone")

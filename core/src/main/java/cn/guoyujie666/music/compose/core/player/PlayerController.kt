@@ -6,6 +6,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import cn.guoyujie666.music.compose.core.lyric.LyricLine
 import cn.guoyujie666.music.compose.core.model.LyricInfo
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.core.model.MusicToggleModes
 import cn.guoyujie666.music.compose.core.model.PlayInfo
 import cn.guoyujie666.music.compose.core.model.PlayMusicInfo
@@ -16,6 +17,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.widget.Toast
 import cn.guoyujie666.music.compose.core.music.AggregateSearch
+import cn.guoyujie666.music.compose.core.music.MusicSource
 import cn.guoyujie666.music.compose.core.music.SourceRegistry
 import cn.guoyujie666.music.compose.core.music.UserApiSource
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
@@ -184,6 +186,12 @@ class PlayerController @Inject constructor(
     private var lyricJob: Job? = null
     private var restoredMetadataJob: Job? = null
     private var playbackRequestId = 0L
+    private val qualityPrefs = context.getSharedPreferences("lx_song_qualities", Context.MODE_PRIVATE)
+    private val _currentQuality = MutableStateFlow<Quality?>(null)
+    val currentQuality = _currentQuality.asStateFlow()
+    private data class Stream(val url: String, val quality: Quality, val song: MusicInfo)
+    private var activeStream: Stream? = null
+    private var pendingStream: Stream? = null
     // A completion can already be queued when a pause/replay invalidates the same loaded request.
     private var playbackControlGeneration = 0L
     private var playWhenReady = false
@@ -289,8 +297,31 @@ class PlayerController @Inject constructor(
                 pausePlayback(pausePlayer = false)
             }
         }
-        exoPlayerManager.onPlayerError = { requestId, error ->
+        exoPlayerManager.onStreamReady = { requestId ->
             if (requestId == playbackRequestId) {
+                val song = _currentMusicInfo.value?.musicInfo
+                val change = pendingStream
+                if (change != null && song != null) {
+                    pendingStream = null
+                    activeStream = change
+                    _currentQuality.value = change.quality
+                    qualityPrefs.edit().putString(song.id, change.quality).apply()
+                    saveCachedUrl(song.id, change.quality, change.url)
+                }
+            }
+        }
+        exoPlayerManager.onPlayerError = { requestId, error ->
+            if (requestId == playbackRequestId && pendingStream != null) {
+                pendingStream = null
+                val previous = activeStream
+                val position = _progress.value.nowPlayTime
+                scope.launch {
+                    if (requestId == playbackRequestId && previous != null && pendingStream == null) {
+                        loadReplacement(previous.url, position)
+                        showError("音质切换失败，已尝试恢复原音质")
+                    }
+                }
+            } else if (requestId == playbackRequestId) {
                 _isPlaying.value = false
                 stopProgressTracking()
                 showError("播放出错: $error")
@@ -456,6 +487,17 @@ class PlayerController @Inject constructor(
     val defaultListVersion: StateFlow<Long> = _defaultListVersion.asStateFlow()
 
     fun getDefaultList(): List<MusicInfo> = defaultList.toList()
+
+    /** Bounded snapshot for the watch. Read on the player thread with currentMusicInfo. */
+    fun watchQueuePreview(): List<MusicInfo> {
+        val current = _currentMusicInfo.value ?: return emptyList()
+        val index = _playInfo.value.playerPlayIndex
+        if (current.isTempPlay || musicList.getOrNull(index)?.let { sameMusic(it, current.musicInfo) } != true) {
+            return listOf(current.musicInfo)
+        }
+        val start = (index - 4).coerceAtLeast(0)
+        return musicList.subList(start, minOf(start + 20, musicList.size)).toList()
+    }
 
     /** Remove songs from the default list (试听列表) by IDs */
     fun removeFromDefaultList(ids: Set<String>) {
@@ -847,8 +889,90 @@ class PlayerController @Inject constructor(
 
     // === Private Helpers ===
 
+    private fun resetStream() {
+        activeStream = null
+        pendingStream = null
+        _currentQuality.value = null
+    }
+
+    private fun playbackSource(song: MusicInfo, apiId: String): MusicSource? =
+        if (apiId.startsWith("user_api_")) sourceRegistry.getSource(apiId)
+        else sourceRegistry.getSource(song.source) ?: aggregateSearch.getSource(song.source)
+
+    private suspend fun resolveUrl(
+        song: MusicInfo,
+        quality: Quality,
+        source: MusicSource?,
+        apiId: String,
+        probing: Boolean = false,
+    ): String {
+        val cached = getCachedUrl(song.id, quality)
+        if (cached.isNotEmpty()) {
+            if (exoPlayerManager.validateAudioCache(cached, clearIncomplete = !probing)) return cached
+            currentCoroutineContext().ensureActive()
+            if (!probing) cachePrefs.edit().remove(urlCacheKey(song.id, quality)).apply()
+        }
+        suspend fun request(provider: MusicSource?): String {
+            if (provider == null) return ""
+            if (probing && provider is UserApiSource) {
+                val supported = provider.apiInfo.sources?.get(song.source)?.qualitys
+                if (!supported.isNullOrEmpty() && quality !in supported) return ""
+            }
+            val url = provider.getMusicUrl(song, quality).getOrNull().orEmpty()
+            currentCoroutineContext().ensureActive()
+            return url
+        }
+        var url = request(source)
+        if (url.isEmpty() && source != null && !apiId.startsWith("user_api_")) {
+            url = request(sourceRegistry.getAllSources().firstOrNull { it is UserApiSource })
+        }
+        if (url.isNotEmpty() && url != cached && !probing) exoPlayerManager.validateAudioCache(url)
+        return url
+    }
+
+    suspend fun probeQuality(song: MusicInfo, quality: Quality): String? {
+        val stream = activeStream ?: return null
+        if (song.isLocal || _currentMusicInfo.value?.musicInfo != song || quality !in playbackQualityOptions) return null
+        val apiId = settingsManager.getSettings().apiSource
+        val target = stream.song
+        val url = resolveUrl(target, quality, playbackSource(target, apiId), apiId, probing = true)
+        if (url == stream.url || (!url.startsWith("https://") && !url.startsWith("http://"))) return null
+        if (!exoPlayerManager.validateAudioCache(url, clearIncomplete = false) &&
+            !canOpenAudioStream(android.net.Uri.parse(url))
+        ) return null
+        return url.takeIf { activeStream === stream && pendingStream == null }
+    }
+
+    @MainThread
+    fun selectQuality(song: MusicInfo, quality: Quality, url: String?): Boolean {
+        val stream = activeStream ?: return false
+        if (_currentMusicInfo.value?.musicInfo != song || song.isLocal || pendingStream != null ||
+            exoPlayerManager.currentRequestId != playbackRequestId || quality !in playbackQualityOptions
+        ) return false
+        if (quality == stream.quality) {
+            qualityPrefs.edit().putString(song.id, quality).apply()
+            return true
+        }
+        if (url == null || url == stream.url || (!url.startsWith("https://") && !url.startsWith("http://"))) return false
+        pendingStream = stream.copy(url = url, quality = quality)
+        val position = lyricPlaybackPosition()
+        publishSeek(position)
+        loadReplacement(url, position)
+        return true
+    }
+
+    // Reuse the track request to preserve its lyrics, cover, queue history and sleep timer.
+    private fun loadReplacement(url: String, position: Long) {
+        val song = _currentMusicInfo.value?.musicInfo ?: return
+        exoPlayerManager.playUrl(
+            url, song.name, song.singer, _albumArt.value, _progress.value.maxPlayTime,
+            requestId = playbackRequestId, startPositionMs = position, autoPlay = playWhenReady,
+        )
+    }
+
     private fun handlePlay(recordHistory: Boolean = true) {
         val playMusicInfo = _currentMusicInfo.value ?: return
+        resetStream()
         sleepTimerEngine.onPlaybackInterrupted()
         val musicInfo = playMusicInfo.musicInfo
         val requestId = ++playbackRequestId
@@ -885,16 +1009,7 @@ class PlayerController @Inject constructor(
                 if (requestId != playbackRequestId) return@launch
                 val apiSourceId = s.apiSource
 
-                // Find the right music source:
-                // 1. If user selected a user_api source → use it directly
-                // 2. Otherwise, try built-in source for this song's source
-                // 3. Built-in sources need a user_api script — auto-detect if available
-                val selectedSource = if (apiSourceId.startsWith("user_api_")) {
-                    sourceRegistry.getSource(apiSourceId)
-                } else {
-                    sourceRegistry.getSource(musicInfo.source)
-                        ?: aggregateSearch.getSource(musicInfo.source)
-                }
+                val selectedSource = playbackSource(musicInfo, apiSourceId)
 
                 // Only local I/O may join the first metadata update. Never wait for a cover network request.
                 val cachedCover = initialPic?.let { url ->
@@ -935,48 +1050,30 @@ class PlayerController @Inject constructor(
                     }
                 }
 
-                // A saved URL may have expired. Reuse it only when its bytes can be read offline.
-                val cachedUrl = getCachedUrl(musicInfo.id, s.playQuality)
-                var url = cachedUrl
-                if (url.isNotEmpty() && !exoPlayerManager.validateAudioCache(url)) {
-                    currentCoroutineContext().ensureActive()
-                    if (requestId != playbackRequestId) return@launch
-                    cachePrefs.edit().remove(urlCacheKey(musicInfo.id, s.playQuality)).apply()
-                    url = ""
+                val preferred = qualityPrefs.getString(musicInfo.id, null)
+                    ?.takeIf { !musicInfo.isLocal && it in playbackQualityOptions }
+                var quality = preferred ?: s.playQuality
+                var url = resolveUrl(musicInfo, quality, selectedSource, apiSourceId)
+                if (url.isEmpty() && quality != s.playQuality) {
+                    quality = s.playQuality
+                    url = resolveUrl(musicInfo, quality, selectedSource, apiSourceId)
                 }
-                // Try the selected source if no cache
-                if (url.isEmpty()) url = selectedSource?.getMusicUrl(musicInfo, s.playQuality)?.getOrNull() ?: ""
-
-                // If built-in source failed (returns "Custom source required"), auto-try user_api
-                if (url.isEmpty() && selectedSource != null && !apiSourceId.startsWith("user_api_")) {
-                    val userApiSource = sourceRegistry.getAllSources()
-                        .firstOrNull { it is UserApiSource }
-                    if (userApiSource != null) {
-                        url = userApiSource.getMusicUrl(musicInfo, s.playQuality).getOrNull() ?: ""
-                    }
-                }
-
-                // Toggle source: if all failed, search other sources for the same song
-                var toggledCandidate: MusicInfo? = null
-                if (url.isEmpty()) {
-                    val toggleResult = tryToggleSource(musicInfo, s.playQuality, selectedSource?.sourceId)
-                    if (toggleResult != null) {
-                        url = toggleResult.url
-                        toggledCandidate = toggleResult.candidate
-                    }
-                }
-
-                // A fresh link can point at a resource already cached by another playback.
-                if (url.isNotEmpty() && url != cachedUrl) exoPlayerManager.validateAudioCache(url)
+                currentCoroutineContext().ensureActive()
+                val alternate = if (url.isEmpty()) tryToggleSource(musicInfo, quality, selectedSource?.sourceId) else null
+                if (alternate != null) url = alternate.url
                 currentCoroutineContext().ensureActive()
                 if (requestId != playbackRequestId) return@launch
                 if (url.isNotEmpty()) {
-                    // Cache the music URL
-                    saveCachedUrl(musicInfo.id, s.playQuality, url)
+                    if (alternate != null) exoPlayerManager.validateAudioCache(url)
+                    saveCachedUrl(musicInfo.id, quality, url)
                     val artworkBytes = cachedCover?.await() ?: preparedBytes
                     if (requestId != playbackRequestId) return@launch
                     val startPosition = pendingSeek?.takeIf { it.matches(musicInfo) }?.positionMs ?: 0L
                     pendingSeek = null
+                    if (!musicInfo.isLocal) {
+                        activeStream = Stream(url, quality, alternate?.candidate ?: musicInfo)
+                        _currentQuality.value = quality
+                    }
                     exoPlayerManager.playUrl(
                         url, musicInfo.name, musicInfo.singer, _albumArt.value, duration,
                         requestId = requestId, startPositionMs = startPosition, autoPlay = playWhenReady,
@@ -989,8 +1086,8 @@ class PlayerController @Inject constructor(
 
                     // The actual audio version may have different timings. Keep any lyrics
                     // already on screen until matched lyrics for the alternate are ready.
-                    toggledCandidate?.takeUnless { sameMusic(it, musicInfo) }?.let { alternate ->
-                        startTrackLyrics(alternate, requestId, fallback = musicInfo)
+                    alternate?.candidate?.takeUnless { sameMusic(it, musicInfo) }?.let { matched ->
+                        startTrackLyrics(matched, requestId, fallback = musicInfo)
                     }
                 } else {
                     _isPlaying.value = false
@@ -1107,6 +1204,7 @@ class PlayerController @Inject constructor(
     }
 
     private fun clearPlayInfo() {
+        resetStream()
         commentPager.select(null)
         _currentMusicInfo.value = null
         _playInfo.value = PlayInfo()

@@ -26,6 +26,14 @@ class PlaybackCacheTest {
     private val key = "https://audio.test/track"
 
     @Test
+    fun qualityProbeLeavesIncompleteAudioAndMetadataIntact() {
+        val cache = cache(8L, span(0, 3))
+        assertFalse(validatePlaybackCache(cache, key, clearIncomplete = false))
+        verify(exactly = 0) { cache.removeResource(key) }
+        verify(exactly = 0) { cache.applyContentMetadataMutations(key, any()) }
+    }
+
+    @Test
     fun acceptsOnlyExactCoverageOfTheResource() {
         val cache = cache(8L, span(0, 3), span(3, 5))
         assertTrue(validatePlaybackCache(cache, key))

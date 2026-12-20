@@ -7,10 +7,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import cn.guoyujie666.music.compose.core.player.streamHttpFactory
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
@@ -60,16 +60,7 @@ internal class WearPlaybackCacheManager @Inject constructor(
     }
 
     fun buildDataSourceFactory(): DataSource.Factory {
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36")
-            .setDefaultRequestProperties(mapOf(
-                "Accept" to "audio/*, application/octet-stream, */*",
-                "Accept-Encoding" to "identity",
-            ))
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
-            .setAllowCrossProtocolRedirects(true)
-        val defaultUpstream = DefaultDataSource.Factory(context, httpFactory)
+        val defaultUpstream = DefaultDataSource.Factory(context, streamHttpFactory(timeoutMs = 15_000))
         val limitMb = cacheLimitMb()
         if (limitMb <= 0) return defaultUpstream
         val cache = getOrCreateCache(limitMb) ?: return defaultUpstream

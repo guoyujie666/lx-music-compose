@@ -39,6 +39,7 @@ internal data class WearSettingsUiState(
     val trialSongsAtTop: Boolean = false,
     val sourceNameType: String = "alias",
     val coverColorsEnabled: Boolean = true,
+    val shareBackground: Boolean = false,
     val appearanceMode: AppearanceMode = AppearanceMode.Dark,
     val langId: String? = null,
     val cacheLimitMb: Int = WearPlaybackCacheManager.DEFAULT_LIMIT_MB,
@@ -76,6 +77,7 @@ internal class WearSettingsController @Inject constructor(
                         savePlayTime = setting.isSavePlayTime,
                         sourceNameType = setting.sourceNameType,
                         coverColorsEnabled = setting.themeColors.coverColorsEnabled,
+                        shareBackground = setting.themeColors.shareBackground,
                         appearanceMode = setting.appearanceMode,
                         langId = setting.langId,
                     )
@@ -131,6 +133,12 @@ internal class WearSettingsController @Inject constructor(
     fun setCoverColorsEnabled(enabled: Boolean) {
         scope.launch {
             settingsManager.updateThemeColors { copy(coverColorsEnabled = enabled) }
+        }
+    }
+
+    fun setShareBackground(enabled: Boolean) {
+        scope.launch {
+            settingsManager.updateThemeColors { copy(shareBackground = enabled) }
         }
     }
 

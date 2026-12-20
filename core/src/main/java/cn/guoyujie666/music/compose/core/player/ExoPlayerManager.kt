@@ -13,7 +13,6 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -46,24 +45,16 @@ class ExoPlayerManager @Inject constructor(
 
     // Eagerly initialize cache factory (needed by ExoPlayer Builder below)
     private val cacheDataSourceFactory: CacheDataSource.Factory by lazy {
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36")
-            .setConnectTimeoutMs(20000)
-            .setReadTimeoutMs(20000)
-            .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(mapOf(
-                "Accept" to "audio/*, application/octet-stream, */*",
-                "Accept-Encoding" to "identity"
-            ))
+        val httpFactory = streamHttpFactory(timeoutMs = 20_000)
         CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory { LengthCheckedAudioDataSource(httpFactory.createDataSource()) }
     }
 
     /** ProgressiveMediaSource uses the URI string as its cache key; no custom key is set. */
-    internal suspend fun validateAudioCache(url: String): Boolean {
+    internal suspend fun validateAudioCache(url: String, clearIncomplete: Boolean = true): Boolean {
         if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) return true
-        return withContext(Dispatchers.IO) { validatePlaybackCache(cache, url) }
+        return withContext(Dispatchers.IO) { validatePlaybackCache(cache, url, clearIncomplete) }
     }
 
     private val preparationLock = PlaybackPreparationLock {
@@ -97,6 +88,7 @@ class ExoPlayerManager @Inject constructor(
         }
 
     var onPlayerError: ((Long, String) -> Unit)? = null
+    internal var onStreamReady: ((Long) -> Unit)? = null
     var onDurationReady: ((Long, Long) -> Unit)? = null
     var onCompletion: ((Long) -> Unit)? = null
     internal var onSeekAdjusted: ((Long, Long) -> Unit)? = null
@@ -202,11 +194,12 @@ class ExoPlayerManager @Inject constructor(
         autoPlay: Boolean = true,
         artworkBytes: ByteArray? = null,
     ) {
+        val existingMetadata = if (requestId == currentRequestId) exoPlayer.currentMediaItem?.mediaMetadata else null
         invalidatePlaybackRequest()
         currentRequestId = requestId
         val generation = playbackGeneration
         val mediaId = "request:$requestId:$generation"
-        val metadata = buildMediaMetadata(title, artist, albumArtUrl, durationMs, artworkBytes)
+        val metadata = existingMetadata ?: buildMediaMetadata(title, artist, albumArtUrl, durationMs, artworkBytes)
         val mediaItem = MediaItem.Builder()
             .setUri(url)
             .setMediaId(mediaId)
@@ -370,7 +363,10 @@ class ExoPlayerManager @Inject constructor(
                 if (!isCurrent()) return
                 // Leaving the ended state (seek back or replay) arms the next completion.
                 if (state != Player.STATE_ENDED) completionNotified = false
-                if (state == Player.STATE_READY) checkAndNotifyDuration(requestId)
+                if (state == Player.STATE_READY) {
+                    checkAndNotifyDuration(requestId)
+                    onStreamReady?.invoke(requestId)
+                }
                 if (state == Player.STATE_ENDED && !completionNotified) {
                     completionNotified = true
                     onCompletion?.invoke(requestId)

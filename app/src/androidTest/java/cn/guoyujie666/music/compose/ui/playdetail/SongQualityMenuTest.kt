@@ -1,0 +1,80 @@
+package cn.guoyujie666.music.compose.ui.playdetail
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.dp
+import cn.guoyujie666.music.compose.ui.i18n.Strings
+import kotlinx.coroutines.awaitCancellation
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class SongQualityMenuTest {
+    @get:Rule val ui = createComposeRule()
+
+    @Test fun longTitleLeavesBothActionsAccessibleAndMenuOnlyProbesOnOpen() {
+        val title = "很长的歌名 ".repeat(10) + "Live"
+        var quality by mutableStateOf("128k")
+        val probes = mutableListOf<String>()
+        var selected: String? = null
+        val url = "https://audio.test/lossless"
+        ui.setContent {
+            MaterialTheme {
+                Box(Modifier.width(320.dp)) {
+                    PlayDetailHeader(title, "Artist", rememberPagerState { 2 }, {}, {}) {
+                        SongQualityMenu(quality, probe = {
+                            probes += it
+                            if (it == "flac") url else null
+                        }, onSelect = { tier, stream ->
+                            quality = tier
+                            selected = stream
+                            true
+                        })
+                    }
+                }
+            }
+        }
+        val button = ui.onNodeWithContentDescription(Strings.get("switch_quality"))
+        val lyrics = ui.onNodeWithContentDescription(Strings.get("show_lyrics"))
+        val titleBounds = ui.onNodeWithText(title).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val qualityBounds = button.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(titleBounds.right <= qualityBounds.left)
+        assertTrue(qualityBounds.right <= lyrics.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left)
+        ui.runOnIdle { assertTrue(probes.isEmpty()) }
+        button.performClick()
+        ui.onNodeWithText("FLAC", substring = true).assertIsDisplayed().performClick()
+        ui.runOnIdle {
+            assertEquals(url, selected)
+            assertEquals(listOf("192k", "320k", "flac", "flac24bit"), probes)
+        }
+        ui.onNodeWithText("FLAC").assertIsDisplayed()
+    }
+
+    @Test fun changingTrackClosesTheMenuAndCancelsProbes() {
+        var song by mutableStateOf("A")
+        var cancelled = false
+        ui.setContent {
+            MaterialTheme {
+                key(song) {
+                    SongQualityMenu("320k", probe = {
+                        try { awaitCancellation() } finally { cancelled = true }
+                    }, onSelect = { _, _ -> false })
+                }
+            }
+        }
+        ui.onNodeWithContentDescription(Strings.get("switch_quality")).performClick()
+        ui.onNodeWithText(Strings.get("checking_quality")).assertIsDisplayed()
+        ui.runOnIdle { song = "B" }
+        ui.onNodeWithText(Strings.get("checking_quality")).assertDoesNotExist()
+        ui.runOnIdle { assertTrue(cancelled) }
+    }
+}

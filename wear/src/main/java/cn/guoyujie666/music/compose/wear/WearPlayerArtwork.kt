@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.util.LruCache
 import android.util.Size
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,7 +21,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.wear.compose.material3.ColorScheme
@@ -48,6 +49,18 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 private const val TRACK_THUMBNAIL_SIZE = 96
+// With the full backdrop scrim (at least 81% surface), even white artwork stays
+// below 0.08 relative luminance. Scale in linear RGB to preserve the tint.
+private const val MAX_DARK_SURFACE_LUMINANCE = 0.016f
+
+private fun Color.limitDarkSurface(): Color {
+    val brightness = luminance()
+    if (brightness <= MAX_DARK_SURFACE_LUMINANCE) return this
+    val scale = MAX_DARK_SURFACE_LUMINANCE / brightness
+    val linear = convert(ColorSpaces.LinearSrgb)
+    return linear.copy(red = linear.red * scale, green = linear.green * scale, blue = linear.blue * scale)
+        .convert(ColorSpaces.Srgb)
+}
 
 private val watchArtworkCache by lazy { LruCache<String, PlayerArtwork>(6) }
 private val watchThumbnailCache by lazy { LruCache<String, ImageBitmap>(48) }
@@ -66,15 +79,17 @@ internal data class WearPlayerAppearance(
 internal fun rememberWearPlayerAppearance(
     playback: WearPlaybackState,
     coverColorsEnabled: Boolean = true,
+    darkTheme: Boolean = MaterialTheme.colorScheme.background.luminance() < 0.5f,
 ): WearPlayerAppearance {
     val artwork = rememberWearPlayerArtwork(
         playback.currentTrack?.artworkUri ?: playback.currentMediaId?.takeIf(::isLocalAudioReference),
     )
     val seed = artwork?.seed?.takeIf { coverColorsEnabled }
-    val colors = rememberWearPlayerColors(seed)
-    return remember(artwork, colors, seed) {
-        val surface = seed?.let { lerp(colors.surfaceContainer, Color(it), 0.32f) } ?: colors.surfaceContainer
-        WearPlayerAppearance(artwork, colors, surface)
+    val colors = rememberWearPlayerColors(seed, darkTheme)
+    return remember(artwork, colors, seed, darkTheme) {
+        val surface = seed?.let { lerp(colors.background, Color(it), if (darkTheme) 0.32f else 0.14f) }
+            ?: colors.background
+        WearPlayerAppearance(artwork, colors, if (darkTheme) surface.limitDarkSurface() else surface)
     }
 }
 
@@ -83,9 +98,8 @@ internal fun WearPlayerBackdrop(appearance: WearPlayerAppearance, modifier: Modi
     // Use the palette surface without the extra seed tint behind small lyric text.
     PlayerArtworkBackdrop(
         artwork = appearance.artwork,
-        surface = if (lyrics) appearance.colors.surfaceContainer else appearance.playerSurface,
+        surface = if (lyrics) appearance.colors.background else appearance.playerSurface,
         modifier = modifier,
-        scrimStrength = if (lyrics) 0.96f else 0.76f,
     )
 }
 
@@ -196,33 +210,46 @@ private fun decodeSmallCover(bytes: ByteArray, targetSize: Int): Bitmap? {
 }
 
 @Composable
-internal fun rememberWearPlayerColors(artworkSeed: Int?): ColorScheme {
+internal fun rememberWearPlayerColors(artworkSeed: Int?, darkTheme: Boolean): ColorScheme {
     val base = MaterialTheme.colorScheme
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val systemSeed = remember(context, configuration) {
         runCatching { lxSystemThemeSeed(context) }.getOrDefault(LxFallbackThemeSeed)
     }
-    val dark = LocalWatchWindow.current || isSystemInDarkTheme()
-    return remember(base, artworkSeed, systemSeed, dark) {
-        val colors = lxMaterialScheme(artworkSeed ?: systemSeed, dark)
+    return remember(base, artworkSeed, systemSeed, darkTheme) {
+        val colors = lxMaterialScheme(artworkSeed ?: systemSeed, darkTheme)
+        val surface = Color(colors.surface)
         base.copy(
             primary = Color(colors.primary),
-            primaryDim = Color(colors.primaryFixedDim),
+            primaryDim = Color(if (darkTheme) colors.primaryFixedDim else colors.primary),
             onPrimary = Color(colors.onPrimary),
             primaryContainer = Color(colors.primaryContainer),
             onPrimaryContainer = Color(colors.onPrimaryContainer),
             secondary = Color(colors.secondary),
-            secondaryDim = Color(colors.secondaryFixedDim),
+            secondaryDim = Color(if (darkTheme) colors.secondaryFixedDim else colors.secondary),
             onSecondary = Color(colors.onSecondary),
             secondaryContainer = Color(colors.secondaryContainer),
             onSecondaryContainer = Color(colors.onSecondaryContainer),
-            surfaceContainer = Color(colors.surface),
+            tertiary = Color(colors.tertiary),
+            tertiaryDim = Color(if (darkTheme) colors.tertiaryFixedDim else colors.tertiary),
+            onTertiary = Color(colors.onTertiary),
+            tertiaryContainer = Color(colors.tertiaryContainer),
+            onTertiaryContainer = Color(colors.onTertiaryContainer),
+            background = if (darkTheme) surface.limitDarkSurface() else surface,
+            onBackground = Color(colors.onSurface),
+            surfaceContainer = Color(colors.surfaceContainer),
             surfaceContainerLow = Color(colors.surfaceContainerLow),
             surfaceContainerHigh = Color(colors.surfaceContainerHigh),
             onSurface = Color(colors.onSurface),
             onSurfaceVariant = Color(colors.onSurfaceVariant),
+            outline = Color(colors.outline),
             outlineVariant = Color(colors.outlineVariant),
+            error = Color(colors.error),
+            errorDim = Color(colors.error),
+            errorContainer = Color(colors.errorContainer),
+            onError = Color(colors.onError),
+            onErrorContainer = Color(colors.onErrorContainer),
         )
     }
 }

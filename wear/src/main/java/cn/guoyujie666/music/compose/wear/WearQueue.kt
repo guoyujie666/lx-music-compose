@@ -8,6 +8,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.Quality
+import cn.guoyujie666.music.compose.core.player.canOpenAudioStream
 import cn.guoyujie666.music.compose.wear.library.toPlayableMediaItem
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
 import cn.guoyujie666.music.compose.wear.sync.WearSyncController
@@ -22,6 +24,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
 internal data class WearQueue(val items: List<MediaItem>, val index: Int)
+
+// Automatic source fallback replaces only the stream, just like lazy resolution
+// of the remaining queue. Keep the selected row's identity across reconnections.
+internal fun WearResolveUrlResult.Resolved.queueItemFor(requested: MusicInfo): MediaItem {
+    val url = mediaItem.localConfiguration?.uri
+    val item = if (switchedSource && url != null) buildOnlineMediaItem(requested, url.toString()) else mediaItem
+    return item.withOnlineSong(requested).withStreamQuality(quality)
+}
 
 internal fun buildWearQueue(songs: List<MusicInfo>, index: Int, selected: MediaItem? = null): WearQueue? {
     val items = ArrayList<MediaItem>(songs.size)
@@ -73,24 +83,48 @@ internal class WearStreamResolver @Inject constructor(
     private val userApiController: WearUserApiController,
     private val syncController: WearSyncController,
     private val settingsController: WearSettingsController,
+    private val preferences: WearSongQualities,
 ) {
     suspend fun resolveSong(song: MusicInfo): WearResolveUrlResult {
         val quality = settingsController.uiState.value.playQuality
         if (song.isLocal) return userApiController.resolvePlayableItem(song, quality)
+        preferences.get(song.id)?.let { preferred ->
+            val result = withTimeoutOrNull(12_000L) { resolve(song, preferred, exact = true) }
+            if (result is WearResolveUrlResult.Resolved) return result
+        }
+        return resolve(song, quality, exact = false)
+    }
+
+    suspend fun probeQuality(song: MusicInfo, quality: Quality): String? {
+        if (song.isLocal) return null
+        val result = resolve(song, quality, exact = true) as? WearResolveUrlResult.Resolved ?: return null
+        val uri = result.mediaItem.forWatchNetwork().localConfiguration?.uri ?: return null
+        if (preferences.sameStream(song.id, uri)) return null
+        return uri.toString().takeIf { canOpenAudioStream(uri) }
+    }
+
+    private suspend fun resolve(song: MusicInfo, quality: Quality, exact: Boolean): WearResolveUrlResult {
         // A phone-generated stream URL may only work on the phone's network.
         val local = try {
-            withTimeoutOrNull(30_000L) { userApiController.resolvePlayableItem(song, quality) }
+            withTimeoutOrNull(if (exact) 6_000L else 30_000L) {
+                userApiController.resolvePlayableItem(song, quality, exact)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
         }
         if (local is WearResolveUrlResult.Resolved) return local
-        val proxy = withTimeoutOrNull(8_000L) { syncController.tryProxyResolveUrl(song, quality) }
+        val proxy = withTimeoutOrNull(8_000L) { syncController.tryProxyResolveUrl(song, quality, exact) }
         val url = proxy?.url
-        if (proxy?.ok == true && !url.isNullOrBlank() && Uri.parse(url).scheme in setOf("http", "https")) {
+        // Older phones can silently fall back and cannot confirm an exact request.
+        if (proxy?.ok == true && (!exact || proxy.resolvedQuality == quality) &&
+            !url.isNullOrBlank() && Uri.parse(url).scheme in setOf("http", "https")
+        ) {
             val actual = proxy.resolvedSong ?: song
-            return WearResolveUrlResult.Resolved(buildOnlineMediaItem(actual, url), actual, actual.source != song.source)
+            return WearResolveUrlResult.Resolved(
+                buildOnlineMediaItem(actual, url), actual, actual.source != song.source, proxy.resolvedQuality,
+            )
         }
         return local ?: WearResolveUrlResult.Failed("No playable stream")
     }

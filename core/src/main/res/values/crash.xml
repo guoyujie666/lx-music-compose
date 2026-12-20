@@ -10,5 +10,18 @@
     <string name="crash_confirm">Delete all crash reports on this device?</string>
     <string name="crash_clear_failed">Some reports could not be deleted.</string>
     <string name="crash_privacy">Only stored on this device. Review before sharing.</string>
-    <string name="crash_next">Report %1$d of %2$d · Next</string>
+    <string name="crash_next">Next · %1$d/%2$d</string>
+    <string name="crash_app">Application</string>
+    <string name="crash_device">Device</string>
+    <string name="crash_system">System</string>
+    <string name="crash_abi">Architecture</string>
+    <string name="crash_thread">Thread</string>
+    <string name="crash_environment">Device and system</string>
+    <string name="crash_trace">Stack trace</string>
+    <string name="crash_position">%1$d / %2$d</string>
+    <string name="crash_older">Older report</string>
+    <string name="crash_newer">Newer report</string>
+    <string name="crash_empty_hint">Future crash reports will appear here.</string>
+    <string name="crash_expand">Show details</string>
+    <string name="crash_collapse">Hide details</string>
 </resources>

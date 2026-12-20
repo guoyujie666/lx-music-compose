@@ -32,6 +32,7 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
+import cn.guoyujie666.music.compose.wear.WearDialog
 import cn.guoyujie666.music.compose.wear.R
 
 @Composable
@@ -157,11 +158,10 @@ internal fun WearBackupScreen(
         }
     }
 
-    if (pendingImportFileName != null) {
-        WearConfirmDialog(
-            visible = true,
+    WearDialog(target = pendingImportFileName, onDismissRequest = onDismissImport) { fileName ->
+        WearConfirmDialogContent(
             title = stringResource(R.string.backup_import_confirm_title),
-            body = stringResource(R.string.backup_import_confirm_body, pendingImportFileName),
+            body = stringResource(R.string.backup_import_confirm_body, fileName),
             onDismiss = onDismissImport,
             onConfirm = onConfirmImport,
         )

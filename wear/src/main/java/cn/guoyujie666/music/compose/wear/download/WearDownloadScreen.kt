@@ -45,7 +45,6 @@ import androidx.wear.compose.material3.RadioButton
 import androidx.wear.compose.material3.RevealValue
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
-import androidx.wear.compose.material3.SwipeToReveal
 import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
@@ -55,10 +54,12 @@ import cn.guoyujie666.music.compose.core.model.DownloadTaskStatuses
 import cn.guoyujie666.music.compose.core.model.KnownQualities
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
+import cn.guoyujie666.music.compose.wear.WearSwipeToReveal
+import cn.guoyujie666.music.compose.wear.WearDialog
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearTrackRow
 import cn.guoyujie666.music.compose.wear.scrollLongTitle
-import cn.guoyujie666.music.compose.wear.library.WearConfirmDialog
+import cn.guoyujie666.music.compose.wear.library.WearConfirmDialogContent
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -71,13 +72,7 @@ internal fun qualityLabelRes(quality: Quality): Int = when (quality) {
     else -> R.string.quality_128k
 }
 
-internal val wearDownloadQualityOptions: List<Quality> = listOf(
-    KnownQualities._128K,
-    KnownQualities._192K,
-    KnownQualities._320K,
-    KnownQualities.FLAC,
-    KnownQualities.FLAC_24BIT,
-)
+internal val wearDownloadQualityOptions = cn.guoyujie666.music.compose.core.player.playbackQualityOptions
 
 @Composable
 internal fun WearDownloadScreen(
@@ -268,7 +263,7 @@ internal fun WearDownloadScreen(
                             .filter { it.isNotBlank() }
                             .joinToString(" · "),
                     )
-                    SwipeToReveal(
+                    WearSwipeToReveal(
                         revealState = revealState,
                         modifier = Modifier.fillMaxWidth()
                             .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
@@ -301,9 +296,8 @@ internal fun WearDownloadScreen(
         }
     }
 
-    pendingDelete?.let { target ->
-        WearConfirmDialog(
-            visible = true,
+    WearDialog(target = pendingDelete, onDismissRequest = { pendingDelete = null }) { target ->
+        WearConfirmDialogContent(
             title = stringResource(R.string.playlist_delete),
             body = stringResource(R.string.download_delete_confirm, target.title),
             onDismiss = { pendingDelete = null },

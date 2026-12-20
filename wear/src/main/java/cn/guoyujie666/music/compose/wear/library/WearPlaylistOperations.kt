@@ -11,6 +11,7 @@ import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.wear.WearLocalTrack
 import cn.guoyujie666.music.compose.wear.WearTrack
 import cn.guoyujie666.music.compose.wear.formatDurationMmSs
+import cn.guoyujie666.music.compose.wear.onlineCoverUrl
 import kotlin.random.Random
 
 internal data class WearPlaylistSummary(
@@ -243,9 +244,9 @@ internal fun WearLocalTrack.toMusicInfo(): MusicInfo {
     )
 }
 
-internal fun WearTrack.toLocalMusicInfoFallback(mediaIdOverride: String? = null): MusicInfo {
+internal fun WearTrack.toLocalMusicInfoFallback(mediaIdOverride: String? = null, localFile: Boolean = true): MusicInfo {
     val resolvedId = (mediaIdOverride ?: mediaId ?: artworkUri ?: title).ifBlank { "local_track" }
-    val path = resolvedId.takeIf { it.startsWith("content://") || it.startsWith("file://") || it.startsWith("/") }.orEmpty()
+    val path = resolvedId.takeIf { localFile && (it.startsWith("content://") || it.startsWith("file://") || it.startsWith("/")) }.orEmpty()
     return MusicInfo(
         id = resolvedId,
         name = title,
@@ -255,7 +256,7 @@ internal fun WearTrack.toLocalMusicInfoFallback(mediaIdOverride: String? = null)
         meta = MusicInfoMetaLocal(
             songId = resolvedId,
             albumName = "",
-            picUrl = artworkUri,
+            picUrl = if (localFile) artworkUri else onlineCoverUrl(artworkUri),
             filePath = path,
             ext = "",
         ),

@@ -40,13 +40,14 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.RevealValue
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
-import androidx.wear.compose.material3.SwipeToReveal
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.rememberRevealState
 import cn.guoyujie666.music.compose.core.model.ListIds
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
+import cn.guoyujie666.music.compose.wear.WearSwipeToReveal
+import cn.guoyujie666.music.compose.wear.WearDialog
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearTrackCover
 import kotlinx.coroutines.launch
@@ -137,7 +138,7 @@ internal fun PlaylistListScreen(
                         pendingDelete = playlist
                         scope.launch { revealState.animateTo(RevealValue.Covered) }
                     }
-                    SwipeToReveal(
+                    WearSwipeToReveal(
                         primaryAction = {
                             PrimaryActionButton(
                                 onClick = requestDelete,
@@ -180,9 +181,8 @@ internal fun PlaylistListScreen(
         },
     )
 
-    pendingDelete?.let { target ->
-        WearConfirmDialog(
-            visible = true,
+    WearDialog(target = pendingDelete, onDismissRequest = { pendingDelete = null }) { target ->
+        WearConfirmDialogContent(
             title = stringResource(R.string.playlist_delete),
             body = stringResource(R.string.playlist_delete_confirm, target.name),
             onDismiss = { pendingDelete = null },

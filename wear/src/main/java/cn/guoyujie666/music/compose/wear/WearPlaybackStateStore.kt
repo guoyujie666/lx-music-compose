@@ -36,6 +36,7 @@ internal data class PersistedWearTrack(
     val album: String = "",
     val artworkUri: String? = null,
     val onlineSong: MusicInfo? = null,
+    val streamQuality: String? = null,
 )
 
 @Serializable
@@ -71,7 +72,18 @@ internal class WearPlaybackStateStore(context: Context) {
 }
 
 private const val EXTRA_ONLINE_SONG = "lx.onlineSong"
+private const val EXTRA_STREAM_QUALITY = "lx.streamQuality"
 private val songJson = Json { ignoreUnknownKeys = true }
+
+internal fun MediaItem.withStreamQuality(quality: String?): MediaItem {
+    if (quality == null) return this
+    val extras = Bundle(mediaMetadata.extras ?: Bundle.EMPTY)
+    extras.putString(EXTRA_STREAM_QUALITY, quality)
+    return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
+}
+
+internal val MediaItem.streamQuality: String?
+    get() = mediaMetadata.extras?.getString(EXTRA_STREAM_QUALITY)
 
 // Media3 sends metadata extras to reconnecting controllers, unlike a process-local tag.
 internal fun MediaItem.withOnlineSong(song: MusicInfo?): MediaItem {
@@ -108,6 +120,7 @@ internal fun PersistedWearTrack.toMediaItem(): MediaItem = MediaItem.Builder()
     )
     .build()
     .withOnlineSong(onlineSong ?: legacyOnlineSong())
+    .withStreamQuality(streamQuality)
 
 internal fun MediaItem.toPersistedWearTrack(): PersistedWearTrack? {
     val uriStr = localConfiguration?.uri?.toString() ?: mediaId.takeIf { it.isNotBlank() } ?: return null
@@ -119,6 +132,7 @@ internal fun MediaItem.toPersistedWearTrack(): PersistedWearTrack? {
         album = mediaMetadata.albumTitle?.toString().orEmpty(),
         artworkUri = mediaMetadata.artworkUri?.toString(),
         onlineSong = onlineSong(),
+        streamQuality = streamQuality,
     )
 }
 

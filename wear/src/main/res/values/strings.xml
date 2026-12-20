@@ -15,6 +15,7 @@
     <string name="session_unavailable">Player unavailable</string>
     <string name="playback_failed">Track unavailable</string>
     <string name="queue_title">Play queue</string>
+    <string name="phone_queue_preview">Phone queue preview</string>
     <string name="queue_empty">Your queue is empty</string>
     <plurals name="queue_count">
         <item quantity="one">%1$d track</item>
@@ -29,6 +30,12 @@
     <string name="pause">Pause</string>
     <string name="volume">Volume</string>
     <string name="more_options">More options</string>
+    <string name="switch_quality">Switch quality</string>
+    <string name="quality_unknown">Unknown quality</string>
+    <string name="quality_probing">Checking available qualities…</string>
+    <string name="quality_no_others">No other qualities available</string>
+    <string name="quality_remember">Your choice will be remembered for this song</string>
+    <string name="quality_switch_failed">Could not switch quality</string>
     <string name="repeat_mode_off">List order</string>
     <string name="repeat_mode_all">List loop</string>
     <string name="repeat_mode_one">Single loop</string>
@@ -325,6 +332,7 @@
     <string name="setting_show_real_source_names_desc">Use platform names instead of aliases</string>
 
     <string name="setting_cover_colors">Dynamic cover tint</string>
+    <string name="setting_share_background">Cover background everywhere</string>
     <string name="setting_screen_type">Screen shape</string>
     <string name="screen_type_auto">Auto</string>
     <string name="screen_type_round">Round</string>

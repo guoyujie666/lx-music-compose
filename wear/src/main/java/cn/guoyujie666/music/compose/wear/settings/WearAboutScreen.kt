@@ -40,7 +40,6 @@ import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
-import androidx.wear.compose.material3.Dialog
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
@@ -57,6 +56,7 @@ import cn.guoyujie666.music.compose.core.diagnostics.CrashActivity
 import cn.guoyujie666.music.compose.core.diagnostics.CrashReports
 import cn.guoyujie666.music.compose.core.R as CoreR
 import cn.guoyujie666.music.compose.wear.library.WearConfirmDialog
+import cn.guoyujie666.music.compose.wear.WearDialog
 import cn.guoyujie666.music.compose.core.update.ReleaseUpdate
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
@@ -74,18 +74,16 @@ internal fun WearAboutScreen(
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
     var confirmCrash by remember { mutableStateOf(false) }
-    if (confirmCrash) {
-        WearConfirmDialog(
-            visible = true,
-            title = stringResource(R.string.crash_test),
-            body = stringResource(R.string.crash_test_confirm),
-            onDismiss = { confirmCrash = false },
-            onConfirm = {
-                confirmCrash = false
-                CrashReports.triggerTestCrash()
-            },
-        )
-    }
+    WearConfirmDialog(
+        visible = confirmCrash,
+        title = stringResource(R.string.crash_test),
+        body = stringResource(R.string.crash_test_confirm),
+        onDismiss = { confirmCrash = false },
+        onConfirm = {
+            confirmCrash = false
+            CrashReports.triggerTestCrash()
+        },
+    )
 
     val openLink = rememberLinkOpener()
     ScreenScaffold(
@@ -328,10 +326,8 @@ private fun rememberLinkOpener(): (String) -> Unit {
         }
     }
 
-    qrLink?.let { url ->
-        Dialog(visible = true, onDismissRequest = { qrLink = null }) {
-            LinkQrCode(url)
-        }
+    WearDialog(target = qrLink, onDismissRequest = { qrLink = null }) { url ->
+        LinkQrCode(url)
     }
     return ::openLink
 }

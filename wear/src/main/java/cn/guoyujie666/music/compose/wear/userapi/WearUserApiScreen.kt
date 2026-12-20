@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
-import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.AlertDialogContent
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.FilledTonalButton
@@ -43,7 +43,6 @@ import androidx.wear.compose.material3.RadioButton
 import androidx.wear.compose.material3.RevealValue
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
-import androidx.wear.compose.material3.SwipeToReveal
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
@@ -51,10 +50,12 @@ import androidx.wear.compose.material3.rememberRevealState
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.UserApiInfo
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
+import cn.guoyujie666.music.compose.wear.WearSwipeToReveal
+import cn.guoyujie666.music.compose.wear.WearDialog
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearEdgeButton
 import cn.guoyujie666.music.compose.wear.WearTrackRow
-import cn.guoyujie666.music.compose.wear.library.WearConfirmDialog
+import cn.guoyujie666.music.compose.wear.library.WearConfirmDialogContent
 import cn.guoyujie666.music.compose.wear.library.WearTextInputDialog
 import cn.guoyujie666.music.compose.wear.library.toWearTrack
 import cn.guoyujie666.music.compose.wear.wearSourceName
@@ -187,7 +188,7 @@ internal fun WearUserApiScreen(
                         if (platformCount > 0) add("${platformCount} 平台")
                     }.joinToString(" · ")
 
-                    SwipeToReveal(
+                    WearSwipeToReveal(
                         primaryAction = {
                             PrimaryActionButton(
                                 onClick = requestDelete,
@@ -248,9 +249,8 @@ internal fun WearUserApiScreen(
         },
     )
 
-    pendingDelete?.let { target ->
-        WearConfirmDialog(
-            visible = true,
+    WearDialog(target = pendingDelete, onDismissRequest = { pendingDelete = null }) { target ->
+        WearConfirmDialogContent(
             title = stringResource(R.string.user_api_title),
             body = stringResource(R.string.user_api_delete_confirm, target.name),
             onDismiss = { pendingDelete = null },
@@ -261,10 +261,8 @@ internal fun WearUserApiScreen(
         )
     }
 
-    uiState.updateAlert?.let { alert ->
-        AlertDialog(
-            visible = true,
-            onDismissRequest = onDismissUpdateAlert,
+    WearDialog(target = uiState.updateAlert, onDismissRequest = onDismissUpdateAlert) { alert ->
+        AlertDialogContent(
             title = {
                 Text(
                     stringResource(R.string.user_api_update_title, alert.name),

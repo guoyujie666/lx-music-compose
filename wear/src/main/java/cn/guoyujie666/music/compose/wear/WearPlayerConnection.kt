@@ -37,6 +37,7 @@ internal class WearPlayerConnection(private val context: Context) {
     private val positionTicker = object : Runnable {
         override fun run() {
             val player = controller?.takeIf { it.isPlaying } ?: return
+            if (refreshIfTrackChanged(player)) return
             playback.update { it.copy(positionMs = player.currentPosition.coerceAtLeast(0L)) }
             handler.postDelayed(this, 500L)
         }
@@ -110,6 +111,7 @@ internal class WearPlayerConnection(private val context: Context) {
         player.setMediaItems(items.map { it.forWatchNetwork() }, index, C.TIME_UNSET)
         player.prepare()
         player.play()
+        refreshIfTrackChanged(player)
         return true
     }
 
@@ -124,6 +126,18 @@ internal class WearPlayerConnection(private val context: Context) {
             player.addMediaItem(insertIndex, item.forWatchNetwork())
         }
         refresh()
+        return true
+    }
+
+    fun selectQuality(mediaId: String, quality: String, url: String?): Boolean {
+        val player = controller?.takeIf { it.isConnected && it.currentMediaItem?.mediaId == mediaId } ?: return false
+        val command = SessionCommand(WearPlaybackService.CMD_SET_QUALITY, Bundle.EMPTY)
+        if (!player.availableSessionCommands.contains(command)) return false
+        player.sendCustomCommand(command, Bundle().apply {
+            putString(WearPlaybackService.ARG_MEDIA_ID, mediaId)
+            putString(WearPlaybackService.ARG_QUALITY, quality)
+            putString(WearPlaybackService.ARG_STREAM_URL, url)
+        })
         return true
     }
 
@@ -206,6 +220,18 @@ internal class WearPlayerConnection(private val context: Context) {
             } else Unit
             else -> Unit
         }
+        refreshIfTrackChanged(player)
+    }
+
+    // A position update must not advance the previous song while Media3 events are in flight.
+    private fun refreshIfTrackChanged(player: Player): Boolean {
+        val state = playback.value
+        val item = player.currentMediaItem
+        if (item?.mediaId == state.currentMediaId &&
+            (item == null || player.currentMediaItemIndex == state.currentQueueIndex)
+        ) return false
+        refresh()
+        return true
     }
 
     private fun sendPlayMode(mode: WearPlayMode) {
@@ -246,6 +272,8 @@ internal class WearPlayerConnection(private val context: Context) {
         playback.value = WearPlaybackState(
             currentTrack = track,
             currentOnlineSong = item?.onlineSong(),
+            currentQuality = item?.streamQuality ?: extras.getString(WearPlaybackService.ARG_QUALITY)
+                ?.takeIf { extras.getString(WearPlaybackService.ARG_MEDIA_ID) == item?.mediaId },
             queue = List(player.mediaItemCount) { player.getMediaItemAt(it).toWearTrack() },
             currentQueueIndex = player.currentMediaItemIndex.takeIf { track != null },
             isPlaying = player.isPlaying,

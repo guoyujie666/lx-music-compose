@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
-import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.AlertDialogContent
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CheckboxButton
 import androidx.wear.compose.material3.FilledTonalButton
@@ -42,6 +42,7 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
+import cn.guoyujie666.music.compose.wear.WearDialog
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.scrollLongTitle
 import cn.guoyujie666.music.compose.wear.WearEdgeButton
@@ -148,53 +149,53 @@ internal fun PlaylistMultiSelectScreen(
         }
     }
 
-    AlertDialog(
-        visible = showActionMenu,
-        onDismissRequest = { showActionMenu = false },
-        title = {
-            Text(
-                stringResource(R.string.multiselect_action, selectedSongs.size),
-                textAlign = TextAlign.Center,
-            )
-        },
-    ) {
-        item {
-            FilledTonalButton(
-                onClick = {
-                    showActionMenu = false
-                    onBatchAddToPlaylist(selectedSongs)
-                },
-                modifier = Modifier.fillMaxWidth(),
-                icon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
-                label = { Text(stringResource(R.string.batch_add_to), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            )
-        }
-        item {
-            FilledTonalButton(
-                onClick = {
-                    showActionMenu = false
-                    onBatchMoveToPlaylist(selectedSongs)
-                },
-                modifier = Modifier.fillMaxWidth(),
-                icon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
-                label = { Text(stringResource(R.string.batch_move_to), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            )
-        }
-        item {
-            FilledTonalButton(
-                onClick = {
-                    showActionMenu = false
-                    showRemoveConfirm = true
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    iconColor = MaterialTheme.colorScheme.onErrorContainer,
-                ),
-                icon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
-                label = { Text(stringResource(R.string.batch_remove), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            )
+    WearDialog(visible = showActionMenu, onDismissRequest = { showActionMenu = false }) {
+        AlertDialogContent(
+            title = {
+                Text(
+                    stringResource(R.string.multiselect_action, selectedSongs.size),
+                    textAlign = TextAlign.Center,
+                )
+            },
+        ) {
+            item {
+                FilledTonalButton(
+                    onClick = {
+                        showActionMenu = false
+                        onBatchAddToPlaylist(selectedSongs)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
+                    label = { Text(stringResource(R.string.batch_add_to), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            item {
+                FilledTonalButton(
+                    onClick = {
+                        showActionMenu = false
+                        onBatchMoveToPlaylist(selectedSongs)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
+                    label = { Text(stringResource(R.string.batch_move_to), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            item {
+                FilledTonalButton(
+                    onClick = {
+                        showActionMenu = false
+                        showRemoveConfirm = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        iconColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                    icon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                    label = { Text(stringResource(R.string.batch_remove), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
         }
     }
 

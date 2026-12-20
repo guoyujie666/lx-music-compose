@@ -46,7 +46,7 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
-import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.AlertDialogContent
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.FilledTonalButton
@@ -59,7 +59,6 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.RevealValue
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
-import androidx.wear.compose.material3.SwipeToReveal
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
@@ -68,6 +67,8 @@ import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.music.LeaderboardItem
 import cn.guoyujie666.music.compose.core.music.SongListItem
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
+import cn.guoyujie666.music.compose.wear.WearSwipeToReveal
+import cn.guoyujie666.music.compose.wear.WearDialog
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearTrackCover
 import cn.guoyujie666.music.compose.wear.WearTrackRow
@@ -419,17 +420,16 @@ internal fun WearSearchScreen(
         }
     }
 
-    if (showInputDialog) {
-        WearSearchInputDialog(
-            uiState = uiState,
-            fetchSuggestions = fetchSuggestions,
-            onDismiss = { showInputDialog = false },
-            onSearch = { keyword ->
-                showInputDialog = false
-                onSearch(keyword)
-            },
-        )
-    }
+    WearSearchInputDialog(
+        visible = showInputDialog,
+        uiState = uiState,
+        fetchSuggestions = fetchSuggestions,
+        onDismiss = { showInputDialog = false },
+        onSearch = { keyword ->
+            showInputDialog = false
+            onSearch(keyword)
+        },
+    )
 }
 
 @Composable
@@ -572,33 +572,33 @@ internal fun WearSongListPlazaScreen(
         }
     }
 
-    AlertDialog(
-        visible = showTagDialog,
-        onDismissRequest = { showTagDialog = false },
-        title = { Text(stringResource(R.string.plaza_tag_all), textAlign = TextAlign.Center) },
-    ) {
-        item {
-            FilledTonalButton(
-                onClick = {
-                    showTagDialog = false
-                    onSelectTag("", "")
-                },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.plaza_tag_all), maxLines = 1) },
-            )
-        }
-        val flatTags = uiState.tags.flatMap { group ->
-            if (group.children.isEmpty()) listOf(group) else group.children
-        }.take(24)
-        items(flatTags, key = { "${it.id}_${it.name}" }) { tag ->
-            FilledTonalButton(
-                onClick = {
-                    showTagDialog = false
-                    onSelectTag(tag.id, tag.name)
-                },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(tag.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            )
+    WearDialog(visible = showTagDialog, onDismissRequest = { showTagDialog = false }) {
+        AlertDialogContent(
+            title = { Text(stringResource(R.string.plaza_tag_all), textAlign = TextAlign.Center) },
+        ) {
+            item {
+                FilledTonalButton(
+                    onClick = {
+                        showTagDialog = false
+                        onSelectTag("", "")
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.plaza_tag_all), maxLines = 1) },
+                )
+            }
+            val flatTags = uiState.tags.flatMap { group ->
+                if (group.children.isEmpty()) listOf(group) else group.children
+            }.take(24)
+            items(flatTags, key = { "${it.id}_${it.name}" }) { tag ->
+                FilledTonalButton(
+                    onClick = {
+                        showTagDialog = false
+                        onSelectTag(tag.id, tag.name)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(tag.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
         }
     }
 
@@ -959,7 +959,7 @@ private fun OnlineTrackSwipeRow(
         onOpenDetail()
         scope.launch { revealState.animateTo(RevealValue.Covered) }
     }
-    SwipeToReveal(
+    WearSwipeToReveal(
         primaryAction = {
             PrimaryActionButton(
                 onClick = triggerPlayNext,

@@ -48,13 +48,13 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.RevealValue
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
-import androidx.wear.compose.material3.SwipeToReveal
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.rememberRevealState
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
+import cn.guoyujie666.music.compose.wear.WearSwipeToReveal
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearEdgeButton
 import cn.guoyujie666.music.compose.wear.WearTrackRow
@@ -239,7 +239,7 @@ internal fun PlaylistDetailScreen(
                         onOpenSongDetail(song)
                         scope.launch { revealState.animateTo(RevealValue.Covered) }
                     }
-                    SwipeToReveal(
+                    WearSwipeToReveal(
                         primaryAction = {
                             PrimaryActionButton(
                                 onClick = triggerRemove,

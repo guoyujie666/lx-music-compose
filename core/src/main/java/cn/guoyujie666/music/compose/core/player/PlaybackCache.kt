@@ -10,9 +10,9 @@ import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.ContentMetadataMutations
 import java.io.EOFException
 
-/** Returns true only for a complete cached resource; removes partial or inconsistent entries. */
+/** Playback clears inconsistent entries. Menu probes must not evict in-progress audio. */
 @OptIn(UnstableApi::class)
-internal fun validatePlaybackCache(cache: Cache, key: String): Boolean = synchronized(cache) {
+internal fun validatePlaybackCache(cache: Cache, key: String, clearIncomplete: Boolean = true): Boolean = synchronized(cache) {
     val metadata = cache.getContentMetadata(key)
     val expectedBytes = ContentMetadata.getContentLength(metadata)
     val spans = cache.getCachedSpans(key)
@@ -28,6 +28,7 @@ internal fun validatePlaybackCache(cache: Cache, key: String): Boolean = synchro
         return@synchronized true
     }
 
+    if (!clearIncomplete) return@synchronized false
     if (spans.isNotEmpty()) cache.removeResource(key)
     // Media3 can retain metadata even when no span was committed (e.g. a failed first read).
     val remaining = cache.getContentMetadata(key)

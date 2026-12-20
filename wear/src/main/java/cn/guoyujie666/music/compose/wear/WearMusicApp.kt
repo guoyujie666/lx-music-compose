@@ -2,6 +2,7 @@ package cn.guoyujie666.music.compose.wear
 
 import android.content.pm.PackageManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -15,22 +16,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import androidx.wear.compose.foundation.pager.rememberPagerState
-import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.AlertDialogContent
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.ColorScheme
-import androidx.wear.compose.material3.Dialog
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeSource
@@ -127,6 +129,9 @@ internal data object LocalLibraryRoute : NavKey
 internal data object PlayerOptionsRoute : NavKey
 
 @Serializable
+internal data object SongQualityRoute : NavKey
+
+@Serializable
 internal data object PlayerVolumeRoute : NavKey
 
 @Serializable
@@ -163,7 +168,7 @@ internal data class PlaylistMultiSelectRoute(val listId: String) : NavKey
 internal data class PlaylistDuplicatesRoute(val listId: String) : NavKey
 
 @Serializable
-internal data object SongDetailRoute : NavKey
+internal data class SongDetailRoute(val followPlayback: Boolean = false) : NavKey
 
 @Serializable
 internal data class PickPlaylistRoute(
@@ -281,6 +286,7 @@ internal data class WearPlaybackState(
     val playbackErrorCode: Int? = null,
     val remoteSampleTimeMs: Long? = null,
     val seekRevision: Long = 0L,
+    val currentQuality: Quality? = null,
 ) {
     val progress: Float?
         get() = durationMs.takeIf { currentTrack != null && it > 0L }?.let {
@@ -353,6 +359,8 @@ internal data class WearPhase3Callbacks(
     val onDismissNoCustomSourcePrompt: () -> Unit = {},
     val onNowPlayingShown: () -> Unit = {},
     val watchPositionMs: (() -> Long?)? = null,
+    val probeQuality: suspend (MusicInfo, Quality) -> String? = { _, _ -> null },
+    val onSelectSongQuality: (String, Quality, String?) -> Boolean = { _, _, _ -> false },
     val onEnsureHotSearch: () -> Unit = {},
     val onSearch: (String) -> Unit = {},
     val onClearSearch: () -> Unit = {},
@@ -416,6 +424,7 @@ internal data class WearPhase4Callbacks(
     val onToggleAutoSkipFailed: (Boolean) -> Unit = {},
     val onSelectSourceNameType: (String) -> Unit = {},
     val onToggleCoverColors: (Boolean) -> Unit = {},
+    val onToggleShareBackground: (Boolean) -> Unit = {},
     val onSelectScreenType: (WearScreenType) -> Unit = {},
     val onSelectAppearanceMode: (AppearanceMode) -> Unit = {},
     val onSelectLanguage: (String?) -> Unit = {},
@@ -474,13 +483,18 @@ internal fun WearMusicApp(
 ) {
     val isPhoneRemote = phase5State.sync.target == PlaybackTarget.Phone
     val displayPlayback = if (isPhoneRemote) {
-        phase5State.sync.remotePlayback.toWearPlaybackState(phase5State.sync.remoteSampleTimeMs)
+        remember(phase5State.sync.remotePlayback, phase5State.sync.remoteSampleTimeMs) {
+            phase5State.sync.remotePlayback.toWearPlaybackState(phase5State.sync.remoteSampleTimeMs)
+        }
     } else {
         playback
     }
+    val displayedId = displayPlayback.currentMediaId ?: displayPlayback.currentTrack?.mediaId
     WearMusicScaffold(
         playback = displayPlayback,
         coverColorsEnabled = phase4State.settings.coverColorsEnabled,
+        shareBackground = phase4State.settings.shareBackground,
+        appearanceMode = phase4State.settings.appearanceMode,
         timeSource = timeSource,
         screenType = phase4State.settings.screenType,
         sourceNameType = phase4State.settings.sourceNameType,
@@ -547,8 +561,11 @@ internal fun WearMusicApp(
         }
 
         fun currentTrackAsMusicInfo(): MusicInfo? {
-            val current = playback.currentTrack ?: return null
-            val mediaId = playback.currentMediaId ?: current.mediaId
+            val current = displayPlayback.currentTrack ?: return null
+            val mediaId = displayedId
+            displayPlayback.currentOnlineSong?.takeIf { it.id == mediaId }?.let { return it }
+            // A phone media ID (especially a MediaStore URI) is not a watch-local file.
+            if (isPhoneRemote) return current.toLocalMusicInfoFallback(mediaId, localFile = false)
             val fromKnownOnline = mediaId?.let { phase3State.knownOnlineSongs[it] }
             if (fromKnownOnline != null) return fromKnownOnline
             val fromPlaylists = mediaId?.let { id ->
@@ -576,7 +593,7 @@ internal fun WearMusicApp(
         NavDisplay(
             backStack = backStack,
             onBack = ::pop,
-            entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
+            entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), wearBackdropDecorator),
             sceneStrategies = listOf(rememberSwipeDismissableSceneStrategy()),
             entryProvider = entryProvider {
                 entry<PlayerRoute> {
@@ -610,9 +627,10 @@ internal fun WearMusicApp(
                 }
                 entry<QueueRoute> {
                     PlaybackQueueScreen(
-                        playback = playback,
-                        onAction = activeAction,
-                        onOpenLibrary = { open(LocalLibraryRoute) },
+                        playback = displayPlayback,
+                        onAction = if (isPhoneRemote) null else activeAction,
+                        remotePreview = isPhoneRemote,
+                        onOpenLibrary = if (isPhoneRemote) null else ({ open(LocalLibraryRoute) }),
                     )
                 }
                 entry<PlayerOptionsRoute> {
@@ -621,6 +639,9 @@ internal fun WearMusicApp(
                         playback = displayPlayback,
                         onPlaybackAction = displayAction,
                         isCurrentLoved = playlistState.isLoved(currentMusic?.id),
+                        onOpenQuality = if (!isPhoneRemote && currentMusic?.isLocal == false) {
+                            { open(SongQualityRoute) }
+                        } else null,
                         onToggleLoveCurrent = { currentMusic?.let(playlistCallbacks.onToggleLove) },
                         onAddCurrentToPlaylist = {
                             if (currentMusic != null) {
@@ -630,8 +651,7 @@ internal fun WearMusicApp(
                         },
                         onOpenCurrentDetail = {
                             if (currentMusic != null) {
-                                inspectedSong = currentMusic
-                                open(SongDetailRoute)
+                                open(SongDetailRoute(followPlayback = true))
                             }
                         },
                         onOpenComments = { openCommentsFor(currentMusic) },
@@ -639,6 +659,24 @@ internal fun WearMusicApp(
                             if (currentMusic != null) openSourceSwitchFor(currentMusic)
                         },
                     )
+                }
+                entry<SongQualityRoute> {
+                    val song = currentTrackAsMusicInfo()
+                    if (isPhoneRemote || song == null || song.isLocal) {
+                        LaunchedEffect(Unit) { if (backStack.lastOrNull() == SongQualityRoute) pop() }
+                    } else {
+                        SongQualityScreen(
+                            song = song,
+                            current = displayPlayback.currentQuality,
+                            probe = phase3Callbacks.probeQuality,
+                            onSelect = { quality, url ->
+                                if (phase3Callbacks.onSelectSongQuality(song.id, quality, url)) {
+                                    pop()
+                                    true
+                                } else false
+                            },
+                        )
+                    }
                 }
                 entry<PlayerVolumeRoute> {
                     if (isPhoneRemote) {
@@ -679,8 +717,8 @@ internal fun WearMusicApp(
                         PlaylistDetailScreen(
                             playlist = summary,
                             songs = playlistState.songsOf(key.listId),
-                            currentMediaId = playback.currentMediaId,
-                            isPlaying = playback.isPlaying,
+                            currentMediaId = displayedId,
+                            isPlaying = displayPlayback.isPlaying,
                             canPlay = playback.isReady,
                             onPlaySongs = { songs, index, single ->
                                 val record = single && key.listId != ListIds.DEFAULT
@@ -698,7 +736,7 @@ internal fun WearMusicApp(
                             onRemoveSong = { songId -> playlistCallbacks.onRemoveSong(key.listId, songId) },
                             onOpenSongDetail = { song ->
                                 inspectedSong = song
-                                open(SongDetailRoute)
+                                open(SongDetailRoute())
                             },
                             onOpenManage = { open(PlaylistActionsRoute(key.listId)) },
                             onOpenBackup = { open(BackupRoute) },
@@ -773,15 +811,17 @@ internal fun WearMusicApp(
                         },
                     )
                 }
-                entry<SongDetailRoute> {
-                    val song = inspectedSong
+                entry<SongDetailRoute> { route ->
+                    val song = if (route.followPlayback) currentTrackAsMusicInfo() else inspectedSong
                     if (song == null) {
-                        pop()
+                        LaunchedEffect(route, displayPlayback.isReady) {
+                            if ((!route.followPlayback || displayPlayback.isReady) && backStack.lastOrNull() == route) pop()
+                        }
                     } else {
                         SongDetailScreen(
                             song = song,
                             isLoved = playlistState.isLoved(song.id),
-                            canPlayNext = playback.isReady,
+                            canPlayNext = playback.isReady && !(route.followPlayback && isPhoneRemote),
                             onToggleLove = { playlistCallbacks.onToggleLove(song) },
                             onPlayNext = {
                                 if (song.isLocal) {
@@ -915,8 +955,8 @@ internal fun WearMusicApp(
                     LocalLibraryScreen(
                         library = localLibrary,
                         canPlay = playback.isReady,
-                        currentMediaId = playback.currentMediaId,
-                        isPlaying = playback.isPlaying,
+                        currentMediaId = displayedId.takeUnless { isPhoneRemote },
+                        isPlaying = displayPlayback.isPlaying,
                         onRequestAccess = onRequestLibraryAccess,
                         onRefresh = onRefreshLibrary,
                         onPlayTracks = { tracks, index, shuffle ->
@@ -927,7 +967,7 @@ internal fun WearMusicApp(
                         onPlayNext = onAddPlayNext,
                         onOpenTrackDetail = { localTrack ->
                             inspectedSong = localTrack.toMusicInfo()
-                            open(SongDetailRoute)
+                            open(SongDetailRoute())
                         },
                     )
                 }
@@ -952,8 +992,8 @@ internal fun WearMusicApp(
                 entry<SearchRoute> {
                     WearSearchScreen(
                         uiState = phase3State.search,
-                        currentMediaId = playback.currentMediaId,
-                        isPlaying = playback.isPlaying,
+                        currentMediaId = displayedId,
+                        isPlaying = displayPlayback.isPlaying,
                         onSearch = phase3Callbacks.onSearch,
                         onClearSearch = phase3Callbacks.onClearSearch,
                         fetchSuggestions = phase3Callbacks.fetchSearchSuggestions,
@@ -965,7 +1005,7 @@ internal fun WearMusicApp(
                         onPlayNext = phase3Callbacks.onAddOnlinePlayNext,
                         onOpenSongDetail = { song ->
                             inspectedSong = song
-                            open(SongDetailRoute)
+                            open(SongDetailRoute())
                         },
                         onOpenSongList = { item ->
                             phase3Callbacks.onOpenSongList(item.source, item.id, item.name, item.pic)
@@ -994,13 +1034,13 @@ internal fun WearMusicApp(
                 entry<OnlinePlaylistRoute> {
                     WearOnlinePlaylistScreen(
                         uiState = phase3State.onlinePlaylist,
-                        currentMediaId = playback.currentMediaId,
-                        isPlaying = playback.isPlaying,
+                        currentMediaId = displayedId,
+                        isPlaying = displayPlayback.isPlaying,
                         onPlaySongs = phase3Callbacks.onPlayTrialSong,
                         onPlayNext = phase3Callbacks.onAddOnlinePlayNext,
                         onOpenSongDetail = { song ->
                             inspectedSong = song
-                            open(SongDetailRoute)
+                            open(SongDetailRoute())
                         },
                         onPlayAll = phase3Callbacks.onPlayOnlineSongs,
                         onToggleCollect = phase3Callbacks.onToggleCollectOnlinePlaylist,
@@ -1025,13 +1065,13 @@ internal fun WearMusicApp(
                 entry<LeaderboardDetailRoute> {
                     WearLeaderboardDetailScreen(
                         uiState = phase3State.leaderboard,
-                        currentMediaId = playback.currentMediaId,
-                        isPlaying = playback.isPlaying,
+                        currentMediaId = displayedId,
+                        isPlaying = displayPlayback.isPlaying,
                         onPlaySongs = phase3Callbacks.onPlayTrialSong,
                         onPlayNext = phase3Callbacks.onAddOnlinePlayNext,
                         onOpenSongDetail = { song ->
                             inspectedSong = song
-                            open(SongDetailRoute)
+                            open(SongDetailRoute())
                         },
                         onLoadMore = phase3Callbacks.onLoadMoreLeaderboardSongs,
                     )
@@ -1091,8 +1131,8 @@ internal fun WearMusicApp(
                 entry<DownloadsRoute> {
                     WearDownloadScreen(
                         uiState = phase4State.downloads,
-                        currentMediaId = playback.currentMediaId,
-                        isPlaying = playback.isPlaying,
+                        currentMediaId = displayedId.takeUnless { isPhoneRemote },
+                        isPlaying = displayPlayback.isPlaying,
                         onOpenPolicy = { open(DownloadPolicyRoute) },
                         onCancelTask = phase4Callbacks.onCancelDownloadTask,
                         onClearCompleted = phase4Callbacks.onClearCompletedDownloads,
@@ -1147,6 +1187,7 @@ internal fun WearMusicApp(
                     WearAppearanceSettingsScreen(
                         uiState = phase4State.settings,
                         onToggleCoverColors = phase4Callbacks.onToggleCoverColors,
+                        onToggleShareBackground = phase4Callbacks.onToggleShareBackground,
                         onSelectScreenType = phase4Callbacks.onSelectScreenType,
                         onSelectAppearanceMode = phase4Callbacks.onSelectAppearanceMode,
                         onSelectLanguage = phase4Callbacks.onSelectLanguage,
@@ -1211,21 +1252,21 @@ internal fun WearMusicApp(
             },
         )
 
-        if (!phase3State.needsCustomSourcePrompt && backStack.lastOrNull() != CheckUpdatesRoute) {
-            phase4State.availableUpdate?.let { update ->
-                Dialog(visible = true, onDismissRequest = phase4Callbacks.onDismissUpdate) {
-                    WearUpdateScreen(
-                        initial = update,
-                        onDismiss = phase4Callbacks.onDismissUpdate,
-                        checkUpdates = phase4Callbacks.checkUpdates,
-                    )
-                }
-            }
+        val update = phase4State.availableUpdate?.takeUnless {
+            phase3State.needsCustomSourcePrompt || backStack.lastOrNull() == CheckUpdatesRoute
         }
-        if (phase3State.needsCustomSourcePrompt) {
-            AlertDialog(
-                visible = true,
-                onDismissRequest = phase3Callbacks.onDismissNoCustomSourcePrompt,
+        WearDialog(target = update, onDismissRequest = phase4Callbacks.onDismissUpdate) { available ->
+            WearUpdateScreen(
+                initial = available,
+                onDismiss = phase4Callbacks.onDismissUpdate,
+                checkUpdates = phase4Callbacks.checkUpdates,
+            )
+        }
+        WearDialog(
+            visible = phase3State.needsCustomSourcePrompt,
+            onDismissRequest = phase3Callbacks.onDismissNoCustomSourcePrompt,
+        ) {
+            AlertDialogContent(
                 title = {
                     Text(
                         stringResource(R.string.user_api_title),
@@ -1335,6 +1376,20 @@ internal fun WearTopLevelPager(
 }
 
 private val LocalWearAppearance = androidx.compose.runtime.compositionLocalOf<WearPlayerAppearance?> { null }
+internal val LocalWearBackdrop = androidx.compose.runtime.compositionLocalOf<WearPlayerAppearance?> { null }
+
+// Draw inside each navigation scene so swipe-to-dismiss also reveals the previous page's cover.
+private val wearBackdropDecorator = NavEntryDecorator<NavKey> { entry ->
+    WearPageBackground { entry.Content() }
+}
+
+@Composable
+internal fun WearPageBackground(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize()) {
+        LocalWearBackdrop.current?.let { WearPlayerBackdrop(it, Modifier.matchParentSize()) }
+        content()
+    }
+}
 
 @Composable
 internal fun WearMusicScaffold(
@@ -1344,45 +1399,45 @@ internal fun WearMusicScaffold(
     timeSource: TimeSource? = null,
     screenType: WearScreenType = WearScreenType.Auto,
     sourceNameType: String = "alias",
+    appearanceMode: AppearanceMode = AppearanceMode.Dark,
+    shareBackground: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val dark = appearanceMode.isDark(isSystemInDarkTheme())
     val resolvedTimeSource = timeSource ?: TimeTextDefaults.rememberTimeSource(TimeTextDefaults.timeFormat())
     MaterialTheme(colorScheme = dynamicColorScheme(LocalContext.current) ?: WatchColors) {
         WearScreenLayout(screenType, isWatch) {
-            val appearance = playback?.let { rememberWearPlayerAppearance(it, coverColorsEnabled) }
-            val scheme = if (coverColorsEnabled && appearance?.artwork != null) {
-                remember(appearance.colors) {
-                    // The player uses the source palette's surface for its backdrop.
-                    appearance.colors.copy(
-                        background = appearance.colors.surfaceContainer,
-                        onBackground = appearance.colors.onSurface,
-                        surfaceContainer = appearance.colors.surfaceContainerHigh,
-                    )
-                }
-            } else MaterialTheme.colorScheme
+            val appearance = playback?.let { rememberWearPlayerAppearance(it, coverColorsEnabled, dark) }
+            // Wear's default scheme is dark. Light mode needs a light palette even without a cover.
+            val scheme = when {
+                dark && (!coverColorsEnabled || appearance?.artwork?.seed == null) -> MaterialTheme.colorScheme
+                appearance != null -> appearance.colors
+                else -> rememberWearPlayerColors(null, dark)
+            }
             MaterialTheme(colorScheme = scheme) {
                 Box(
                     modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
                     contentAlignment = Alignment.Center,
                 ) {
-                    // Wear M3 SwipeToReveal fades action icons in at 30%–36% of container width for
-                    // double actions (fixed 130dp anchor). Constraining non-watch phone previews to
-                    // watch-like width prevents action icons from staying at alpha=0 on 400dp+ phones.
+                    // Keep non-watch previews at watch width.
                     Box(
                         modifier = if (isWatch) {
                             Modifier.fillMaxSize()
                         } else {
-                            Modifier.widthIn(max = 280.dp).fillMaxSize().safeDrawingPadding()
+                            Modifier.widthIn(max = 280.dp).fillMaxSize().safeDrawingPadding().clipToBounds()
                         },
                     ) {
-                        AppScaffold(timeText = {
-                            WearTimeText(resolvedTimeSource)
-                        }) {
+                        // The scaffold scrolls its time slot away with the active screen.
+                        AppScaffold(timeText = {}) {
                             CompositionLocalProvider(
                                 LocalWearAppearance provides appearance,
+                                LocalWearBackdrop provides appearance?.takeIf { shareBackground && it.artwork != null },
                                 LocalShowRealSourceNames provides (sourceNameType == "real"),
                                 content = content,
                             )
+                        }
+                        Box(Modifier.align(Alignment.TopCenter)) {
+                            WearTimeText(resolvedTimeSource)
                         }
                     }
                 }

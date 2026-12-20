@@ -10,5 +10,18 @@
     <string name="crash_confirm">确定清空本机的全部崩溃记录吗？</string>
     <string name="crash_clear_failed">部分记录未能删除</string>
     <string name="crash_privacy">记录仅保存在本机，分享前请检查隐私信息。</string>
-    <string name="crash_next">第 %1$d / %2$d 条 · 切换记录</string>
+    <string name="crash_next">切换记录 %1$d/%2$d</string>
+    <string name="crash_app">应用</string>
+    <string name="crash_device">设备</string>
+    <string name="crash_system">系统</string>
+    <string name="crash_abi">处理器架构</string>
+    <string name="crash_thread">线程</string>
+    <string name="crash_environment">设备与系统</string>
+    <string name="crash_trace">异常堆栈</string>
+    <string name="crash_position">%1$d / %2$d</string>
+    <string name="crash_older">更早的记录</string>
+    <string name="crash_newer">更新的记录</string>
+    <string name="crash_empty_hint">如果应用意外停止，可在这里查看崩溃详情。</string>
+    <string name="crash_expand">展开详情</string>
+    <string name="crash_collapse">收起详情</string>
 </resources>

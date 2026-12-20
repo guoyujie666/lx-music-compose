@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.MediaItem
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.diagnostics.CrashActivity
 import cn.guoyujie666.music.compose.core.update.UpdateManager
@@ -207,6 +208,8 @@ class WearActivity : ComponentActivity() {
                     onDismissNoCustomSourcePrompt = { needsCustomSourcePrompt = false },
                     onNowPlayingShown = { openNowPlaying = false },
                     watchPositionMs = player::currentPositionMs,
+                    probeQuality = streams::probeQuality,
+                    onSelectSongQuality = player::selectQuality,
                     onEnsureHotSearch = discoverController::ensureHotSearchLoaded,
                     onSearch = { query -> discoverController.search(query, reset = true) },
                     onClearSearch = discoverController::clearSearch,
@@ -287,7 +290,7 @@ class WearActivity : ComponentActivity() {
                     onCancelDownloadTask = downloadController::cancelTask,
                     onClearCompletedDownloads = downloadController::clearCompleted,
                     onPlayDownloadedFiles = { files, index ->
-                        index in files.indices && player.playItems(files.map { it.toMediaItem() }, index, shuffle = false)
+                        index in files.indices && playOnWatch(files.map { it.toMediaItem() }, index)
                     },
                     onDeleteDownloadedFile = downloadController::deleteDownloadedFile,
                     onUpdateDownloadPolicy = downloadController::updatePolicy,
@@ -306,6 +309,7 @@ class WearActivity : ComponentActivity() {
                     onToggleAutoSkipFailed = settingsController::setAutoSkipFailedTrack,
                     onSelectSourceNameType = settingsController::setSourceNameType,
                     onToggleCoverColors = settingsController::setCoverColorsEnabled,
+                    onToggleShareBackground = settingsController::setShareBackground,
                     onSelectScreenType = settingsController::setScreenType,
                     onSelectAppearanceMode = settingsController::setAppearanceMode,
                     onSelectLanguage = settingsController::setLanguage,
@@ -338,12 +342,17 @@ class WearActivity : ComponentActivity() {
 
             WearMusicApp(
                 playback = playback,
-                onPlaybackAction = player::dispatch,
+                onPlaybackAction = { action ->
+                    if (action == WearPlaybackAction.Next || action == WearPlaybackAction.Previous ||
+                        action is WearPlaybackAction.PlayQueueItem
+                    ) onlinePlayJob?.cancel()
+                    player.dispatch(action)
+                },
                 localLibrary = library,
                 onRefreshLibrary = ::refreshLibrary,
                 onRequestLibraryAccess = { requestStoragePermission.launch(audioPermission) },
                 onPlayLocalTracks = { tracks, index, shuffle ->
-                    index in tracks.indices && player.playItems(tracks.map(WearLocalTrack::toMediaItem), index, shuffle)
+                    index in tracks.indices && playOnWatch(tracks.map(WearLocalTrack::toMediaItem), index, shuffle)
                 },
                 onAddPlayNext = { track -> player.addPlayNext(track.toMediaItem()) },
                 playlistState = playlistState,
@@ -372,11 +381,17 @@ class WearActivity : ComponentActivity() {
         }
     }
 
+    private fun playOnWatch(items: List<MediaItem>, index: Int, shuffle: Boolean = false): Boolean {
+        onlinePlayJob?.cancel()
+        if (!player.playItems(items, index, shuffle)) return false
+        if (syncController.uiState.value.target == PlaybackTarget.Phone) syncController.setTarget(PlaybackTarget.Watch)
+        return true
+    }
+
     private fun playMusicInfoList(songs: List<MusicInfo>, startIndex: Int, recordTrial: Boolean): Boolean {
         if (startIndex !in songs.indices) return false
         val queue = buildWearQueue(songs, startIndex) ?: return false
-        onlinePlayJob?.cancel()
-        val accepted = player.playItems(queue.items, queue.index)
+        val accepted = playOnWatch(queue.items, queue.index)
         if (accepted && recordTrial) recordTrialPlay(songs[startIndex])
         return accepted
     }
@@ -425,7 +440,7 @@ class WearActivity : ComponentActivity() {
         if (resolved is WearResolveUrlResult.Resolved &&
             withTimeoutOrNull(3_000L) { player.state.first { it.isReady } } != null
         ) {
-            val item = resolved.mediaItem.withOnlineSong(resolved.resolvedSong)
+            val item = resolved.queueItemFor(song)
             val accepted = if (songs == null) {
                 player.addPlayNext(item)
             } else {
@@ -437,7 +452,7 @@ class WearActivity : ComponentActivity() {
             }
             if (accepted) {
                 if (recordTrial) recordTrialPlay(song)
-                onlineSongs = onlineSongs + (item.mediaId to resolved.resolvedSong)
+                onlineSongs = onlineSongs + (item.mediaId to (item.onlineSong() ?: song))
                 if (!playNext) {
                     if (syncController.uiState.value.target == PlaybackTarget.Phone) {
                         syncController.setTarget(PlaybackTarget.Watch)

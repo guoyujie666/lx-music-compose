@@ -14,6 +14,7 @@
     <string name="session_unavailable">播放器未连接</string>
     <string name="playback_failed">曲目不可播放</string>
     <string name="queue_title">播放队列</string>
+    <string name="phone_queue_preview">手机队列预览</string>
     <string name="queue_empty">播放队列为空</string>
     <plurals name="queue_count">
         <item quantity="other">%1$d 首</item>
@@ -27,6 +28,12 @@
     <string name="pause">暂停</string>
     <string name="volume">音量</string>
     <string name="more_options">更多选项</string>
+    <string name="switch_quality">切换音质</string>
+    <string name="quality_unknown">音质未知</string>
+    <string name="quality_probing">正在探测可用音质…</string>
+    <string name="quality_no_others">暂无其他可用音质</string>
+    <string name="quality_remember">下次播放这首歌时沿用所选音质</string>
+    <string name="quality_switch_failed">切换音质失败</string>
     <string name="repeat_mode_off">顺序播放</string>
     <string name="repeat_mode_all">列表循环</string>
     <string name="repeat_mode_one">单曲循环</string>
@@ -322,6 +329,7 @@
     <string name="setting_show_real_source_names_desc">用平台名代替别名</string>
 
     <string name="setting_cover_colors">封面动态取色</string>
+    <string name="setting_share_background">全局封面背景</string>
     <string name="setting_screen_type">屏幕类型</string>
     <string name="screen_type_auto">自动</string>
     <string name="screen_type_round">圆屏</string>
