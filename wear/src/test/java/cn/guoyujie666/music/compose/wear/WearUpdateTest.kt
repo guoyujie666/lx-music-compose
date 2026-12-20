@@ -25,7 +25,7 @@ class WearUpdateTest {
         val phoneOnly = release.replace("LX-Wear", "LX-Phone")
         val older = release.replace("100004", "100002")
         assertEquals(
-            ReleaseUpdate.Available("2.0.1", "修复播放", "$REPOSITORY/releases/download/v2.0.1/LX-Wear-arm64-v8a.apk"),
+            ReleaseUpdate.Available("2.0.1", "修复播放", "$REPOSITORY/releases/download/v2.0.1/LX-Wear-arm64-v8a.apk", 100004),
             check("[$phoneOnly,$older,$release]"),
         )
         val fallback = check("[$release]", abi = "armeabi-v7a") as ReleaseUpdate.Available

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -32,7 +34,9 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ListItemDefaults
@@ -46,6 +50,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import cn.guoyujie666.music.compose.core.update.REPOSITORY
 import cn.guoyujie666.music.compose.core.update.ReleaseUpdate
+import cn.guoyujie666.music.compose.core.update.UpdateInstaller
+import cn.guoyujie666.music.compose.core.update.UpdateState
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -671,28 +678,19 @@ internal fun PhoneUpdateResult(
     proxy: Boolean = false,
     onRetry: () -> Unit = {},
 ) {
-    val context = LocalContext.current
-    val available = update as? ReleaseUpdate.Available
     val message = when (update) {
         ReleaseUpdate.Checking -> if (proxy) "正在通过 GH-Proxy 检查更新…" else "正在检查更新…"
         ReleaseUpdate.Current -> "当前已是最新版本。"
         ReleaseUpdate.NoRelease -> "暂无适用于本机的手机端正式版。"
         ReleaseUpdate.Failed -> if (proxy) "检查失败，请稍后重试。" else "连接失败，可通过 GH-Proxy 重试。"
-        is ReleaseUpdate.Available -> "当前版本 ${BuildConfig.VERSION_NAME}\n\n" +
-            update.notes.ifBlank { "此版本未提供更新日志。" }
+        is ReleaseUpdate.Available -> return PhoneAvailableUpdate(update, onDismiss)
     }
     SettingsMessageDialog(
-        title = available?.let { "发现新版本 ${it.version}" } ?: "检查更新",
+        title = "检查更新",
         message = message,
         onDismiss = onDismiss,
         confirmButton = {
             when (update) {
-                is ReleaseUpdate.Available -> TextButton(onClick = {
-                    openUrl(context, update.downloadUrl)
-                    onDismiss()
-                }) {
-                    Text("下载安装包")
-                }
                 ReleaseUpdate.Failed -> TextButton(onClick = onRetry) {
                     Text(if (proxy) "直连重试" else "通过 GH-Proxy 重试")
                 }
@@ -701,9 +699,49 @@ internal fun PhoneUpdateResult(
                 }
             }
         },
-        dismissButton = if (available != null || update == ReleaseUpdate.Failed) {
+        dismissButton = if (update == ReleaseUpdate.Failed) {
             { TextButton(onClick = onDismiss) { Text("关闭") } }
         } else null,
+    )
+}
+
+@Composable
+private fun PhoneAvailableUpdate(update: ReleaseUpdate.Available, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val installer = viewModel(key = update.downloadUrl) { UpdateInstaller(context, update) }
+    val state by installer.state.collectAsStateWithLifecycle()
+    val progress = state as? UpdateState.Downloading
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("发现新版本 ${update.version}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("当前版本 ${BuildConfig.VERSION_NAME}")
+                if (state != UpdateState.Idle) {
+                    Text(state.message(context), color = MaterialTheme.colorScheme.primary)
+                }
+                if (progress != null) {
+                    val fraction = progress.fraction
+                    if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                }
+                Text(
+                    update.notes.ifBlank { "此版本未提供更新日志。" },
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            }
+        },
+        confirmButton = {
+            when (state) {
+                UpdateState.Idle, UpdateState.Failed, UpdateState.Invalid -> {
+                    TextButton(onClick = { installer.download(true) }) { Text("GH-Proxy 下载") }
+                    TextButton(onClick = { installer.download(false) }) { Text("直连下载") }
+                }
+                is UpdateState.Downloading -> TextButton(onClick = installer::cancel) { Text("取消下载") }
+                else -> TextButton(onClick = { installer.install(context) }) { Text("安装更新") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
 }
 

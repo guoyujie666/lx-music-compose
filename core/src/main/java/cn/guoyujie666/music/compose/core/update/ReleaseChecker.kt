@@ -16,6 +16,7 @@ import kotlinx.serialization.json.Json
 private const val PROJECT = "guoyujie666/lx-music-compose"
 const val REPOSITORY = "https://github.com/$PROJECT"
 private const val RELEASES = "https://api.github.com/repos/$PROJECT/releases"
+internal fun githubUrl(url: String, proxy: Boolean) = if (proxy) "https://gh-proxy.com/$url" else url
 private val versionMarker = Regex("""<!-- lx-(phone|wear) (\d+) ([a-zA-Z0-9.+_-]+) -->""")
 private val safeTag = Regex("""v[a-zA-Z0-9.+_-]+""")
 
@@ -26,7 +27,14 @@ sealed interface ReleaseUpdate {
     data object Failed : ReleaseUpdate
     data object NoRelease : ReleaseUpdate
     data object Current : ReleaseUpdate
-    data class Available(val version: String, val notes: String, val downloadUrl: String) : ReleaseUpdate
+    data class Available(
+        val version: String,
+        val notes: String,
+        val downloadUrl: String,
+        val versionCode: Long,
+        val size: Long? = null,
+        val digest: String? = null,
+    ) : ReleaseUpdate
 }
 
 @Serializable
@@ -39,7 +47,7 @@ private data class Release(
 )
 
 @Serializable
-private data class Asset(val name: String)
+private data class Asset(val name: String, val size: Long? = null, val digest: String? = null)
 
 class ReleaseChecker @Inject constructor(
     private val http: HttpClient,
@@ -49,7 +57,7 @@ class ReleaseChecker @Inject constructor(
         withContext(Dispatchers.IO) {
             try {
                 withTimeoutOrNull(12_000L) {
-                    val url = if (useProxy) "https://gh-proxy.com/$RELEASES" else RELEASES
+                    val url = githubUrl(RELEASES, useProxy)
                     val response = http.get(url)
                     if (!response.status.isSuccess()) return@withTimeoutOrNull ReleaseUpdate.Failed
                     findReleaseUpdate(json, response.bodyAsText(), installed, Build.SUPPORTED_ABIS.toList(), target)
@@ -74,17 +82,21 @@ fun findReleaseUpdate(
     val releases = json.decodeFromString<List<Release>>(body)
     val candidates = releases.mapNotNull { release ->
         if (release.draft || release.prerelease || !safeTag.matches(release.tag_name)) return@mapNotNull null
-        val apk = packages.firstOrNull { name -> release.assets.any { it.name == name } } ?: return@mapNotNull null
+        val apk = packages.firstNotNullOfOrNull { name -> release.assets.find { it.name == name } }
+            ?: return@mapNotNull null
         val text = release.body.orEmpty()
         val marker = versionMarker.findAll(text).firstOrNull { it.groupValues[1] == target.name.lowercase() }
             ?: return@mapNotNull null
         val code = marker.groupValues[2].toLongOrNull() ?: return@mapNotNull null
-        code to ReleaseUpdate.Available(
+        ReleaseUpdate.Available(
             version = marker.groupValues[3],
             notes = text.replace(versionMarker, "").trim(),
-            downloadUrl = "$REPOSITORY/releases/download/${release.tag_name}/$apk",
+            downloadUrl = "$REPOSITORY/releases/download/${release.tag_name}/${apk.name}",
+            versionCode = code,
+            size = apk.size,
+            digest = apk.digest,
         )
     }
-    val (code, update) = candidates.maxByOrNull { it.first } ?: return ReleaseUpdate.NoRelease
-    return if (code > installed) update else ReleaseUpdate.Current
+    val update = candidates.maxByOrNull { it.versionCode } ?: return ReleaseUpdate.NoRelease
+    return if (update.versionCode > installed) update else ReleaseUpdate.Current
 }

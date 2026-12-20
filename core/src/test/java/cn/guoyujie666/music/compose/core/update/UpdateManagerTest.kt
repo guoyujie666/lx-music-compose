@@ -23,7 +23,7 @@ class UpdateManagerTest {
         every { prefs.getBoolean(any(), any()) } answers { data[firstArg()] as? Boolean ?: secondArg() }
         every { prefs.getLong(any(), any()) } answers { data[firstArg()] as? Long ?: secondArg() }
     }
-    private val release = ReleaseUpdate.Available("3", "notes", "https://example.org")
+    private val release = ReleaseUpdate.Available("3", "notes", "https://example.org", 13)
 
     @Test fun foregroundDeduplicatesAndOnlyAnnouncesNewVersions() = runTest {
         var calls = 0

@@ -1147,6 +1147,7 @@ class WearScreenshotTest {
                 version = "2.0.2",
                 notes = "评论回复支持查看配图。\n修复图片预览时无法侧滑返回的问题。",
                 downloadUrl = "https://example.com/LX-Wear-universal.apk",
+                versionCode = 100005,
             )
         }
     }

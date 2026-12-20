@@ -1,0 +1,12 @@
+<resources>
+    <string name="update_direct">Direct download</string>
+    <string name="update_via_proxy">GH-Proxy download</string>
+    <string name="update_cancel_download">Cancel download</string>
+    <string name="update_install">Install update</string>
+    <string name="update_download_failed">Download failed. Check your network and storage or try another source.</string>
+    <string name="update_invalid">Package verification failed. Check the version and app signature or try another source.</string>
+    <string name="update_ready">Verified. Confirm the update in the system installer.</string>
+    <string name="update_permission">Allow installs from this app in Settings, then tap Install update again.</string>
+    <string name="update_no_installer">Cannot open the system installer on this device.</string>
+    <string name="update_scan_apk">Scan APK link</string>
+</resources>

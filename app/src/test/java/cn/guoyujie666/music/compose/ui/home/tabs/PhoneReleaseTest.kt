@@ -13,7 +13,7 @@ class PhoneReleaseTest {
         [{"tag_name":"v2.0.2","prerelease":false,"draft":false,
           "body":"<!-- lx-phone 100005 2.0.2 -->\n<!-- lx-wear 100008 2.0.4 -->\n更新内容",
           "assets":[{"name":"LX-Wear-arm64-v8a.apk"},{"name":"LX-Phone-universal.apk"},
-                    {"name":"LX-Phone-arm64-v8a.apk","browser_download_url":"https://other.invalid/apk"}]}]
+                    {"name":"LX-Phone-arm64-v8a.apk","size":12345,"digest":"sha256:abc","browser_download_url":"https://other.invalid/apk"}]}]
     """.trimIndent()
 
     private fun check(payload: String = body, code: Long = 100004, abi: String = "arm64-v8a") =
@@ -21,7 +21,7 @@ class PhoneReleaseTest {
 
     @Test fun picksPhoneBuildAndOfficialDownloadLink() {
         assertEquals(
-            ReleaseUpdate.Available("2.0.2", "更新内容", "$REPOSITORY/releases/download/v2.0.2/LX-Phone-arm64-v8a.apk"),
+            ReleaseUpdate.Available("2.0.2", "更新内容", "$REPOSITORY/releases/download/v2.0.2/LX-Phone-arm64-v8a.apk", 100005, 12345, "sha256:abc"),
             check(),
         )
         assertEquals(

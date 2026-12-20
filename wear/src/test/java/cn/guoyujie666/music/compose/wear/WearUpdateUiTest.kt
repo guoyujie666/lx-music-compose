@@ -50,7 +50,7 @@ class WearUpdateUiTest {
         assertTrue(checking)
     }
 
-    @Test fun retryViaProxyShowsNotesAndOnlyOpensApkOnTap() {
+    @Test fun retryViaProxyShowsNotesAndBothDownloadSourcesInApp() {
         val calls = mutableListOf<Boolean>()
         val url = "$REPOSITORY/releases/download/v3/LX-Wear-universal.apk"
         compose.setContent {
@@ -59,7 +59,7 @@ class WearUpdateUiTest {
                     WearUpdateScreen { viaProxy ->
                         calls += viaProxy
                         if (!viaProxy) error("network")
-                        ReleaseUpdate.Available("2.0.2", "优化歌词", url)
+                        ReleaseUpdate.Available("2.0.2", "优化歌词", url, 100005)
                     }
                 }
             }
@@ -69,8 +69,9 @@ class WearUpdateUiTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("优化歌词"))
         assertEquals(listOf(false, true), calls)
         assertTrue(opened.isEmpty())
-        tap("下载安装包")
-        assertEquals(listOf(url), opened)
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("直连下载"))
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("GH-Proxy 下载"))
+        assertTrue(opened.isEmpty())
     }
 
     @Test fun noBrowserFallsBackToScanDialog() {
@@ -111,7 +112,7 @@ class WearUpdateUiTest {
         compose.setContent {
             WearMusicScaffold(isWatch = true) {
                 WearUpdateScreen(
-                    initial = ReleaseUpdate.Available("3", "notes", REPOSITORY),
+                    initial = ReleaseUpdate.Available("3", "notes", REPOSITORY, 100007),
                     onDismiss = { dismissed = true },
                 ) { error("already checked") }
             }

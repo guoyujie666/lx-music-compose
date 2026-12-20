@@ -18,7 +18,7 @@ class PhoneUpdateDialogUiTest {
             MaterialTheme {
                 PhoneUpdateDialog(check = { proxy ->
                     calls += proxy
-                    if (proxy) ReleaseUpdate.Available("2.0.2", "修复返回手势", "https://example.com/test.apk")
+                    if (proxy) ReleaseUpdate.Available("2.0.2", "修复返回手势", "https://example.com/test.apk", 100005)
                     else ReleaseUpdate.Failed
                 }, onDismiss = {})
             }
@@ -26,7 +26,8 @@ class PhoneUpdateDialogUiTest {
         compose.onNodeWithText("通过 GH-Proxy 重试").performClick()
         compose.onNodeWithText("发现新版本 2.0.2").assertExists()
         compose.onNodeWithText("修复返回手势", substring = true).assertExists()
-        compose.onNodeWithText("下载安装包").assertExists()
+        compose.onNodeWithText("直连下载").assertExists()
+        compose.onNodeWithText("GH-Proxy 下载").assertExists()
         compose.runOnIdle { assertEquals(listOf(false, true), calls) }
     }
 

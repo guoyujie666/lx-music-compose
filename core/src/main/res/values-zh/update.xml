@@ -1,0 +1,12 @@
+<resources>
+    <string name="update_direct">直连下载</string>
+    <string name="update_via_proxy">GH-Proxy 下载</string>
+    <string name="update_cancel_download">取消下载</string>
+    <string name="update_install">安装更新</string>
+    <string name="update_download_failed">下载失败，请检查网络和剩余空间，或切换下载线路。</string>
+    <string name="update_invalid">安装包校验失败，请确认当前应用签名与正式版一致，或切换下载线路重试。</string>
+    <string name="update_ready">安装包已校验，请在系统安装界面确认更新。</string>
+    <string name="update_permission">请在系统设置中允许此应用安装未知应用，返回后再次点「安装更新」。</string>
+    <string name="update_no_installer">当前设备无法打开系统安装界面。</string>
+    <string name="update_scan_apk">扫码获取安装包</string>
+</resources>

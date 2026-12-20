@@ -367,7 +367,6 @@
     <string name="about_check_updates">Check for updates</string>
     <string name="update_available">New version %1$s</string>
     <string name="update_notes">Release notes</string>
-    <string name="update_download">Download APK</string>
     <string name="update_current">Up to date</string>
     <string name="update_no_release">No compatible Wear release found</string>
     <string name="update_failed">Could not check for updates</string>
