@@ -417,7 +417,7 @@
     <string name="crash_test">Test crash</string>
     <string name="crash_test_confirm">Crash the app and show the report? Playback will stop.</string>
     <string name="cover_flow_setting">Cover Flow</string>
-    <string name="cover_flow_setting_hint">Browse the watch queue with a swipe or the crown</string>
-    <string name="cover_flow_browse">Browse</string>
+    <string name="cover_flow_setting_hint">Browse songs in My playlists with a swipe or the crown</string>
+    <string name="cover_flow_details">Song list</string>
     <string name="cover_flow_open">Open %1$s</string>
 </resources>

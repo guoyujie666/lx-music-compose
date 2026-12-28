@@ -330,6 +330,7 @@ internal data class WearPlaylistCallbacks(
     val onCleanDuplicates: (String, Set<Int>) -> Unit = { _, _ -> },
     val onPlayPlaylistSongs: (List<MusicInfo>, Int, Boolean) -> Boolean = { _, _, _ -> false },
     val onAddMusicPlayNext: (MusicInfo) -> Boolean = { false },
+    val resolveArtwork: suspend (MusicInfo) -> String? = { null },
     val onExportBackup: (WearBackupKind, File, String?) -> Unit = { _, _, _ -> },
     val onImportBackup: (File) -> Unit = {},
 )
@@ -505,6 +506,7 @@ internal fun WearMusicApp(
         sourceNameType = phase4State.settings.sourceNameType,
     ) {
         val backStack = rememberNavBackStack(PlayerRoute)
+        var openPlaylistPlayer by rememberSaveable { mutableStateOf(false) }
         var inspectedSong by remember { mutableStateOf<MusicInfo?>(null) }
         var pendingPlaylistSongs by remember { mutableStateOf<List<MusicInfo>>(emptyList()) }
         var pendingImportFile by remember { mutableStateOf<File?>(null) }
@@ -622,10 +624,8 @@ internal fun WearMusicApp(
                         lyricsState = phase3State.lyrics,
                         coverColorsEnabled = phase4State.settings.coverColorsEnabled,
                         positionProvider = if (isPhoneRemote) null else phase3Callbacks.watchPositionMs,
-                        showNowPlaying = phase3State.openNowPlaying,
-                        onNowPlayingShown = phase3Callbacks.onNowPlayingShown,
-                        coverFlowEnabled = phase4State.settings.coverFlowEnabled && !isPhoneRemote,
-                        playerRouteVisible = backStack.lastOrNull() == PlayerRoute,
+                        showNowPlaying = openPlaylistPlayer || phase3State.openNowPlaying,
+                        onNowPlayingShown = { openPlaylistPlayer = false; phase3Callbacks.onNowPlayingShown() },
                         playbackTarget = phase5State.sync.target,
                         playlistCount = playlistState.playlists.size,
                         downloadedCount = phase4State.downloads.downloadedFiles.size,
@@ -712,13 +712,36 @@ internal fun WearMusicApp(
                         WearPlaylistLoading()
                         return@entry
                     }
-                    PlaylistListScreen(
-                        playlists = playlistState.playlists,
-                        onOpenPlaylist = { listId -> open(PlaylistDetailRoute(listId)) },
-                        onCreatePlaylist = { name -> playlistCallbacks.onCreatePlaylist(name) },
-                        onDeletePlaylist = playlistCallbacks.onDeletePlaylist,
-                        onOpenBackup = { open(BackupRoute) },
-                    )
+                    val lists: @Composable ((String) -> Unit) -> Unit = { choose ->
+                        PlaylistListScreen(
+                            playlists = playlistState.playlists,
+                            onOpenPlaylist = choose,
+                            onCreatePlaylist = { name -> playlistCallbacks.onCreatePlaylist(name) },
+                            onDeletePlaylist = playlistCallbacks.onDeletePlaylist,
+                            onOpenBackup = { open(BackupRoute) },
+                        )
+                    }
+                    if (phase4State.settings.coverFlowEnabled && !isPhoneRemote) {
+                        WearPlaylistFlowPages(
+                            library = playlistState, currentMediaId = displayedId, canPlay = playback.isReady,
+                            routeVisible = backStack.lastOrNull() == PlaylistListRoute,
+                            onDetails = { open(PlaylistDetailRoute(it)) },
+                            resolveArtwork = playlistCallbacks.resolveArtwork,
+                            onPlay = { listId, songs, index ->
+                                val song = songs.getOrNull(index)
+                                if (song != null && !song.isLocal) {
+                                    // Use the chosen playlist, not the temporary audition queue.
+                                    // Online resolution already returns to Now Playing on success.
+                                    phase3Callbacks.onPlayOnlineSongs(songs, index)
+                                } else if (song != null && playlistCallbacks.onPlayPlaylistSongs(
+                                        songs, index, listId != ListIds.DEFAULT)) {
+                                    openPlaylistPlayer = true
+                                    popToPlayer()
+                                }
+                            },
+                            lists = lists,
+                        )
+                    } else lists { open(PlaylistDetailRoute(it)) }
                 }
                 entry<PlaylistDetailRoute> { key ->
                     if (playlistState.isLoading) {
@@ -1370,73 +1393,53 @@ internal fun WearTopLevelPager(
     positionProvider: (() -> Long?)? = null,
     showNowPlaying: Boolean = false,
     onNowPlayingShown: () -> Unit = {},
-    coverFlowEnabled: Boolean = false,
-    playerRouteVisible: Boolean = true,
 ) {
     val appearance = LocalWearAppearance.current ?: rememberWearPlayerAppearance(playback, coverColorsEnabled)
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 3 })
-    val flowMode = coverFlowEnabled && playbackTarget == PlaybackTarget.Watch && playback.queue.isNotEmpty()
-    var expanded by rememberSaveable(coverFlowEnabled, playbackTarget) { mutableStateOf(initialPage != 1) }
-    val scope = rememberCoroutineScope()
     LaunchedEffect(showNowPlaying) {
         if (showNowPlaying) {
-            expanded = true
             pagerState.scrollToPage(1)
             onNowPlayingShown()
         }
     }
-    val playerPages: @Composable () -> Unit = {
-        WearHorizontalPager(pagerState) { page ->
-            when (page) {
-                0 -> WearHomeBrowseScreen(
-                    playback = playback,
-                    onOpenLocalLibrary = onOpenLocalLibrary,
-                    onOpenQueue = onOpenQueue,
-                    onOpenFilePicker = onOpenFilePicker,
-                    onOpenSleepTimer = onOpenSleepTimer,
-                    onOpenSeekSpeed = onOpenSeekSpeed,
-                    onOpenPlaylists = onOpenPlaylists,
-                    onOpenBackup = onOpenBackup,
-                    onOpenDiscover = onOpenDiscover,
-                    onOpenUserApi = onOpenUserApi,
-                    onOpenDownloads = onOpenDownloads,
-                    onOpenSettings = onOpenSettings,
-                    onOpenSync = onOpenSync,
-                    playbackTarget = playbackTarget,
-                    playlistCount = playlistCount,
-                    downloadedCount = downloadedCount,
-                    activeUserApiName = activeUserApiName,
-                )
-                1 -> NowPlayingScreen(
-                    appearance = appearance,
-                    playback = playback,
-                    onPlaybackAction = onPlaybackAction,
-                    onOpenMore = onOpenMore,
-                    onOpenVolume = onOpenVolume,
-                    onOpenLibrary = onOpenLocalLibrary,
-                )
-                else -> WearLyricsScreen(
-                    appearance = appearance,
-                    playback = playback,
-                    lyricsState = lyricsState,
-                    positionProvider = positionProvider,
-                    isVisible = pagerState.currentPage == page,
-                    onPlaybackAction = onPlaybackAction,
-                )
-            }
+    WearHorizontalPager(pagerState) { page ->
+        when (page) {
+            0 -> WearHomeBrowseScreen(
+                playback = playback,
+                onOpenLocalLibrary = onOpenLocalLibrary,
+                onOpenQueue = onOpenQueue,
+                onOpenFilePicker = onOpenFilePicker,
+                onOpenSleepTimer = onOpenSleepTimer,
+                onOpenSeekSpeed = onOpenSeekSpeed,
+                onOpenPlaylists = onOpenPlaylists,
+                onOpenBackup = onOpenBackup,
+                onOpenDiscover = onOpenDiscover,
+                onOpenUserApi = onOpenUserApi,
+                onOpenDownloads = onOpenDownloads,
+                onOpenSettings = onOpenSettings,
+                onOpenSync = onOpenSync,
+                playbackTarget = playbackTarget,
+                playlistCount = playlistCount,
+                downloadedCount = downloadedCount,
+                activeUserApiName = activeUserApiName,
+            )
+            1 -> NowPlayingScreen(
+                appearance = appearance,
+                playback = playback,
+                onPlaybackAction = onPlaybackAction,
+                onOpenMore = onOpenMore,
+                onOpenVolume = onOpenVolume,
+                onOpenLibrary = onOpenLocalLibrary,
+            )
+            else -> WearLyricsScreen(
+                appearance = appearance,
+                playback = playback,
+                lyricsState = lyricsState,
+                positionProvider = positionProvider,
+                isVisible = pagerState.currentPage == page,
+                onPlaybackAction = onPlaybackAction,
+            )
         }
-    }
-    if (flowMode) {
-        WearCoverFlowHost(
-            playback = playback, onAction = onPlaybackAction,
-            expanded = expanded, setExpanded = { expanded = it },
-            routeVisible = playerRouteVisible, playerVisible = pagerState.currentPage == 1,
-            onShowPlayer = { scope.launch { pagerState.scrollToPage(1) } },
-            onBrowse = { scope.launch { pagerState.scrollToPage(0) } },
-            player = playerPages,
-        )
-    } else {
-        playerPages()
     }
 }
 

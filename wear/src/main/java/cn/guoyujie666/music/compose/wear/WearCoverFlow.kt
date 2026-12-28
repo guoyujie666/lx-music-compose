@@ -2,12 +2,15 @@ package cn.guoyujie666.music.compose.wear
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.runtime.saveable.rememberSaveable
+import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.wear.library.WearLibraryUiState
+import cn.guoyujie666.music.compose.wear.library.toWearTrack
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
@@ -17,11 +20,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.rotary.onRotaryScrollEvent
-import androidx.compose.ui.platform.LocalDensity
+import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
+import androidx.wear.compose.foundation.rotary.RotarySnapLayoutInfoProvider
+import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -40,106 +42,75 @@ import kotlinx.coroutines.launch
 internal fun wearCoverFlip(progress: Float): Float =
     if (progress < .5f) progress * 180f else (progress - 1f) * 180f
 
-/** Accumulate partial crown detents and discard outward overscroll at either end. */
-internal class CoverCrownSteps {
-    private var remainder = 0f
-    fun reset() { remainder = 0f }
-    fun advance(pixels: Float, threshold: Float, from: Int, last: Int): Int {
-        if (!pixels.isFinite() || threshold <= 0f || last < 0) return from
-        if (from == 0 && pixels < 0 || from == last && pixels > 0) {
-            reset()
-            return from
+/**
+ * Two local pages owned by My playlists. Opening a list is explicit, while
+ * dragging down in the gallery goes back with the finger. The catalogue's
+ * scroll state lives in the pager's saveable state, not in the player route.
+ */
+@Composable
+internal fun WearPlaylistFlowPages(
+    library: WearLibraryUiState, currentMediaId: String?, canPlay: Boolean, routeVisible: Boolean,
+    onPlay: (String, List<MusicInfo>, Int) -> Unit,
+    onDetails: (String) -> Unit,
+    resolveArtwork: suspend (MusicInfo) -> String? = { null },
+    lists: @Composable ((String) -> Unit) -> Unit,
+) {
+    val artworkLookup = remember(resolveArtwork) { WearPlaylistArtworkLookup(resolveArtwork) }
+    var listId by rememberSaveable { mutableStateOf<String?>(null) }
+    val pages = rememberPagerState { 2 }
+    val scope = rememberCoroutineScope()
+    val reduceMotion = wearCoverReduceMotion()
+    fun go(page: Int) { scope.launch {
+        if (reduceMotion) pages.scrollToPage(page)
+        else pages.animateScrollToPage(page, animationSpec = tween(210))
+    } }
+    val id = listId
+    val exists = id != null && library.summaryOf(id) != null
+    LaunchedEffect(exists) { if (!exists && pages.currentPage != 0) pages.scrollToPage(0) }
+    BackHandler(enabled = routeVisible && (pages.currentPage == 1 || pages.targetPage == 1)) { go(0) }
+    VerticalPager(
+        state = pages,
+        userScrollEnabled = exists && pages.settledPage == 1,
+        modifier = Modifier.fillMaxSize().testTag("wear-playlist-pages"),
+    ) { page ->
+        if (page == 0) lists { chosen -> listId = chosen; go(1) }
+        else if (id != null && exists) key(id) {
+            val songs = library.songsOf(id)
+            val tracks = remember(songs) { songs.map { it.toWearTrack() } }
+            val latestSongs by rememberUpdatedState(songs)
+            val active = routeVisible && pages.settledPage == 1 && !pages.isScrollInProgress
+            if (tracks.isEmpty()) {
+                Column(Modifier.fillMaxSize().testTag("wear-flow-empty"),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Text(stringResource(R.string.playlist_empty))
+                    FlowDetailsButton(active) { onDetails(id) }
+                }
+            } else {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    WearCoverGallery(queue = tracks, songs = songs, artworkLookup = artworkLookup,
+                        initialIndex = tracks.indexOfFirst { it.mediaId == currentMediaId }.coerceAtLeast(0),
+                        coverSize = minOf(maxWidth * .60f, maxHeight * .53f), top = maxHeight * .135f,
+                        modifier = Modifier.fillMaxSize(), interactive = active, canOpen = canPlay,
+                        onSelect = { index, chosen ->
+                            // Never dispatch a stale index if the playlist changed during the flip.
+                            if (latestSongs.getOrNull(index)?.toWearTrack() == chosen)
+                                onPlay(id, latestSongs, index)
+                        },
+                        onBrowse = { onDetails(id) },
+                    )
+                }
+            }
         }
-        if (pixels * remainder < 0) reset()
-        val total = remainder + pixels
-        val steps = (total / threshold).toInt()
-        remainder = total % threshold
-        return (from.toLong() + steps).coerceIn(0L, last.toLong()).toInt()
     }
 }
 
-/** The gallery and top-level player pager are siblings, never nested horizontal scrollers. */
 @Composable
-internal fun WearCoverFlowHost(
-    playback: WearPlaybackState,
-    onAction: ((WearPlaybackAction) -> Unit)?,
-    expanded: Boolean,
-    setExpanded: (Boolean) -> Unit,
-    routeVisible: Boolean,
-    playerVisible: Boolean,
-    onShowPlayer: () -> Unit,
-    onBrowse: () -> Unit,
-    player: @Composable () -> Unit,
-) {
-    val queue = playback.queue
-    if (queue.isEmpty()) { player(); return }
-    val initialIndex = playback.currentQueueIndex?.coerceIn(queue.indices) ?: 0
-    val currentTrack = queue[initialIndex]
-    var flying by remember { mutableStateOf<WearTrack?>(null) }
-    var bypassFlip by remember { mutableStateOf(false) }
-    val noMotion = wearCoverReduceMotion()
-    val transition = updateTransition(expanded, label = "cover-flow detail")
-    val progress = transition.animateFloat(
-        transitionSpec = { tween(if (noMotion || bypassFlip) 0 else 320, easing = FastOutSlowInEasing) },
-        label = "cover flip",
-    ) { if (it) 1f else 0f }
-    val moving = transition.currentState != transition.targetState || transition.isRunning
-    BackHandler(enabled = expanded && playerVisible && routeVisible) {
-        flying = currentTrack
-        bypassFlip = false
-        setExpanded(false)
-    }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val coverSize = minOf(maxWidth * .60f, maxHeight * .53f)
-        val top = maxHeight * .135f
-        if (expanded || moving) Box(Modifier.fillMaxSize().testTag("wear-flow-detail")) { player() }
-        if (!expanded || moving) {
-            WearCoverGallery(
-                queue = queue, initialIndex = initialIndex, coverSize = coverSize, top = top,
-                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - progress.value },
-                interactive = !expanded && !moving && routeVisible,
-                canOpen = onAction != null, hideCentre = moving && flying != null,
-                onSelect = { index, track ->
-                    // An incoming queue update must never play a different row.
-                    if (!expanded && !moving && queue.getOrNull(index) == track && onAction != null) {
-                        flying = track
-                        bypassFlip = false
-                        // Opening the currently playing/paused song must not seek it back to zero.
-                        if (index != playback.currentQueueIndex) onAction(WearPlaybackAction.PlayQueueItem(index))
-                        setExpanded(true)
-                        onShowPlayer()
-                    }
-                },
-                onBrowse = {
-                    flying = null
-                    bypassFlip = true
-                    setExpanded(true)
-                    onBrowse()
-                },
-            )
-        }
-        val track = flying
-        if (moving) {
-            if (track != null && !noMotion && !bypassFlip) {
-                WearTrackCover(
-                    artworkUri = track.coverRef(), size = coverSize, imageSizePx = 288,
-                    modifier = Modifier.align(Alignment.TopCenter).offset(y = top).graphicsLayer {
-                        val t = progress.value
-                        rotationY = wearCoverFlip(t)
-                        cameraDistance = 14f * density
-                        val endScale = maxOf(constraints.maxWidth, constraints.maxHeight) / size.width.coerceAtLeast(1f)
-                        scaleX = 1f + (endScale - 1f) * t
-                        scaleY = scaleX
-                        translationY = (constraints.maxHeight / 2f - top.toPx() - size.height / 2f) * t
-                        // Reveal the already-composed original blurred playback surface.
-                        alpha = ((1f - t) / .35f).coerceIn(0f, 1f)
-                    },
-                )
-            }
-            Box(Modifier.fillMaxSize().pointerInput(Unit) {
-                awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
-            })
-        }
+private fun FlowDetailsButton(enabled: Boolean, onClick: () -> Unit) {
+    Box(Modifier.heightIn(min = 38.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .padding(bottom = 4.dp), contentAlignment = Alignment.Center) {
+        Text(stringResource(R.string.cover_flow_details), style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+                .padding(horizontal = 12.dp, vertical = 2.dp))
     }
 }
 
@@ -147,9 +118,9 @@ private fun WearTrack.coverRef() = artworkUri ?: mediaId?.takeIf(::isLocalAudioR
 
 @Composable
 private fun WearCoverGallery(
-    queue: List<WearTrack>, initialIndex: Int, coverSize: androidx.compose.ui.unit.Dp,
+    queue: List<WearTrack>, songs: List<MusicInfo>, artworkLookup: WearPlaylistArtworkLookup, initialIndex: Int, coverSize: androidx.compose.ui.unit.Dp,
     top: androidx.compose.ui.unit.Dp, modifier: Modifier, interactive: Boolean, canOpen: Boolean,
-    hideCentre: Boolean, onSelect: (Int, WearTrack) -> Unit, onBrowse: () -> Unit,
+    onSelect: (Int, WearTrack) -> Unit, onBrowse: () -> Unit,
 ) {
     // Bundle-saveable stable keys keep the centered song when the queue is edited.
     // Duplicates remain distinct; keys are built on queue changes, never on scroll frames.
@@ -164,55 +135,83 @@ private fun WearCoverGallery(
     }
     val pager = rememberPagerState(initialPage = initialIndex) { queue.size }
     val scope = rememberCoroutineScope()
-    val crown = remember { CoverCrownSteps() }
     val focus = remember { FocusRequester() }
-    val threshold = with(LocalDensity.current) { 26.dp.toPx() }
     var jump by remember { mutableStateOf<Job?>(null) }
-    var crownTarget by remember { mutableIntStateOf(initialIndex) }
     fun moveTo(index: Int) {
         jump?.cancel()
-        crownTarget = index
         jump = scope.launch { pager.animateScrollToPage(index) }
     }
     val selected = pager.currentPage.coerceIn(queue.indices)
     val track = queue[selected]
     val latestQueue by rememberUpdatedState(queue)
     val latestSelect by rememberUpdatedState(onSelect)
-    LaunchedEffect(interactive) {
-        if (interactive) focus.requestFocus() else { jump?.cancel(); crown.reset() }
+    // Reuse the same decoded bitmap and GPU layer throughout the short flip.
+    // No full-screen crossfade, second flying cover, or concurrent player composition.
+    val flip = remember { Animatable(0f) }
+    var pending by remember { mutableStateOf<Pair<Int, WearTrack>?>(null) }
+    val reduceMotion = wearCoverReduceMotion()
+    val accepting = interactive && pending == null
+    val liveCanOpen by rememberUpdatedState(canOpen)
+    // Metadata lookup runs only for the settled cover and its immediate neighbours,
+    // never across the whole playlist or as part of starting playback.
+    LaunchedEffect(songs, pager.settledPage, accepting) {
+        if (accepting) artworkLookup.resolveNear(songs, pager.settledPage)
     }
-    val input = if (interactive) Modifier.onRotaryScrollEvent { event ->
-        val base = if (jump?.isActive == true) crownTarget.coerceIn(queue.indices) else selected
-        val next = crown.advance(event.verticalScrollPixels, threshold, base, queue.lastIndex)
-        if (next != base) moveTo(next)
-        true
-    }.focusRequester(focus).focusable() else Modifier
-    BoxWithConstraints(modifier.background(MaterialTheme.colorScheme.background).then(input).testTag("wear-flow-gallery")) {
+    LaunchedEffect(pending, interactive) {
+        val picked = pending
+        if (picked != null && interactive) {
+            if (!reduceMotion) flip.animateTo(1f, tween(185, easing = FastOutSlowInEasing))
+            if (liveCanOpen && latestQueue.getOrNull(picked.first) == picked.second)
+                latestSelect(picked.first, picked.second)
+        }
+        pending = null
+        flip.snapTo(0f)
+    }
+    // A foundation (not Wear) Pager permits fixed overlapping pages. Adapt its
+    // *actual stride*, including overlap, to Wear Compose's native snapping
+    // and rotary haptic feedback. No vibrator calls, touch haptics or double ticks.
+    val snapInfo = remember(pager) {
+        object : RotarySnapLayoutInfoProvider {
+            override val averageItemSize: Float get() = with(pager.layoutInfo) { (pageSize + pageSpacing).coerceAtLeast(1).toFloat() }
+            override val currentItemIndex: Int get() = pager.currentPage
+            override val currentItemOffset: Float get() = pager.currentPageOffsetFraction * averageItemSize
+            override val totalItemCount: Int get() = pager.pageCount
+        }
+    }
+    val rotary = RotaryScrollableDefaults.snapBehavior(pager, snapInfo,
+        hapticFeedbackEnabled = true, snapSensitivity = RotaryScrollableDefaults.HighSnapSensitivity)
+    val input = if (accepting) Modifier.rotaryScrollable(rotary, focus) else Modifier
+    LaunchedEffect(accepting) {
+        if (accepting) focus.requestFocus() else jump?.cancel()
+    }
+    BoxWithConstraints(modifier.then(if (LocalWearBackdrop.current == null) Modifier.background(MaterialTheme.colorScheme.background) else Modifier).then(input).testTag("wear-flow-gallery")) {
         val sidePadding = (maxWidth - coverSize) / 2
         HorizontalPager(
             state = pager, key = { keys[it] }, pageSize = PageSize.Fixed(coverSize), pageSpacing = -coverSize * .38f,
             contentPadding = PaddingValues(horizontal = sidePadding), beyondViewportPageCount = 1,
-            userScrollEnabled = interactive,
-            modifier = Modifier.fillMaxWidth().offset(y = top).height(coverSize).testTag("wear-flow-covers"),
+            userScrollEnabled = accepting,
+            modifier = Modifier.fillMaxWidth().offset(y = top - coverSize * .07f).height(coverSize * 1.14f).testTag("wear-flow-covers"),
+            verticalAlignment = Alignment.CenterVertically,
         ) { index ->
             val cover = queue[index]
             val label = stringResource(R.string.cover_flow_open, cover.title)
             // Offset is sampled in the GPU layer, not by decomposing the whole playlist every frame.
-            WearTrackCover(cover.coverRef(), size = coverSize, imageSizePx = 288,
+            WearTrackCover(artworkLookup.reference(songs.getOrNull(index), cover.coverRef()), size = coverSize, imageSizePx = 288,
                 modifier = Modifier.zIndex(-abs(index - selected).toFloat())
                     .graphicsLayer {
                         val offset = (index - pager.currentPage) - pager.currentPageOffsetFraction
                         val distance = abs(offset).coerceIn(0f, 1f)
-                        rotationY = -58f * offset.coerceIn(-1f, 1f)
+                        val t = if (pending?.first == index) flip.value else 0f
+                        rotationY = wearCoverFlip(t) - 58f * offset.coerceIn(-1f, 1f)
                         cameraDistance = 12f * density
-                        scaleX = 1f - .16f * distance
+                        scaleX = 1f - .16f * distance + .14f * t
                         scaleY = scaleX
-                        alpha = if (hideCentre && index == selected) 0f else 1f - .29f * distance
+                        alpha = 1f - .29f * distance
                     }
                     .testTag("wear-flow-card-$index").semantics { contentDescription = label }
-                    .clickable(enabled = interactive && canOpen, role = Role.Button) {
+                    .clickable(enabled = accepting && canOpen, role = Role.Button) {
                         if (index != pager.settledPage || pager.isScrollInProgress) moveTo(index)
-                        else if (latestQueue.getOrNull(index) == cover) latestSelect(index, cover)
+                        else if (latestQueue.getOrNull(index) == cover) pending = index to cover
                     },
             )
         }
@@ -223,12 +222,8 @@ private fun WearCoverGallery(
             Text(track.artist, style = MaterialTheme.typography.labelSmall, maxLines = 1,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
         }
-        Box(Modifier.align(Alignment.BottomCenter).heightIn(min = 40.dp)
-            .clickable(enabled = interactive, role = Role.Button, onClick = onBrowse)
-            .padding(bottom = 4.dp), contentAlignment = Alignment.Center) {
-            Text(stringResource(R.string.cover_flow_browse), style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainer, CircleShape)
-                    .padding(horizontal = 13.dp, vertical = 2.dp))
+        Box(Modifier.align(Alignment.BottomCenter)) {
+            FlowDetailsButton(accepting, onBrowse)
         }
     }
 }

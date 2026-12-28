@@ -149,7 +149,7 @@ class WearActivity : ComponentActivity() {
                 }
             }
 
-            val playlistCallbacks = remember(libraryController, player) {
+            val playlistCallbacks = remember(libraryController, player, userApiController) {
                 WearPlaylistCallbacks(
                     onCreatePlaylist = { name -> libraryController.createPlaylist(name)?.id },
                     onRenamePlaylist = { listId, newName -> libraryController.renamePlaylist(listId, newName) },
@@ -163,6 +163,7 @@ class WearActivity : ComponentActivity() {
                     onSaveReorder = { listId, reordered -> libraryController.saveReorderedSongs(listId, reordered) },
                     onCleanDuplicates = { listId, indices -> libraryController.cleanDuplicates(listId, indices) },
                     onPlayPlaylistSongs = ::playMusicInfoList,
+                    resolveArtwork = userApiController::resolveArtwork,
                     onAddMusicPlayNext = { song ->
                         song.toQueueItem()?.let(player::addPlayNext) ?: false
                     },

@@ -77,6 +77,7 @@ import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearPlaybackAction
 import cn.guoyujie666.music.compose.wear.WearPlaybackState
 import cn.guoyujie666.music.compose.wear.WearPlayerAppearance
+import cn.guoyujie666.music.compose.wear.LocalWearBackdrop
 import cn.guoyujie666.music.compose.wear.WearPlayerBackdrop
 import cn.guoyujie666.music.compose.wear.rememberWearPlayerAppearance
 import kotlinx.coroutines.delay
@@ -94,7 +95,7 @@ internal fun WearLyricsScreen(
 ) {
     MaterialTheme(colorScheme = appearance.colors) {
         Box(Modifier.fillMaxSize()) {
-            WearPlayerBackdrop(appearance, Modifier.matchParentSize(), lyrics = true)
+            if (LocalWearBackdrop.current == null) WearPlayerBackdrop(appearance, Modifier.matchParentSize())
             WearLyricsContent(playback, lyricsState, onPlaybackAction, positionProvider, isVisible)
         }
     }

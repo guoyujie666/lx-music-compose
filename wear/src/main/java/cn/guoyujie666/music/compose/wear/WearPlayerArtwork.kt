@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -77,7 +76,7 @@ internal val LocalWearArtworkOverride = staticCompositionLocalOf<(String?) -> Im
 internal data class WearPlayerAppearance(
     val artwork: PlayerArtwork?,
     val colors: ColorScheme,
-    val playerSurface: Color,
+    val backdropSurface: Color,
 )
 
 // Resolve once per pager so both pages use the same decoded cover during a swipe.
@@ -92,20 +91,18 @@ internal fun rememberWearPlayerAppearance(
     )
     val seed = artwork?.seed?.takeIf { coverColorsEnabled }
     val colors = rememberWearPlayerColors(seed, darkTheme)
-    return remember(artwork, colors, seed, darkTheme) {
-        val surface = seed?.let { lerp(colors.background, Color(it), if (darkTheme) 0.32f else 0.14f) }
-            ?: colors.background
-        WearPlayerAppearance(artwork, colors, if (darkTheme) surface.limitDarkSurface() else surface)
+    return remember(artwork, colors, darkTheme) {
+        // Preserve the actual cover hue. The extracted seed still colors controls/text.
+        val scrim = if (artwork == null) colors.background else if (darkTheme) Color.Black else Color.White
+        WearPlayerAppearance(artwork, colors, scrim)
     }
 }
 
 @Composable
-internal fun WearPlayerBackdrop(appearance: WearPlayerAppearance, modifier: Modifier, lyrics: Boolean = false) {
-    // Use the palette surface without the extra seed tint behind small lyric text.
+internal fun WearPlayerBackdrop(appearance: WearPlayerAppearance, modifier: Modifier) {
     PlayerArtworkBackdrop(
-        artwork = appearance.artwork,
-        surface = if (lyrics) appearance.colors.background else appearance.playerSurface,
-        modifier = modifier,
+        artwork = appearance.artwork, surface = appearance.backdropSurface, modifier = modifier,
+        scrimStrength = if (appearance.backdropSurface == Color.Black) .90f else .80f,
     )
 }
 

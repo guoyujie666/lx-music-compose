@@ -9,12 +9,13 @@ import cn.guoyujie666.music.compose.wear.settings.WearAppearanceSettingsScreen
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import cn.guoyujie666.music.compose.core.model.ListIds
+import cn.guoyujie666.music.compose.core.model.*
+import cn.guoyujie666.music.compose.wear.sync.WearSyncUiState
+import cn.guoyujie666.music.compose.wear.library.toWearTrack
 import cn.guoyujie666.music.compose.wear.library.WearLibraryUiState
 import cn.guoyujie666.music.compose.wear.library.WearPlaylistSummary
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsUiState
@@ -24,7 +25,6 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -43,8 +43,19 @@ class WearCoverFlowTest {
     private val target = mutableStateOf(PlaybackTarget.Watch)
     private val gallery get() = ui.onNodeWithTag("wear-flow-gallery")
 
-    private fun content() {
-        // Synthetic color covers. No network, local music, or live playback needed.
+    private val songs = List(5) { i -> MusicInfo("id-$i", "List song $i", "Artist $i", KnownSources.LOCAL,
+        meta = MusicInfoMetaLocal("id-$i", "", "art:$i", "/fixture/$i")) }
+    private val library = mutableStateOf(WearLibraryUiState(
+        playlists = listOf(WearPlaylistSummary(ListIds.LOVE, "Test collection", songs.size, true),
+            WearPlaylistSummary(ListIds.DEFAULT, "Empty collection", 0, true)),
+        songsByListId = mapOf(ListIds.LOVE to songs),
+    ))
+    private val submitted = mutableListOf<Pair<List<MusicInfo>, Int>>()
+    private val onlineSubmitted = mutableListOf<Pair<List<MusicInfo>, Int>>()
+    private val tile = mutableStateOf<String?>(null)
+
+    private fun content(openLists: Boolean = true) {
+        tile.value = if (openLists) LxWearTileService.TARGET_PLAYLISTS else null
         val art = List(5) { i ->
             Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
                 eraseColor(intArrayOf(0xff954579.toInt(), 0xff227bbb.toInt(), 0xff2aaa6b.toInt(),
@@ -55,99 +66,130 @@ class WearCoverFlowTest {
             CompositionLocalProvider(LocalWearArtworkOverride provides { key ->
                 key?.removePrefix("art:")?.toIntOrNull()?.let(art::getOrNull)
             }) {
-                WearMusicScaffold(isWatch = true) {
-                    WearTopLevelPager(
-                        state.value, { a ->
-                            actions.add(a)
-                            if (a is WearPlaybackAction.PlayQueueItem) state.value = state.value.copy(
-                                currentTrack = state.value.queue[a.index], currentQueueIndex = a.index,
-                                currentMediaId = state.value.queue[a.index].mediaId,
-                            )
-                        },
-                        {}, {}, {}, {}, {}, {}, {}, coverFlowEnabled = enabled.value, playbackTarget = target.value,
-                    )
-                }
+                WearMusicApp(
+                    playback = state.value, onPlaybackAction = actions::add,
+                    localLibrary = WearLocalLibraryState.PermissionRequired, onRefreshLibrary = {}, onRequestLibraryAccess = {},
+                    onPlayLocalTracks = { _, _, _ -> false }, playlistState = library.value,
+                    playlistCallbacks = WearPlaylistCallbacks(onPlayPlaylistSongs = { rows, index, _ ->
+                        submitted.add(rows to index)
+                        state.value = state.value.copy(currentTrack = rows[index].toWearTrack(), currentMediaId = rows[index].id)
+                        true
+                    }),
+                    phase3Callbacks = WearPhase3Callbacks(onPlayOnlineSongs = { rows, index -> onlineSubmitted.add(rows to index) }),
+                    phase4State = WearPhase4State(settings = WearSettingsUiState(coverFlowEnabled = enabled.value), tileLaunchTarget = tile.value),
+                    phase4Callbacks = WearPhase4Callbacks(onConsumeTileLaunchTarget = { tile.value = null }),
+                    phase5State = WearPhase5State(sync = WearSyncUiState(target = target.value)),
+                )
             }
         }
     }
 
-    @Test fun crownBrowsesWithoutPlaybackAndClickFlipsToPlayer_thenBackRestoresCurrentCover() {
-        content()
-        ui.onNodeWithText("Cover 1").assertIsDisplayed()
-        gallery.performRotaryScrollInput { rotateToScrollVertically(58f) }
+    private fun choose(name: String = "Test collection", index: Int = 2) {
+        ui.onNodeWithTag("wear-playlist-list").assertExists()
+        ui.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("wear-playlist-list")))
+            .performScrollToIndex(index)
+        ui.onNodeWithText(name).performClick()
         ui.waitForIdle()
-        ui.onNodeWithText("Cover 2").assertIsDisplayed()
-        ui.runOnIdle { assertTrue(actions.isEmpty()) }
-        ui.onNodeWithTag("wear-flow-card-2").performClick()
-        ui.onNodeWithTag("wear-flow-detail").assertIsDisplayed()
+    }
+
+    @Test fun playerStillOpensNormally_playlistTapThenCrownAndTapPlaysChosenListNotOldQueue() {
+        content(openLists = false)
         gallery.assertDoesNotExist()
         ui.onNodeWithContentDescription("More options").assertIsDisplayed()
-        ui.runOnIdle {
-            assertEquals(listOf(WearPlaybackAction.PlayQueueItem(2)), actions)
-            ui.activity.onBackPressedDispatcher.onBackPressed()
-        }
-        ui.onNodeWithText("Cover 2").assertIsDisplayed()
-        ui.onNodeWithTag("wear-flow-card-2").performClick()
+        // The ordinary user path, from the player through the Browse page (not a deep link).
+        ui.onRoot().performTouchInput { swipeRight(startX = width * .3f, endX = width * .92f, durationMillis = 180) }
+        ui.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("wear-browse-home")))
+            .performScrollToIndex(3)
+        ui.onNodeWithText("My playlists").performClick()
+        choose()
+        ui.onNodeWithText("List song 0").assertIsDisplayed()
+        gallery.performRotaryScrollInput { rotateToScrollVertically(145f) }
+        ui.mainClock.advanceTimeBy(600)
+        val chosen = songs.indices.firstOrNull { ui.onNodeWithText("List song $it").isDisplayed() }
+            ?: error("Missing gallery caption")
+        assertTrue("Crown should move forward, selected=$chosen", chosen > 0)
+        ui.runOnIdle { assertTrue(submitted.isEmpty()); assertTrue(actions.isEmpty()) }
+        ui.onNodeWithTag("wear-flow-card-$chosen").performClick()
+        gallery.assertDoesNotExist()
         ui.onNodeWithContentDescription("More options").assertIsDisplayed()
-        ui.runOnIdle { assertEquals(1, actions.size) } // opening current song does not restart playback
+        ui.runOnIdle { assertEquals(listOf(songs to chosen), submitted); assertTrue(actions.isEmpty()) }
     }
 
-    @Test fun roundGalleryShowsCenteredAndSideCovers_withoutUsingAnyMusic() {
+    @Test fun downSwipeCancelsOrReturnsToSamePlaylistRow_withoutChangingPlayback() {
         content()
-        val image = gallery.captureToImage().asAndroidBitmap()
-        val y = (image.height * .40f).toInt()
-        val middle = image.getPixel(image.width / 2, y)
-        val left = image.getPixel(image.width / 8, y)
-        val right = image.getPixel(image.width * 7 / 8, y)
-        assertTrue("Expected a blue center cover", android.graphics.Color.blue(middle) > android.graphics.Color.red(middle))
-        assertNotEquals("Both tilted neighbors must be visible", left, right)
-        val report = File("build/reports/cover-flow/round-gallery.png")
-        report.parentFile?.mkdirs()
-        report.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val p = ui.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("wear-playlist-list")))
+        p.performScrollToIndex(2)
+        val before = ui.onNodeWithText("Test collection").fetchSemanticsNode().boundsInRoot.center.y
+        ui.onNodeWithText("Test collection").performClick()
+        gallery.performTouchInput {
+            down(center); moveTo(center.copy(y = center.y + height * .12f), 200)
+            advanceEventTime(500); up()
+        }
+        gallery.assertIsDisplayed()
+        ui.onNodeWithTag("wear-flow-covers").performTouchInput { swipeLeft() }
+        gallery.assertIsDisplayed()
+        gallery.performTouchInput { swipeDown() }
+        ui.onNodeWithText("Test collection").assertIsDisplayed()
+        val after = ui.onNodeWithText("Test collection").fetchSemanticsNode().boundsInRoot.center.y
+        assertEquals(before, after, 2f)
+        ui.runOnIdle { assertTrue(submitted.isEmpty()); assertTrue(actions.isEmpty()) }
     }
 
-    @Test fun fastBackDuringFlipReturnsToOneInteractiveGallery() {
+    @Test fun fastBackDuringFlipDoesNotPlayAnUnconfirmedSong() {
         content()
+        choose()
         ui.mainClock.autoAdvance = false
-        ui.onNodeWithTag("wear-flow-card-1").performClick()
-        ui.mainClock.advanceTimeBy(100)
-        ui.onNodeWithTag("wear-flow-detail").assertExists()
+        ui.onNodeWithTag("wear-flow-card-0").performClick()
+        ui.mainClock.advanceTimeBy(32)
         ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
         ui.mainClock.advanceTimeBy(600)
         ui.mainClock.autoAdvance = true
-        gallery.assertIsDisplayed()
-        ui.onNodeWithTag("wear-flow-detail").assertDoesNotExist()
-        ui.runOnIdle { assertTrue(actions.isEmpty()) }
+        ui.onNodeWithText("Test collection").assertIsDisplayed()
+        ui.runOnIdle { assertTrue(submitted.isEmpty()) }
     }
 
-    @Test fun swipingMovesOnlyGalleryBrowseOpensMenuAndQueueChangesDoNotPlay() {
+    @Test fun playlistEditsDuringFlipCannotPlayAReplacementAtSameIndex() {
         content()
-        ui.onNodeWithTag("wear-flow-covers").performTouchInput { swipeLeft() }
-        ui.onNodeWithText("Cover 1").assertDoesNotExist()
+        choose()
+        ui.mainClock.autoAdvance = false
+        ui.onNodeWithTag("wear-flow-card-0").performClick()
+        ui.mainClock.advanceTimeBy(32)
+        ui.runOnUiThread { library.value = library.value.copy(songsByListId = mapOf(ListIds.LOVE to songs.drop(1))) }
+        ui.mainClock.advanceTimeBy(400)
+        ui.mainClock.autoAdvance = true
         gallery.assertIsDisplayed()
-        ui.runOnIdle {
-            assertTrue(actions.isEmpty())
-            state.value = state.value.copy(queue = listOf(tracks[1]), currentQueueIndex = 0)
-        }
-        ui.onNodeWithText("Cover 1").assertIsDisplayed()
-        gallery.performRotaryScrollInput { rotateToScrollVertically(500f) }
-        ui.onNodeWithText("Cover 1").assertIsDisplayed()
-        ui.onNodeWithText("Browse").performClick()
-        gallery.assertDoesNotExist()
-        ui.onNodeWithText("Library & Menu").assertExists()
-        ui.runOnIdle { assertTrue(actions.isEmpty()) }
+        ui.runOnIdle { assertTrue(submitted.isEmpty()) }
     }
 
-    @Test fun defaultRemoteAndEmptyQueueKeepTheOriginalPlayer() {
+    @Test fun onlineSelectionUsesTheFullPlaylistNotTheAuditionQueue() {
+        val onlineSongs = songs.map { it.copy(source = KnownSources.WY, meta = MusicInfoMetaOnline(it.id, "")) }
+        library.value = library.value.copy(songsByListId = mapOf(ListIds.LOVE to onlineSongs))
+        content(); choose()
+        ui.onNodeWithTag("wear-flow-card-0").performClick()
+        ui.runOnIdle { assertEquals(listOf(onlineSongs to 0), onlineSubmitted); assertTrue(submitted.isEmpty()) }
+        // The activity opens the player only when online URL resolution succeeds.
+        gallery.assertIsDisplayed()
+    }
+
+    @Test fun emptyPlaylistCanOpenOrdinarySongListAndReturn() {
+        content(); choose("Empty collection", 3)
+        ui.onNodeWithTag("wear-flow-empty").assertIsDisplayed()
+        ui.onNodeWithText("Song list").performClick()
+        ui.onNodeWithText("Empty collection").assertExists()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithTag("wear-flow-empty").assertIsDisplayed()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithTag("wear-playlist-list").assertIsDisplayed()
+    }
+
+    @Test fun disabledAndRemoteKeepOrdinarySongList() {
         enabled.value = WearSettingsUiState().coverFlowEnabled
-        content()
+        content(); choose()
         gallery.assertDoesNotExist()
-        ui.onNodeWithContentDescription("More options").assertIsDisplayed()
-        ui.runOnIdle { enabled.value = true; target.value = PlaybackTarget.Phone }
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed(); enabled.value = true; target.value = PlaybackTarget.Phone }
+        choose()
         gallery.assertDoesNotExist()
-        ui.runOnIdle { target.value = PlaybackTarget.Watch; state.value = WearPlaybackState() }
-        gallery.assertDoesNotExist()
-        ui.onNodeWithContentDescription("More options").assertIsDisplayed()
+        ui.onNodeWithText("Test collection").assertExists()
     }
 
     @Test fun settingTogglesAndSurvivesControllerRecreation() {
@@ -188,14 +230,7 @@ class WearCoverFlowTest {
         ui.onNodeWithText("My test favorites").assertExists()
     }
 
-    @Test fun crownAccumulatesSmoothlyClampsAtEndsAndFlipNeverMirrorsTheFace() {
-        val steps = CoverCrownSteps()
-        assertEquals(1, steps.advance(20f, 26f, 1, 3))
-        assertEquals(2, steps.advance(8f, 26f, 1, 3))
-        assertEquals(3, steps.advance(120f, 26f, 2, 3))
-        assertEquals(3, steps.advance(100f, 26f, 3, 3))
-        assertEquals(2, steps.advance(-26f, 26f, 3, 3))
-        assertEquals(0, steps.advance(-500f, 26f, 2, 3))
+    @Test fun flipNeverMirrorsTheFace() {
         assertEquals(0f, wearCoverFlip(0f), 0f)
         assertEquals(0f, wearCoverFlip(1f), 0f)
         assertTrue(wearCoverFlip(.49f) > 85f && wearCoverFlip(.51f) < -85f)

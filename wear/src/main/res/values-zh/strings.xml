@@ -414,7 +414,7 @@
     <string name="crash_test">崩溃测试</string>
     <string name="crash_test_confirm">将触发真实崩溃并打开堆栈页，播放会中断。</string>
     <string name="cover_flow_setting">封面流</string>
-    <string name="cover_flow_setting_hint">横滑或转动表冠浏览手表播放队列</string>
-    <string name="cover_flow_browse">曲库</string>
+    <string name="cover_flow_setting_hint">在我的歌单中横滑或转动表冠浏览歌曲</string>
+    <string name="cover_flow_details">歌曲列表</string>
     <string name="cover_flow_open">打开%1$s</string>
 </resources>

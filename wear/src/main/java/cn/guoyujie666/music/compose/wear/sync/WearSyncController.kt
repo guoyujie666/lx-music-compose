@@ -38,6 +38,7 @@ import cn.guoyujie666.music.compose.wearsync.WearTransportKind
 import cn.guoyujie666.music.compose.wearsync.verifyWearPeer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -45,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,6 +55,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+internal data class PendingWearVolume(val id: Long, val percent: Int)
 
 internal data class WearSyncUiState(
     val target: PlaybackTarget = PlaybackTarget.Watch,
@@ -72,6 +76,9 @@ internal data class WearSyncUiState(
     val remoteSampleTimeMs: Long? = null,
     val phoneOfflineCatalog: List<OfflineTrackDescriptor> = emptyList(),
     val isLoadingOfflineCatalog: Boolean = false,
+    // Invalidate queued changes across a disconnect, endpoint change or local/remote switch.
+    val remoteVolumeEpoch: Long = 0,
+    val pendingRemoteVolume: PendingWearVolume? = null,
 ) {
     val isConnected: Boolean
         get() = connectedDeviceName != null
@@ -102,7 +109,10 @@ internal fun RemoteTrackSnapshot.lyricSong(): MusicInfo? {
 internal fun WearSyncUiState.withRemotePlayback(remote: RemotePlaybackState, receivedAtMs: Long): WearSyncUiState {
     // An older poll can finish after a seek command. Compare phone timestamps only with each other.
     if (remote.updatedAtMs > 0 && remote.updatedAtMs < remotePlayback.updatedAtMs) return this
-    return copy(remotePlayback = remote, remoteSampleTimeMs = receivedAtMs)
+    return copy(
+        remotePlayback = pendingRemoteVolume?.let { remote.copy(volumePercent = it.percent) } ?: remote,
+        remoteSampleTimeMs = receivedAtMs,
+    )
 }
 
 internal fun RemotePlaybackState.toWearPlaybackState(sampleTimeMs: Long? = null): WearPlaybackState {
@@ -187,11 +197,45 @@ internal class WearSyncController @Inject constructor(
     private fun WearSyncUiState.disconnected() = copy(
         activeChannel = null, connectedDeviceName = null, statusMessage = null,
         remotePlayback = RemotePlaybackState(), remoteSampleTimeMs = null, phoneOfflineCatalog = emptyList(),
+        remoteVolumeEpoch = remoteVolumeEpoch + 1, pendingRemoteVolume = null,
     )
 
     private var remotePollJob: Job? = null
+    private val volumeSequence = AtomicLong()
+    private val volumeRequests = Channel<Unit>(Channel.CONFLATED)
 
     init {
+        scope.launch {
+            // Single in-flight SET_VOLUME; a quick crown spin replaces the queued
+            // target instead of launching a burst of potentially out-of-order RPCs.
+            for (signal in volumeRequests) {
+                val peer = _uiState.value
+                val request = peer.pendingRemoteVolume ?: continue
+                if (!peer.isConnected || peer.target != PlaybackTarget.Phone) continue
+                val transport = when (peer.activeChannel) {
+                    WearTransportKind.DataLayer -> dataLayerTransport
+                    WearTransportKind.Lan -> peer.lanClient()
+                    else -> null
+                }
+                val current = _uiState.value
+                if (transport == null || current.remoteVolumeEpoch != peer.remoteVolumeEpoch ||
+                    current.pendingRemoteVolume != request || !current.samePeer(peer) ||
+                    current.activeChannel != peer.activeChannel ||
+                    current.connectedDeviceName != peer.connectedDeviceName) continue
+                val remote = transport.sendCommand(
+                    RemoteControlCommand(RemoteControlCommand.ACTION_SET_VOLUME, intArg = request.percent),
+                ).getOrNull()
+                _uiState.update {
+                    if (it.remoteVolumeEpoch != peer.remoteVolumeEpoch ||
+                        it.pendingRemoteVolume != request || !it.samePeer(peer) ||
+                        it.activeChannel != peer.activeChannel || it.connectedDeviceName != peer.connectedDeviceName) it
+                    else it.copy(pendingRemoteVolume = null).let { state ->
+                        if (remote == null) state else state.withRemotePlayback(remote, SystemClock.elapsedRealtime())
+                    }
+                }
+                delay(100)
+            }
+        }
         scope.launch {
             nsdDiscovery.peers.collect { peers ->
                 _uiState.update { it.copy(discoveredPeers = peers) }
@@ -221,7 +265,11 @@ internal class WearSyncController @Inject constructor(
 
     fun setTarget(target: PlaybackTarget) {
         prefs.edit().putString(KEY_TARGET, target.name).apply()
-        _uiState.update { it.copy(target = target) }
+        _uiState.update {
+            if (it.target == target) it else it.copy(
+                target = target, remoteVolumeEpoch = it.remoteVolumeEpoch + 1, pendingRemoteVolume = null,
+            )
+        }
         if (target == PlaybackTarget.Phone) {
             startRemotePolling()
         } else {
@@ -323,15 +371,16 @@ internal class WearSyncController @Inject constructor(
     }
 
     fun setRemoteVolume(percent: Int) {
-        val clamped = percent.coerceIn(0, 100)
-        scope.launch {
-            val transport = resolveTransport() ?: return@launch
-            transport.sendCommand(
-                RemoteControlCommand(RemoteControlCommand.ACTION_SET_VOLUME, intArg = clamped),
-            ).onSuccess { remote ->
-                _uiState.update { it.withRemotePlayback(remote, SystemClock.elapsedRealtime()) }
-            }
+        val request = PendingWearVolume(volumeSequence.incrementAndGet(), percent.coerceIn(0, 100))
+        _uiState.update { state ->
+            if (!state.isConnected || state.target != PlaybackTarget.Phone ||
+                state.remotePlayback.volumePercent == request.percent) state
+            else state.copy(
+                pendingRemoteVolume = request,
+                remotePlayback = state.remotePlayback.copy(volumePercent = request.percent),
+            )
         }
+        if (_uiState.value.pendingRemoteVolume == request) volumeRequests.trySend(Unit)
     }
 
     fun pullFromPhone() {
@@ -512,10 +561,14 @@ internal class WearSyncController @Inject constructor(
                 )
                 else -> {
                     val name = verified.ping.deviceName.ifBlank { "Phone" }
+                    val newConnection = verify || state.activeChannel != verified.transport.kind ||
+                        state.connectedDeviceName != name
                     state.copy(
                         activeChannel = verified.transport.kind,
                         connectedDeviceName = name,
                         statusMessage = if (verify) "已连接 $name" else state.statusMessage,
+                        remoteVolumeEpoch = state.remoteVolumeEpoch + if (newConnection) 1 else 0,
+                        pendingRemoteVolume = if (newConnection) null else state.pendingRemoteVolume,
                     )
                 }
             }

@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -107,13 +108,13 @@ class WearScreenLayoutTest {
             for (x in 0..7) for (y in 0 until height) setPixel(x, y, android.graphics.Color.YELLOW)
         }.asImageBitmap()
         val playback = WearPlaybackState(currentTrack = WearTrack("One", "Band", "https://example.com/cover"))
-        val lyrics = mutableStateOf(false)
+        val shared = mutableStateOf(false)
         val mode = mutableStateOf(AppearanceMode.Dark)
         composeRule.setContent {
             CompositionLocalProvider(LocalWearArtworkOverride provides { cover }) {
-                WearMusicScaffold(playback = playback, isWatch = false, appearanceMode = mode.value) {
+                WearMusicScaffold(playback = playback, isWatch = false, appearanceMode = mode.value, shareBackground = shared.value) {
                     val appearance = rememberWearPlayerAppearance(playback)
-                    WearPlayerBackdrop(appearance, Modifier.fillMaxSize(), lyrics.value)
+                    if (shared.value) WearPageBackground {} else WearPlayerBackdrop(appearance, Modifier.fillMaxSize())
                 }
             }
         }
@@ -122,13 +123,46 @@ class WearScreenLayoutTest {
             val x = pixels.width * 2 / 3
             return (0 until pixels.height).maxOf { y -> pixels[x, y].luminance() }
         }
-        for (showLyrics in listOf(false, true)) {
-            lyrics.value = showLyrics
+        var reference: Float? = null
+        for (share in listOf(false, true)) {
+            shared.value = share
             val peak = peakBrightness()
+            reference?.let { assertEquals(it, peak, .002f) }; reference = peak
             assertTrue("Peak background luminance: $peak", peak <= 0.08f)
         }
         mode.value = AppearanceMode.Light
         assertTrue(peakBrightness() > 0.7f)
+    }
+
+    @Test
+    fun artworkUsesNeutralScrimInBothThemesAndMissingArtworkKeepsThemeFallback() {
+        val image = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.CYAN)
+            for (x in 0..12) for (y in 0 until height) setPixel(x, y, android.graphics.Color.MAGENTA)
+        }.asImageBitmap()
+        val hasArt = mutableStateOf(true)
+        val dark = mutableStateOf(true)
+        var appearance: WearPlayerAppearance? = null
+        composeRule.setContent {
+            CompositionLocalProvider(LocalWearArtworkOverride provides { if (hasArt.value) image else null }) {
+                val a = rememberWearPlayerAppearance(WearPlaybackState(), darkTheme = dark.value)
+                appearance = a
+                WearPlayerBackdrop(a, Modifier.fillMaxSize())
+            }
+        }
+        for (night in listOf(true, false)) {
+            dark.value = night
+            composeRule.runOnIdle { assertEquals(if (night) Color.Black else Color.White, appearance!!.backdropSurface) }
+            val frame = composeRule.onRoot().captureToImage().toPixelMap()
+            val left = frame[frame.width / 4, frame.height / 2]
+            val right = frame[frame.width * 3 / 4, frame.height / 2]
+            assertTrue("Preserve magenta/cyan cover regions: $left, $right", left.red > left.green && right.green > right.red)
+        }
+        hasArt.value = false
+        composeRule.runOnIdle {
+            assertNull(appearance!!.artwork)
+            assertEquals(appearance!!.colors.background, appearance!!.backdropSurface)
+        }
     }
 
     @Test
