@@ -87,6 +87,12 @@ class PlayerViewModel @Inject constructor(
     fun cancelSleepTimer() = playerController.cancelSleepTimer()
 
     val currentMusicInfo: StateFlow<PlayMusicInfo?> = playerController.currentMusicInfo
+    val playbackQueue = playerController.playbackQueue
+    fun removeQueueEntry(key: Long): Boolean = playerController.removeQueueEntry(key)
+    fun playQueueEntry(key: Long): Boolean = playerController.playQueueEntry(key)
+    fun moveQueueEntry(key: Long, toLater: Boolean, beforeKey: Long?): Boolean =
+        playerController.moveQueueEntry(key, toLater, beforeKey)
+
     val currentQuality = playerController.currentQuality
     suspend fun probeQuality(song: MusicInfo, quality: String) = playerController.probeQuality(song, quality)
     fun selectQuality(song: MusicInfo, quality: String, url: String?) = playerController.selectQuality(song, quality, url)

@@ -1199,6 +1199,218 @@ class PlayerControllerTest {
     }
 
     @Test
+    fun queueKeysIdentifyActualOccurrencesAndNeverChangeLibrary() = regression {
+        createController()
+        controller.addToDefaultList(listOf(a, b, c))
+        val library = controller.getDefaultList()
+        val playlist = listOf(a, a, b, c)
+        controller.playInList("main", playlist, 1)
+        runCurrent()
+        val initial = controller.playbackQueue.value
+        val (first, second, third, fourth) = initial.regular
+        assertEquals(second.key, initial.current!!.key)
+        assertEquals(4, initial.regular.map { it.key }.toSet().size)
+        assertTrue(initial.later.isEmpty())
+        assertTrue(controller.removeQueueEntry(first.key))
+        assertFalse(controller.removeQueueEntry(first.key))
+        assertFalse(controller.removeQueueEntry(second.key))
+        assertEquals(0, controller.playInfo.value.playerPlayIndex)
+        assertEquals(listOf(second, third, fourth), controller.playbackQueue.value.regular)
+        assertCurrent(a)
+        controller.playNext(isAuto = false)
+        runCurrent()
+        assertEquals(third, controller.playbackQueue.value.current)
+        controller.playPrev()
+        runCurrent()
+        assertEquals(second, controller.playbackQueue.value.current)
+        assertEquals(listOf(a, a, b, c), playlist)
+        assertEquals(library, controller.getDefaultList())
+        // A delayed dismiss after starting a new queue cannot remove a same-song replacement.
+        controller.playInList("main", playlist, 1)
+        assertFalse(controller.removeQueueEntry(first.key))
+        assertFalse(controller.removeQueueEntry(third.key))
+        assertEquals(4, controller.playbackQueue.value.regular.size)
+    }
+
+    @Test
+    fun removingSameIdFromAnotherSourceDoesNotTouchCurrentRecordingOrDefaultStorage() = regression {
+        createController()
+        val other = a.copy(source = "other", singer = "Different artist")
+        val library = listOf(a, other, b)
+        controller.replaceDefaultList(library)
+        controller.playInList("default", library, 1)
+        runCurrent()
+        val snapshot = controller.playbackQueue.value
+        assertTrue(controller.removeQueueEntry(snapshot.regular[0].key))
+        assertCurrent(other)
+        assertEquals(snapshot.regular[1], controller.playbackQueue.value.current)
+        assertEquals(library, controller.getDefaultList())
+        controller.playNext(false)
+        assertCurrent(b)
+    }
+
+    @Test
+    fun queueRequestsAreRealFifoOccurrencesNotCopiesOfTheRegularRows() = regression {
+        createController()
+        controller.playInList("main", listOf(a, b, c), 0)
+        controller.addToTempPlayList(b)
+        controller.addToTempPlayList(b)
+        controller.addToTempPlayList(c)
+        val before = controller.playbackQueue.value
+        val (one, two, three) = before.later
+        assertEquals(6, (before.later + before.regular).map { it.key }.toSet().size)
+        assertTrue(controller.removeQueueEntry(two.key))
+        controller.playNext(isAuto = false)
+        assertEquals(one, controller.playbackQueue.value.current)
+        assertFalse(controller.removeQueueEntry(one.key))
+        assertEquals(listOf(three), controller.playbackQueue.value.later)
+        assertTrue(controller.removeQueueEntry(before.regular[0].key)) // normal return anchor
+        controller.playNext(isAuto = false)
+        assertEquals(three, controller.playbackQueue.value.current)
+        assertTrue(controller.playbackQueue.value.later.isEmpty())
+        controller.playNext(isAuto = false)
+        assertEquals(before.regular[1], controller.playbackQueue.value.current)
+        assertFalse(controller.currentMusicInfo.value!!.isTempPlay)
+        assertEquals(0, controller.playInfo.value.playerPlayIndex)
+    }
+
+    @Test
+    fun selectingOccurrencePreservesOtherRequestsAndNeverClearsRealQueue() = regression {
+        createController()
+        controller.playInList("main", listOf(a, b, b, c), 0)
+        controller.addToTempPlayList(c)
+        controller.addToTempPlayList(a)
+        val before = controller.playbackQueue.value
+        assertTrue(controller.playQueueEntry(before.regular[2].key))
+        assertEquals(before.regular[2], controller.playbackQueue.value.current)
+        assertEquals(before.later, controller.playbackQueue.value.later)
+        assertTrue(controller.playQueueEntry(before.later[1].key))
+        assertEquals(before.later[1], controller.playbackQueue.value.current)
+        assertEquals(listOf(before.later[0]), controller.playbackQueue.value.later)
+        controller.playNext(false)
+        assertEquals(before.later[0], controller.playbackQueue.value.current)
+        controller.playNext(false)
+        assertEquals(before.regular[3], controller.playbackQueue.value.current)
+    }
+
+    @Test
+    fun reorderRequestsAndPromoteOneIntoRegularAtChosenPositionWithoutDoublePlay() = regression {
+        createController()
+        controller.replaceDefaultList(listOf(a, b, c))
+        controller.playInList("default", controller.getDefaultList(), 0)
+        runCurrent()
+        controller.addToTempPlayList(c)
+        controller.addToTempPlayList(b)
+        controller.addToTempPlayList(a)
+        val before = controller.playbackQueue.value
+        val (x, y, z) = before.later
+        val (first, second, third) = before.regular
+        assertTrue(controller.moveQueueEntry(z.key, toLater = true, beforeKey = x.key))
+        assertEquals(listOf(z, x, y), controller.playbackQueue.value.later)
+        assertTrue(controller.moveQueueEntry(y.key, toLater = false, beforeKey = second.key))
+        assertEquals(listOf(z, x), controller.playbackQueue.value.later)
+        assertEquals(listOf(first.key, y.key, second.key, third.key), controller.playbackQueue.value.regular.map { it.key })
+        assertEquals(listOf(a, b, c), controller.getDefaultList())
+        for (expected in listOf(z, x, y, second, third)) {
+            controller.playNext(false)
+            assertEquals(expected.key, controller.playbackQueue.value.current!!.key)
+        }
+        assertTrue(controller.playbackQueue.value.later.isEmpty())
+    }
+
+    @Test
+    fun draggingRegularWhileARequestPlaysKeepsExactDuplicateAnchorAndDoesNotRestart() = regression {
+        createController()
+        val library = listOf(a, a, b, c)
+        controller.playInList("list", library, 1)
+        controller.addToTempPlayList(c)
+        controller.playNext(false)
+        runCurrent()
+        val loadCount = loads.size
+        val before = controller.playbackQueue.value
+        val (first, anchor, bRow, cRow) = before.regular
+        assertTrue(controller.moveQueueEntry(first.key, false, null))
+        assertTrue(controller.moveQueueEntry(cRow.key, false, bRow.key))
+        assertEquals(listOf(anchor, cRow, bRow, first), controller.playbackQueue.value.regular)
+        assertEquals(0, controller.playInfo.value.playerPlayIndex)
+        assertEquals(before.current!!.key, controller.playbackQueue.value.current!!.key)
+        assertEquals(loadCount, loads.size)
+        assertEquals(listOf(a, a, b, c), library)
+        controller.playNext(false)
+        assertEquals(cRow, controller.playbackQueue.value.current)
+    }
+
+    @Test
+    fun movingAnOrdinaryEntryPersistsOnlyTheSessionOrder() = regression {
+        createController()
+        controller.replaceDefaultList(listOf(a, b, c))
+        controller.playInList("default", controller.getDefaultList(), 0)
+        val rows = controller.playbackQueue.value.regular
+        assertTrue(controller.moveQueueEntry(rows[2].key, false, rows[1].key))
+        controller.destroy()
+        createController()
+        assertEquals(listOf(a, c, b), controller.playbackQueue.value.regular.map { it.song })
+        assertEquals(listOf(a, b, c), controller.getDefaultList())
+        assertCurrent(a)
+        controller.playNext(false)
+        assertCurrent(c)
+    }
+
+    @Test
+    fun appendedRequestInAnEmptyRegularQueueReturnsAfterOtherRequests() = regression {
+        createController()
+        controller.playInList("main", listOf(a), 0)
+        controller.addToTempPlayList(b)
+        controller.addToTempPlayList(c)
+        controller.playNext(false)
+        val queue = controller.playbackQueue.value
+        assertTrue(controller.removeQueueEntry(queue.regular.single().key))
+        assertTrue(controller.moveQueueEntry(queue.later.single().key, false, null))
+        assertTrue(controller.playbackQueue.value.later.isEmpty())
+        controller.playNext(false)
+        assertCurrent(c)
+        assertEquals(queue.later.single().key, controller.playbackQueue.value.current!!.key)
+        assertFalse(controller.currentMusicInfo.value!!.isTempPlay)
+    }
+
+    @Test
+    fun dropRejectsCurrentDisappearedTargetAndMovingOrdinaryIntoRequestsAtomically() = regression {
+        createController()
+        controller.playInList("list", listOf(a, b, c), 0)
+        controller.addToTempPlayList(b)
+        val before = controller.playbackQueue.value
+        val (first, second, third) = before.regular
+        val requested = before.later.single()
+        assertFalse(controller.moveQueueEntry(first.key, false, null))
+        assertFalse(controller.moveQueueEntry(second.key, true, requested.key))
+        assertFalse(controller.moveQueueEntry(requested.key, false, -9))
+        assertFalse(controller.moveQueueEntry(second.key, false, third.key)) // already there
+        assertFalse(controller.moveQueueEntry(requested.key, false, requested.key))
+        assertEquals(before, controller.playbackQueue.value)
+        controller.playNext(false) // gesture was in flight; request is now playing
+        val after = controller.playbackQueue.value
+        assertFalse(controller.moveQueueEntry(requested.key, false, null))
+        assertEquals(after, controller.playbackQueue.value)
+    }
+
+    @Test
+    fun deletingFromDefaultSessionSurvivesRestartWithoutChangingSavedDefaultPlaylist() = regression {
+        createController()
+        controller.addToDefaultList(listOf(a, b, c))
+        controller.playInList("default", controller.getDefaultList(), 1)
+        runCurrent()
+        assertTrue(controller.removeQueueEntry(controller.playbackQueue.value.regular[0].key))
+        controller.destroy()
+        createController()
+        assertEquals(listOf(a, b, c), controller.getDefaultList())
+        val restored = controller.playbackQueue.value
+        assertEquals(listOf(b, c), restored.regular.map { it.song })
+        assertEquals(restored.regular.first(), restored.current)
+        controller.playNext(false)
+        assertCurrent(c)
+    }
+
+    @Test
     fun temporaryQueueReturnsToSongAfterMainQueueAnchor() = regression {
         createController()
         val temporary = song("temporary")
@@ -1504,6 +1716,9 @@ class PlayerControllerTest {
         every { preferences.getString(any(), any()) } answers {
             values[firstArg<String>()] as? String ?: secondArg<String?>()
         }
+        every { preferences.getBoolean(any(), any()) } answers {
+            values[firstArg<String>()] as? Boolean ?: secondArg<Boolean>()
+        }
         every { preferences.getInt(any(), any()) } answers {
             values[firstArg<String>()] as? Int ?: secondArg<Int>()
         }
@@ -1514,6 +1729,10 @@ class PlayerControllerTest {
         every { editor.putString(any(), any()) } answers {
             if (firstArg<String>() == "musicList") queueSnapshotWrites++
             values[firstArg<String>()] = secondArg<String?>()
+            editor
+        }
+        every { editor.putBoolean(any(), any()) } answers {
+            values[firstArg<String>()] = secondArg<Boolean>()
             editor
         }
         every { editor.putInt(any(), any()) } answers {

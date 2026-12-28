@@ -164,10 +164,32 @@ class PlayerController @Inject constructor(
     // === Lists ===
     private val playedList = mutableListOf<PlayMusicInfo>()          // History
     private var playedListIndex = -1
-    private val tempPlayList = mutableListOf<PlayMusicInfo>()        // "Play later" queue
+    // Each placement gets its own key. A song ID is not a queue item ID.
+    private var nextQueueKey = 1L
+    private var regularEntries = emptyList<PlaybackQueueEntry>()
+    private var laterEntries = emptyList<PlaybackQueueEntry>()
+    private var currentEntry: PlaybackQueueEntry? = null
+    private var detachedDefaultQueue = false
+    private val _playbackQueue = MutableStateFlow(PlaybackQueueSnapshot())
+    val playbackQueue = _playbackQueue.asStateFlow()
+    private fun publishQueue() {
+        _playbackQueue.value = PlaybackQueueSnapshot(laterEntries, regularEntries, currentEntry)
+    }
+    private fun newEntry(song: MusicInfo, origin: String) = PlaybackQueueEntry(nextQueueKey++, song, origin)
+    private fun replaceRegular(songs: List<MusicInfo>) {
+        regularEntries = songs.map { newEntry(it, listId.orEmpty()) }
+    }
     private val defaultList = mutableListOf<MusicInfo>()             // 试听列表 — accumulates tapped songs
     private var listId: String? = null                               // Current playlist
-    private var musicList: List<MusicInfo> = emptyList()             // Current list contents
+    // Transport navigation reads the exact same immutable sequence as the UI.
+    private val musicList: List<MusicInfo>
+        get() {
+            val snapshot = regularEntries
+            return object : AbstractList<MusicInfo>() {
+                override val size get() = snapshot.size
+                override fun get(index: Int) = snapshot[index].song
+            }
+        }
     private var randomNextMusicInfo: MusicInfo? = null               // Pre-cached random next
 
     // === Settings-derived state ===
@@ -264,6 +286,12 @@ class PlayerController @Inject constructor(
             // Always restore saved play state on startup (sets the song in UI)
             loadDefaultList()
             restorePlayState()
+            _currentMusicInfo.value?.let { current ->
+                currentEntry = regularEntries.getOrNull(_playInfo.value.playerPlayIndex)
+                    ?.takeIf { !current.isTempPlay && sameMusic(it.song, current.musicInfo) }
+                    ?: newEntry(current.musicInfo, current.listId)
+            }
+            publishQueue()
 
             if (_currentMusicInfo.value != null) {
                 // Restore UI state (lyrics + pic) without auto-playing
@@ -383,7 +411,7 @@ class PlayerController @Inject constructor(
                     maxPlayTimeStr = formatTime(duration)
                 ).also { _progress.value = it }
             } else _progress.value
-            val savedListId = playInfo.playerListId ?: info.listId
+            val savedListId = playInfo.playerListId ?: listId ?: info.listId
             val editor = playStatePrefs.edit()
                 .putString("listId", savedListId)
                 .putInt("index", playInfo.playerPlayIndex)
@@ -398,7 +426,10 @@ class PlayerController @Inject constructor(
                 val pic = _albumArt.value
                 if (pic != null) editor.putString("lastPic", pic) else editor.remove("lastPic")
                 // Save current music list so playNext/playPrev works after app restart.
-                if (savedListId != "default" && musicList.isNotEmpty()) {
+                editor.putBoolean("detachedDefaultQueue", detachedDefaultQueue)
+                editor.putBoolean("currentIsTemporary", info.isTempPlay)
+                if (info.isTempPlay) editor.putString("requestOrigin", info.listId) else editor.remove("requestOrigin")
+                if (savedListId != "default" || detachedDefaultQueue) {
                     try {
                         val listJson = json.encodeToString(
                             kotlinx.serialization.builtins.ListSerializer(cn.guoyujie666.music.compose.core.model.MusicInfo.serializer()),
@@ -420,19 +451,22 @@ class PlayerController @Inject constructor(
         try {
             val savedListId = playStatePrefs.getString("listId", null) ?: "default"
 
+            detachedDefaultQueue = savedListId == "default" && playStatePrefs.getBoolean("detachedDefaultQueue", false)
+            val temporary = playStatePrefs.getBoolean("currentIsTemporary", false)
             // Restore last played music info (use saved listId, not hardcoded "default")
             val musicJson = playStatePrefs.getString("lastMusic", null)
             if (musicJson != null) {
                 try {
                     val info = json.decodeFromString(cn.guoyujie666.music.compose.core.model.MusicInfo.serializer(), musicJson)
-                    _currentMusicInfo.value = PlayMusicInfo(musicInfo = info, listId = savedListId)
+                    val origin = if (temporary) playStatePrefs.getString("requestOrigin", savedListId) ?: savedListId else savedListId
+                    _currentMusicInfo.value = PlayMusicInfo(musicInfo = info, listId = origin, isTempPlay = temporary)
                 } catch (_: Exception) {}
             }
 
             // Restore album art
             val savedPic = playStatePrefs.getString("lastPic", null)
             if (savedPic != null) _albumArt.value = savedPic
-            val savedIndex = playStatePrefs.getInt("index", -1).takeIf { it >= 0 } ?: 0
+            val savedIndex = playStatePrefs.getInt("index", 0).coerceAtLeast(if (temporary) -1 else 0)
             val savedTime = playStatePrefs.getLong("time", 0L)
             val savedMaxTime = playStatePrefs.getLong("maxTime", 0L)
 
@@ -453,8 +487,8 @@ class PlayerController @Inject constructor(
             }
 
             // Restore music list so playNext/playPrev works after app restart
-            if (savedListId == "default") {
-                this.musicList = defaultList.toList()
+            if (savedListId == "default" && !detachedDefaultQueue) {
+                replaceRegular(defaultList)
             } else {
                 val savedMusicListJson = playStatePrefs.getString("musicList", null)
                 if (savedMusicListJson != null) {
@@ -463,7 +497,7 @@ class PlayerController @Inject constructor(
                             kotlinx.serialization.builtins.ListSerializer(cn.guoyujie666.music.compose.core.model.MusicInfo.serializer()),
                             savedMusicListJson
                         )
-                        this.musicList = list
+                        replaceRegular(list)
                     } catch (_: Exception) {}
                 }
             }
@@ -526,10 +560,10 @@ class PlayerController @Inject constructor(
         val current = _currentMusicInfo.value ?: return
         val previous = musicList
         val anchor = _playInfo.value.playerPlayIndex
-        val remaining = previous.filterNot { it.id in ids }
+        val remaining = regularEntries.filterNot { it.song.id in ids }
         if (remaining.size == previous.size) return
-        musicList = remaining
-        tempPlayList.removeAll { it.listId == removedFrom && it.musicInfo.id in ids }
+        regularEntries = remaining
+        laterEntries = laterEntries.filterNot { it.listId == removedFrom && it.song.id in ids }
         clearPlayedList()
         if (remaining.isEmpty()) {
             stop()
@@ -541,6 +575,7 @@ class PlayerController @Inject constructor(
         if (current.listId == removedFrom && current.musicInfo.id in ids) {
             playNext(isAuto = false)
         } else {
+            publishQueue()
             savePlayState(force = true)
         }
     }
@@ -594,16 +629,18 @@ class PlayerController @Inject constructor(
     }
 
     private fun syncDefaultQueue() {
-        if (listId != "default") return
+        if (listId != "default" || detachedDefaultQueue) return
         val oldIndex = _playInfo.value.playerPlayIndex
         val current = _currentMusicInfo.value
         val anchor = if (current?.isTempPlay == true) musicList.getOrNull(oldIndex) else current?.musicInfo
-        musicList = defaultList.toList()
+        replaceRegular(defaultList)
         val index = anchor?.let { song -> musicList.indexOfFirst { sameMusic(it, song) } } ?: -1
         _playInfo.value = _playInfo.value.copy(
             playerPlayIndex = if (index >= 0) index else (oldIndex - 1).coerceIn(-1, musicList.lastIndex)
         )
+        if (current != null && !current.isTempPlay && index >= 0) currentEntry = regularEntries[index]
         clearPlayedList()
+        publishQueue()
     }
 
     private fun loadDefaultList() {
@@ -626,11 +663,12 @@ class PlayerController @Inject constructor(
         if (index !in list.indices) return
         savePlayState(force = true)
         this.listId = listId
-        this.musicList = list.toList()
-        setPlayMusicInfo(listId, list[index])
-        // An explicit selection starts navigation at this queue position.
+        detachedDefaultQueue = false
+        replaceRegular(list)
+        // An explicit selection starts a fresh queue at this occurrence.
+        laterEntries = emptyList()
         clearPlayedList()
-        clearTempPlayList()
+        setPlayMusicInfo(listId, list[index], regularIndex = index)
         resetRandomNextMusicInfo()
         handlePlay()
     }
@@ -734,6 +772,9 @@ class PlayerController @Inject constructor(
                 .remove("lastMusic")
                 .remove("lastPic")
                 .remove("musicList")
+                .remove("detachedDefaultQueue")
+                .remove("currentIsTemporary")
+                .remove("requestOrigin")
                 .remove("listId")
                 .remove("index")
                 .remove("time")
@@ -809,15 +850,16 @@ class PlayerController @Inject constructor(
      * Implementation mirrors playNext() from src/core/player/player.ts.
      */
     fun playNext(isAuto: Boolean = true) {
-        if (tempPlayList.isNotEmpty()) {
-            val next = tempPlayList.removeAt(0)
-            setPlayMusicInfo(next.listId, next.musicInfo, isTempPlay = true)
+        if (laterEntries.isNotEmpty()) {
+            val next = laterEntries.first()
+            laterEntries = laterEntries.drop(1)
+            setPlayMusicInfo(next.listId, next.song, isTempPlay = true, temporary = next)
             handlePlay()
             return
         }
         val current = _currentMusicInfo.value ?: run { stop(); return }
         if (isAuto && _togglePlayMethod.value == MusicToggleModes.SINGLE_LOOP) {
-            setPlayMusicInfo(current.listId, current.musicInfo, current.isTempPlay)
+            setPlayMusicInfo(current.listId, current.musicInfo, current.isTempPlay, regularIndex = _playInfo.value.playerPlayIndex, temporary = currentEntry)
             handlePlay(recordHistory = false)
             return
         }
@@ -825,16 +867,14 @@ class PlayerController @Inject constructor(
         if (list.isEmpty()) { stop(); return }
         val mode = navigationMode(isAuto)
         if (mode == MusicToggleModes.RANDOM && playFromHistory(isNext = true)) return
-        val index = if (current.isTempPlay) _playInfo.value.playerPlayIndex else
-            list.indexOfFirst { sameMusic(it, current.musicInfo) }.takeIf { it >= 0 }
-                ?: _playInfo.value.playerPlayIndex
+        val index = navigationIndex(current)
         val nextIndex = when (mode) {
             MusicToggleModes.RANDOM -> randomIndex(list, current.musicInfo)
             MusicToggleModes.LIST, MusicToggleModes.NONE -> (index + 1).takeIf { it < list.size } ?: -1
             else -> (index + 1).mod(list.size)
         }
         if (nextIndex < 0) { stop(); return }
-        setPlayMusicInfo(listId ?: "default", list[nextIndex])
+        setPlayMusicInfo(listId ?: "default", list[nextIndex], regularIndex = nextIndex)
         handlePlay()
     }
 
@@ -848,7 +888,7 @@ class PlayerController @Inject constructor(
         if (list.isEmpty()) { stop(); return }
         val mode = navigationMode(isAuto)
         if (mode == MusicToggleModes.RANDOM && playFromHistory(isNext = false)) return
-        val index = list.indexOfFirst { sameMusic(it, current.musicInfo) }
+        val index = navigationIndex(current)
         val prevIndex = when {
             current.isTempPlay -> _playInfo.value.playerPlayIndex.coerceIn(list.indices)
             mode == MusicToggleModes.SINGLE_LOOP -> index
@@ -856,7 +896,7 @@ class PlayerController @Inject constructor(
             else -> (if (index < 0) list.size - 1 else index - 1).mod(list.size)
         }
         if (prevIndex < 0) { stop(); return }
-        setPlayMusicInfo(listId ?: "default", list[prevIndex])
+        setPlayMusicInfo(listId ?: "default", list[prevIndex], regularIndex = prevIndex)
         handlePlay()
     }
 
@@ -864,6 +904,15 @@ class PlayerController @Inject constructor(
         isAuto -> _togglePlayMethod.value
         _togglePlayMethod.value == MusicToggleModes.RANDOM -> MusicToggleModes.RANDOM
         else -> MusicToggleModes.LIST_LOOP
+    }
+
+    /** Honor the exact duplicate occurrence; tolerate older/inconsistent restored indexes. */
+    private fun navigationIndex(current: PlayMusicInfo): Int {
+        val anchor = _playInfo.value.playerPlayIndex.coerceIn(-1, regularEntries.lastIndex)
+        if (current.isTempPlay || regularEntries.getOrNull(anchor)?.let { sameMusic(it.song, current.musicInfo) } == true) {
+            return anchor
+        }
+        return regularEntries.indexOfFirst { sameMusic(it.song, current.musicInfo) }.takeIf { it >= 0 } ?: anchor
     }
 
     private fun sameMusic(first: MusicInfo, second: MusicInfo): Boolean =
@@ -884,11 +933,90 @@ class PlayerController @Inject constructor(
     // === Temp Play List (Play Later) ===
 
     fun addToTempPlayList(musicInfo: MusicInfo, listId: String? = this.listId) {
-        tempPlayList.add(PlayMusicInfo(musicInfo = musicInfo, listId = listId ?: "", isTempPlay = true))
+        laterEntries = laterEntries + newEntry(musicInfo, listId.orEmpty())
+        publishQueue()
     }
 
     fun clearTempPlayList() {
-        tempPlayList.clear()
+        laterEntries = emptyList()
+        publishQueue()
+    }
+
+    /** Resolve the key at the time of the gesture, never an index captured by a row. */
+    @MainThread
+    fun removeQueueEntry(key: Long): Boolean {
+        if (currentEntry?.key == key) return false
+        val later = laterEntries.indexOfFirst { it.key == key }
+        if (later >= 0) {
+            laterEntries = laterEntries.filterIndexed { i, _ -> i != later }
+        } else {
+            val index = regularEntries.indexOfFirst { it.key == key }
+            if (index < 0) return false
+            regularEntries = regularEntries.filterIndexed { i, _ -> i != index }
+            _playInfo.update { info ->
+                if (index <= info.playerPlayIndex) info.copy(playerPlayIndex = info.playerPlayIndex - 1) else info
+            }
+            if (listId == "default") detachedDefaultQueue = true
+            // History is keyed by song, not occurrence. Don't resurrect a removed placement.
+            clearPlayedList()
+            resetRandomNextMusicInfo()
+            savePlayState(force = true)
+        }
+        publishQueue()
+        return true
+    }
+
+    /**
+     * Apply one drop, not intermediate drag positions. The source and destination must
+     * still exist. Passing null for beforeKey appends to that section. A request may
+     * become an ordinary placement; reordering never invents a new priority request.
+     */
+    @MainThread
+    fun moveQueueEntry(key: Long, toLater: Boolean, beforeKey: Long?): Boolean {
+        if (key == currentEntry?.key || key == beforeKey) return false
+        val fromLater = laterEntries.any { it.key == key }
+        val from = if (fromLater) laterEntries else regularEntries
+        val entry = from.firstOrNull { it.key == key } ?: return false
+        if (toLater && !fromLater) return false
+        val destination = if (toLater) laterEntries else regularEntries
+        val moved = destination.toMutableList()
+        if (fromLater == toLater) moved.remove(entry)
+        val index = if (beforeKey == null) moved.size else moved.indexOfFirst { it.key == beforeKey }
+        if (index < 0) return false
+        val placed = if (fromLater && !toLater) entry.copy(listId = listId.orEmpty()) else entry
+        moved.add(index, placed)
+        if (moved == destination) return false
+        if (toLater) {
+            laterEntries = moved
+        } else {
+            // During Play Later, the regular cursor is the song to return *after*.
+            // Anchor by occurrence across the edit, even if several recordings match.
+            val anchor = regularEntries.getOrNull(_playInfo.value.playerPlayIndex)?.key
+            if (fromLater) laterEntries = laterEntries.filterNot { it.key == key }
+            regularEntries = moved
+            _playInfo.update { it.copy(playerPlayIndex = regularEntries.indexOfFirst { row -> row.key == anchor }) }
+            if (listId == "default") detachedDefaultQueue = true
+            resetRandomNextMusicInfo()
+            savePlayState(force = true)
+        }
+        publishQueue()
+        return true
+    }
+
+    @MainThread
+    fun playQueueEntry(key: Long): Boolean {
+        if (key == currentEntry?.key) return false
+        val next = laterEntries.firstOrNull { it.key == key }
+        if (next != null) {
+            laterEntries = laterEntries.filterNot { it.key == key }
+            setPlayMusicInfo(next.listId, next.song, isTempPlay = true, temporary = next)
+        } else {
+            val index = regularEntries.indexOfFirst { it.key == key }
+            if (index < 0) return false
+            setPlayMusicInfo(listId ?: "default", regularEntries[index].song, regularIndex = index)
+        }
+        handlePlay()
+        return true
     }
 
     // === Played List ===
@@ -1305,23 +1433,30 @@ class PlayerController @Inject constructor(
         )
     }
 
-    private fun setPlayMusicInfo(listId: String, musicInfo: MusicInfo, isTempPlay: Boolean = false) {
+    private fun setPlayMusicInfo(
+        listId: String, musicInfo: MusicInfo, isTempPlay: Boolean = false,
+        regularIndex: Int? = null, temporary: PlaybackQueueEntry? = null,
+    ) {
         pendingSeek = null
         // Never publish a new song with the previous song's elapsed time, even while
         // the old Media3 timeline is retained for the notification during URL lookup.
         _progress.value = initialProgress(musicInfo, 0L)
         _currentMusicInfo.value = PlayMusicInfo(musicInfo, listId, isTempPlay)
         // Temporary items keep the main queue's position as their return point.
-        if (!isTempPlay) {
-            val idx = musicList.indexOfFirst { sameMusic(it, musicInfo) }
+        currentEntry = if (isTempPlay) temporary ?: newEntry(musicInfo, listId) else {
+            val idx = regularIndex ?: musicList.indexOfFirst { sameMusic(it, musicInfo) }
             _playInfo.value = _playInfo.value.copy(playerPlayIndex = idx, playerListId = listId)
+            regularEntries.getOrNull(idx) ?: newEntry(musicInfo, listId)
         }
+        publishQueue()
     }
 
     private fun clearPlayInfo() {
         resetStream()
         commentPager.select(null)
         _currentMusicInfo.value = null
+        currentEntry = null
+        publishQueue()
         _playInfo.value = PlayInfo()
         _lyricLines.value = emptyList()
         _albumArt.value = null

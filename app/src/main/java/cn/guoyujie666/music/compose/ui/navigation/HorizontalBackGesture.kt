@@ -150,6 +150,7 @@ internal fun <T : NavigationEventInfo> rememberBackGestureState(
     backInfo: List<T>,
     canGoBack: Boolean,
     predictiveBackEnabled: Boolean,
+    allowScenePreview: Boolean = true,
     onGestureStarted: () -> Unit = {},
     onGestureCommitted: (Int) -> Unit = {},
     onBack: () -> Unit,
@@ -168,6 +169,7 @@ internal fun <T : NavigationEventInfo> rememberBackGestureState(
     }
     val scope = rememberCoroutineScope()
     val enabled = rememberUpdatedState(predictiveBackEnabled)
+    val previewAllowed = rememberUpdatedState(allowScenePreview)
     val started = rememberUpdatedState(onGestureStarted)
     val complete = rememberUpdatedState(onBack)
     val holdExit = rememberUpdatedState(onGestureCommitted)
@@ -176,7 +178,7 @@ internal fun <T : NavigationEventInfo> rememberBackGestureState(
         object : NavigationEventHandler<T>(currentInfo, canGoBack) {
             override fun onBackStarted(event: NavigationEvent) {
                 input.dispose()
-                if ((enabled.value || event.swipeEdge == NavigationEvent.EDGE_NONE) && input.start(event)) {
+                if (previewAllowed.value && (enabled.value || event.swipeEdge == NavigationEvent.EDGE_NONE) && input.start(event)) {
                     started.value()
                 }
             }

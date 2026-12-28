@@ -64,6 +64,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,6 +105,7 @@ fun PlayDetailScreen(
     onCoverSettledChange: (Boolean) -> Unit = {},
     viewModel: PlayerViewModel = hiltViewModel(),
     onShowDesktopLyrics: (() -> Unit)? = null,
+    onQueueBackActionChange: ((() -> Unit)?) -> Unit = {},
 ) {
     val current by viewModel.currentMusicInfo.collectAsStateWithLifecycle()
     val quality by viewModel.currentQuality.collectAsStateWithLifecycle()
@@ -119,7 +121,18 @@ fun PlayDetailScreen(
     val pager = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
     val lyricsSelected = pager.settledPage == 1
-    val coverSettled = !lyricsSelected && !pager.isScrollInProgress
+    val queuePager = rememberPagerState(pageCount = { 2 })
+    var queueSorting by rememberSaveable { mutableStateOf(false) }
+    val playerSettled = queuePager.settledPage == 0 && !queuePager.isScrollInProgress
+    val showQueue = remember(scope, queuePager) { { scope.launch { queuePager.animateScrollToPage(1) }; Unit } }
+    val hideQueue = remember(scope, queuePager) {
+        {
+            if (queueSorting) queueSorting = false
+            else scope.launch { queuePager.animateScrollToPage(0) }
+            Unit
+        }
+    }
+    val coverSettled = playerSettled && !lyricsSelected && !pager.isScrollInProgress
     SideEffect { onCoverSettledChange(coverSettled) }
 
     val appColors = MaterialTheme.colorScheme
@@ -140,7 +153,7 @@ fun PlayDetailScreen(
                     artwork = artwork,
                     coverKey = LocalPlayerCover.current?.url,
                     playing = isPlaying,
-                    visible = unobscured,
+                    visible = unobscured && playerSettled,
                     actuallyPlaying = viewModel::isActuallyPlaying,
                     modifier = Modifier.matchParentSize(),
                 )
@@ -153,66 +166,86 @@ fun PlayDetailScreen(
                     scrimStrength = PLAYER_PAGE_SCRIM_STRENGTH,
                 )
             }
-            Column(
-                Modifier.fillMaxSize().windowInsetsPadding(
-                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-                ),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            PlaybackQueuePager(
+                pager = queuePager,
+                allowPlayerSwipe = !lyricsSelected && unobscured && !pager.isScrollInProgress,
+                queueCanSwipe = !queueSorting,
+                showQueue = showQueue,
+                hideQueue = hideQueue,
+                onBackActionChange = onQueueBackActionChange,
+                modifier = Modifier.fillMaxSize(),
+                queue = {
+                    val snapshot by viewModel.playbackQueue.collectAsStateWithLifecycle()
+                    PlaybackQueuePage(
+                        snapshot, hideQueue, viewModel::playQueueEntry, viewModel::removeQueueEntry,
+                        viewModel::moveQueueEntry, sorting = queueSorting,
+                        onSortingChange = { queueSorting = it },
+                    )
+                },
             ) {
-                PlayDetailHeader(
-                    songName = song?.name ?: t("not_playing"),
-                    singer = song?.singer ?: t("select_song_to_play"),
-                    onBack = onBack,
-                    onAddToPlaylist = song?.let { snapshot -> { pendingPlaylistSong = snapshot } },
-                    qualityAction = {
-                        if (song != null && !song.isLocal) key(track) {
-                            SongQualityMenu(
-                                current = quality,
-                                probe = { viewModel.probeQuality(song, it) },
-                                onSelect = { tier, url -> viewModel.selectQuality(song, tier, url) },
-                            )
-                        }
-                    },
-                )
-                val media: @Composable (Modifier) -> Unit = { modifier ->
-                    PlayerMediaPager(
-                        pager = pager,
-                        onPageSelected = { page -> scope.launch { pager.animateScrollToPage(page) } },
-                        track = track,
-                        albumName = song?.meta?.albumName,
-                        shareCover = shareCover && coverSettled,
-                        lyricsVisible = (lyricsSelected || pager.targetPage == 1) && unobscured,
-                        scrubFraction = scrubFraction,
-                        viewModel = viewModel,
-                        isPlaying = isPlaying,
-                        modifier = modifier,
+                Column(
+                    Modifier.fillMaxSize().windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                    ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    PlayDetailHeader(
+                        songName = song?.name ?: t("not_playing"),
+                        singer = song?.singer ?: t("select_song_to_play"),
+                        onBack = onBack,
+                        onAddToPlaylist = song?.let { snapshot -> { pendingPlaylistSong = snapshot } },
+                        modifier = if (lyricsSelected) Modifier.queueRevealSwipe(showQueue) else Modifier,
+                        qualityAction = {
+                            if (song != null && !song.isLocal) key(track) {
+                                SongQualityMenu(
+                                    current = quality,
+                                    probe = { viewModel.probeQuality(song, it) },
+                                    onSelect = { tier, url -> viewModel.selectQuality(song, tier, url) },
+                                )
+                            }
+                        },
                     )
-                }
-                val controls: @Composable (Modifier) -> Unit = { modifier ->
-                    PlayerControls(
-                        viewModel = viewModel,
-                        isPlaying = isPlaying,
-                        waveMotionEnabled = unobscured,
-                        // Discard in-progress scrubs when playback changes tracks.
-                        track = track,
-                        scrubFraction = scrubFraction,
-                        onShowComment = onShowComment,
-                        onShowDesktopLyrics = onShowDesktopLyrics,
-                        onShowSleepTimer = { showSleepTimer = true },
-                        onShowSettings = { showSettings = true },
-                        modifier = modifier,
-                    )
-                }
-                if (wide) {
-                    Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        media(Modifier.weight(1f).fillMaxHeight())
-                        Box(Modifier.weight(1f).verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
-                            controls(Modifier.widthIn(max = 440.dp))
-                        }
+                    val media: @Composable (Modifier) -> Unit = { modifier ->
+                        PlayerMediaPager(
+                            pager = pager,
+                            onPageSelected = { page -> scope.launch { pager.animateScrollToPage(page) } },
+                            track = track,
+                            albumName = song?.meta?.albumName,
+                            shareCover = shareCover && coverSettled,
+                            lyricsVisible = (lyricsSelected || pager.targetPage == 1) && unobscured && playerSettled,
+                            scrubFraction = scrubFraction,
+                            viewModel = viewModel,
+                            isPlaying = isPlaying,
+                            modifier = modifier.testTag("playerDetailMedia"),
+                        )
                     }
-                } else {
-                    media(Modifier.weight(1f).fillMaxWidth())
-                    controls(Modifier.widthIn(max = 440.dp))
+                    val controls: @Composable (Modifier) -> Unit = { modifier ->
+                        PlayerControls(
+                            viewModel = viewModel,
+                            isPlaying = isPlaying,
+                            waveMotionEnabled = unobscured && playerSettled,
+                            // Discard in-progress scrubs when playback changes tracks.
+                            track = track,
+                            scrubFraction = scrubFraction,
+                            onShowComment = onShowComment,
+                            onShowDesktopLyrics = onShowDesktopLyrics,
+                            onShowSleepTimer = { showSleepTimer = true },
+                            onShowSettings = { showSettings = true },
+                            modifier = modifier,
+                        )
+                    }
+                    if (wide) {
+                        Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            media(Modifier.weight(1f).fillMaxHeight())
+                            Box(Modifier.weight(1f).verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+                                controls(Modifier.widthIn(max = 440.dp))
+                            }
+                        }
+                    } else {
+                        media(Modifier.weight(1f).fillMaxWidth())
+                        controls(Modifier.widthIn(max = 440.dp))
+                    }
+                    QueueRevealHandle(showQueue)
                 }
             }
         }
@@ -236,9 +269,11 @@ internal fun PlayDetailHeader(
     singer: String,
     onBack: () -> Unit,
     onAddToPlaylist: (() -> Unit)?,
+    modifier: Modifier = Modifier,
     qualityAction: @Composable () -> Unit,
 ) {
     TopAppBar(
+        modifier = modifier,
         title = {
             Column(Modifier.padding(end = 6.dp).clipToBounds()) {
                 key(songName) {

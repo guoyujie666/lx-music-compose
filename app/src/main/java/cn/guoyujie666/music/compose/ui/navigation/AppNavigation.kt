@@ -85,6 +85,7 @@ fun AppNavigation(backGestures: BackGestureSettings) {
     // Keep the outgoing player's selection available until the pop transition finishes.
     val flipCover = rememberSaveable { mutableStateOf(false) }
     val coverSettled = rememberSaveable { mutableStateOf(true) }
+    val queueDismiss = remember { mutableStateOf<(() -> Unit)?>(null) }
     // A fromMini route survives child screens; it is not proof that the
     // current navigation animation is a mini↔player artwork transition.
     val coverTransitionRequested = remember { mutableStateOf(false) }
@@ -94,7 +95,10 @@ fun AppNavigation(backGestures: BackGestureSettings) {
         LocalNavigator provides navigator,
         LocalBackGestures provides backGestures,
     ) {
-        val onBack: () -> Unit = {
+        val onBack: () -> Unit = back@{
+            if (navigator.current() is PlayDetailRoute) {
+                queueDismiss.value?.let { it(); return@back }
+            }
             coverTransitionRequested.value = isMiniCoverReturn(
                 navigator.current(), backStack.getOrNull(backStack.lastIndex - 1), coverSettled.value,
             )
@@ -135,7 +139,8 @@ fun AppNavigation(backGestures: BackGestureSettings) {
                             navigator.push(SettingsDetailRoute("desktopLyric", fromPlayer = true))
                         },
                         shareCover = key.fromMiniPlayer,
-                        onCoverSettledChange = { coverSettled.value = it }
+                        onCoverSettledChange = { coverSettled.value = it },
+                        onQueueBackActionChange = { queueDismiss.value = it }
                     )
                 }
 
@@ -179,6 +184,7 @@ fun AppNavigation(backGestures: BackGestureSettings) {
             backInfo = sceneState.previousScenes.map { SceneInfo(it) },
             canGoBack = canGoBack,
             predictiveBackEnabled = backGestures.predictiveBackEnabled,
+            allowScenePreview = navigator.current() !is PlayDetailRoute || queueDismiss.value == null,
             // A swipe takes ownership from the previous push/pop. On cancellation
             // the full page must draw its own cover, even while the pager or
             // NavDisplay is still settling. A committed pop re-arms onBack.
@@ -204,7 +210,8 @@ fun AppNavigation(backGestures: BackGestureSettings) {
             sceneAnimationEnabled = coverTransitionRequested.value,
             modifier = Modifier.fillMaxSize().horizontalBackGesture(
                 dispatcher,
-                enabled = backGestures.horizontalBackEnabled && canGoBack,
+                enabled = backGestures.horizontalBackEnabled && canGoBack &&
+                    (currentRoute !is PlayDetailRoute || queueDismiss.value == null),
                 route = navigator.current(),
             ),
         ) {
