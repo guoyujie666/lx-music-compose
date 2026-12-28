@@ -1,7 +1,18 @@
 package cn.guoyujie666.music.compose.ui.home
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.automirrored.rounded.MenuOpen
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.IconButton
@@ -42,6 +53,8 @@ import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.WideNavigationRail
 import androidx.compose.material3.WideNavigationRailItem
+import androidx.compose.material3.WideNavigationRailItemDefaults
+import androidx.compose.material3.WideNavigationRailState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -53,6 +66,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -133,35 +148,7 @@ fun HomeScreen(navigator: Navigator, onDockMeasured: (widthPx: Int, bottom: Dp) 
     var contentWidth by remember { mutableIntStateOf(0) }
     Row(Modifier.fillMaxSize()) {
         if (isWide) {
-            val railState = rememberWideNavigationRailState()
-            val railScope = rememberCoroutineScope()
-            val railExpanded = railState.targetValue == WideNavigationRailValue.Expanded
-            WideNavigationRail(
-                modifier = Modifier.fillMaxHeight(),
-                state = railState,
-                header = {
-                    IconButton(
-                        onClick = { railScope.launch { railState.toggle() } },
-                        modifier = Modifier.padding(start = 24.dp),
-                    ) {
-                        Icon(
-                            if (railExpanded) Icons.AutoMirrored.Rounded.MenuOpen else Icons.Rounded.Menu,
-                            t(if (railExpanded) "nav_collapse" else "nav_expand"),
-                        )
-                    }
-                },
-            ) {
-                labels.forEachIndexed { index, label ->
-                    val selected = selectedTab == index
-                    WideNavigationRailItem(
-                        railExpanded = railExpanded,
-                        selected = selected,
-                        onClick = { requestedTab = index },
-                        icon = { HomeTabIcon(index, selected) },
-                        label = { HomeTabLabel(label) },
-                    )
-                }
-            }
+            HomeWideNavigationRail(labels, selectedTab, onSelect = { requestedTab = it })
         }
         Scaffold(
             modifier = Modifier.weight(1f).onSizeChanged { contentWidth = it.width },
@@ -203,6 +190,111 @@ fun HomeScreen(navigator: Navigator, onDockMeasured: (widthPx: Int, bottom: Dp) 
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Material's wide rail reserves a fixed gap after its header and places all of
+ * its children without scrolling. On a short landscape window the last entries
+ * can therefore fall outside the rail. Keep its native tall layout; on compact
+ * heights present a single bounded column with a fixed menu and scrolling items.
+ */
+internal fun needsCompactHomeRail(availableHeight: Dp, fontScale: Float): Boolean =
+    availableHeight < 540.dp + 80.dp * (fontScale - 1f).coerceAtLeast(0f)
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
+@Composable
+internal fun HomeWideNavigationRail(
+    labels: List<String>,
+    selectedTab: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    state: WideNavigationRailState = rememberWideNavigationRailState(),
+) {
+    val scope = rememberCoroutineScope()
+    val expanded = state.targetValue == WideNavigationRailValue.Expanded
+    val insets = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)
+    val padding = insets.asPaddingValues()
+    val fontScale = LocalDensity.current.fontScale
+    val header: @Composable (Modifier) -> Unit = { headerModifier ->
+        IconButton(
+            onClick = { scope.launch { state.toggle() } },
+            modifier = headerModifier,
+        ) {
+            Icon(
+                if (expanded) Icons.AutoMirrored.Rounded.MenuOpen else Icons.Rounded.Menu,
+                t(if (expanded) "nav_collapse" else "nav_expand"),
+            )
+        }
+    }
+    BoxWithConstraints(modifier.fillMaxHeight()) {
+        val compact = needsCompactHomeRail(
+            (maxHeight - padding.calculateTopPadding() - padding.calculateBottomPadding()).coerceAtLeast(0.dp),
+            fontScale,
+        )
+        if (!compact) {
+            WideNavigationRail(
+                modifier = Modifier.fillMaxHeight(),
+                state = state,
+                header = { header(Modifier.padding(start = 24.dp)) },
+                windowInsets = insets,
+            ) {
+                labels.forEachIndexed { index, label ->
+                    val selected = selectedTab == index
+                    WideNavigationRailItem(
+                        railExpanded = expanded,
+                        selected = selected,
+                        onClick = { onSelect(index) },
+                        icon = { HomeTabIcon(index, selected) },
+                        label = { HomeTabLabel(label) },
+                    )
+                }
+            }
+        } else {
+            val scroll = rememberScrollState()
+            val requesters = remember(labels.size) { List(labels.size) { BringIntoViewRequester() } }
+            WideNavigationRail(
+                modifier = Modifier.fillMaxHeight(),
+                state = state,
+                // No separate Material header, hence no fixed header-to-item gap.
+                windowInsets = insets,
+                contentPadding = PaddingValues(vertical = 4.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxHeight(),
+                    horizontalAlignment = if (expanded) Alignment.Start else Alignment.CenterHorizontally,
+                ) {
+                    header(if (expanded) Modifier.padding(start = 16.dp) else Modifier)
+                    Column(
+                        modifier = Modifier.weight(1f, fill = false).verticalScroll(scroll),
+                        horizontalAlignment = if (expanded) Alignment.Start else Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        labels.forEachIndexed { index, label ->
+                            val selected = selectedTab == index
+                            WideNavigationRailItem(
+                                railExpanded = expanded,
+                                selected = selected,
+                                onClick = { onSelect(index) },
+                                modifier = Modifier.bringIntoViewRequester(requesters[index]),
+                                icon = { HomeTabIcon(index, selected) },
+                                label = { HomeTabLabel(label) },
+                                indicatorPadding = WideNavigationRailItemDefaults.indicatorPadding(
+                                    railExpanded = expanded,
+                                    expandedPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            // A swipe to a different tab (or a restored selection) can select an
+            // item outside the scroll viewport. Scroll it in after measurement.
+            LaunchedEffect(selectedTab, expanded, maxHeight, fontScale) {
+                withFrameNanos { }
+                requesters.getOrNull(selectedTab)?.bringIntoView()
             }
         }
     }
