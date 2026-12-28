@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -29,6 +30,38 @@ import org.junit.Test
 @SdkSuppress(minSdkVersion = 28)
 class WordLyricHighlightUiTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun completedHighlightCoversDescendersAcrossRowsAtMaximumLyricSize() {
+        val time = mutableLongStateOf(0L)
+        val style = mutableStateOf(LyricWordHighlightStyles.SWEEP)
+        val words = listOf(LyricWord("gyp ", 100L, 900L), LyricWord("jq ", 1200L, 700L),
+            LyricWord("gyp jq", 2000L, 700L))
+        val line = LyricLine(0L, words.joinToString("") { it.text }, words = words)
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.width(150.dp).background(Color.Black).testTag("descenders")) {
+                    WordLyricLine(line, { time.longValue }, true, false, style.value,
+                        24.sp * 1.2f, FontWeight.Bold, Color.Gray, Color.Green, TextAlign.Left)
+                }
+            }
+        }
+        for (mode in listOf(LyricWordHighlightStyles.SWEEP, LyricWordHighlightStyles.FADE)) {
+            compose.runOnIdle { style.value = mode; time.longValue = 0L }
+            val dim = compose.onNodeWithTag("descenders").captureToImage().toPixelMap()
+            compose.runOnIdle { time.longValue = 3000L }
+            val complete = compose.onNodeWithTag("descenders").captureToImage().toPixelMap()
+            var interior = 0
+            var missed = 0
+            for (y in 0 until dim.height) for (x in 0 until dim.width) {
+                if (dim[x, y].red > 0.45f) {
+                    interior++
+                    if (complete[x, y].green - complete[x, y].red < 0.6f) missed++
+                }
+            }
+            assertTrue("Expected visible glyph interiors", interior > 0)
+            assertEquals("Completed $mode must cover descenders, including wrapped rows", 0, missed)
+        }
+    }
 
     @Test fun fadeHighlightStartsAndGrowsOnlyInTheFirstWord() = checkHighlight(LyricWordHighlightStyles.FADE, 350L)
 

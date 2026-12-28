@@ -64,6 +64,10 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
 
     fun backProgress(): Float? {
         if (departure != null) return 1f
+        return activeBackProgress()
+    }
+
+    fun activeBackProgress(): Float? {
         val gesture = display?.transitionState as? NavigationEventTransitionState.InProgress
         return gesture?.latestEvent?.progress?.coerceIn(0f, 1f)
     }

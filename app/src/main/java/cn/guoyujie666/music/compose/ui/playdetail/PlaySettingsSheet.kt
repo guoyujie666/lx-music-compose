@@ -21,18 +21,27 @@ import kotlin.math.roundToInt
 internal fun PlaySettingsSheet(viewModel: PlayerViewModel, onDismiss: () -> Unit) {
     SettingsBottomSheet(title = t("play_settings"), onDismiss = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            PlaybackGroup(viewModel)
-            LyricDisplayGroup(viewModel)
-            LyricControlsGroup(viewModel)
+            PlaySettingsContent(viewModel)
         }
     }
 }
 
+/** Shared by the player gear sheet and Settings > Playback. */
 @Composable
-private fun PlaybackGroup(viewModel: PlayerViewModel) {
+internal fun PlaySettingsContent(
+    viewModel: PlayerViewModel,
+    playbackTitle: String = t("playback"),
+) {
+    PlaybackGroup(viewModel, playbackTitle)
+    LyricDisplayGroup(viewModel)
+    LyricControlsGroup(viewModel)
+}
+
+@Composable
+private fun PlaybackGroup(viewModel: PlayerViewModel, title: String) {
     val volume by viewModel.volume.collectAsStateWithLifecycle()
     val rate by viewModel.playbackRate.collectAsStateWithLifecycle()
-    SettingsGroup(t("playback")) {
+    SettingsGroup(title) {
         slider(Strings.get("volume"), volume, "${(volume * 100).roundToInt()}%", 0f..1f, onValueChange = viewModel::setVolume)
         slider(Strings.get("playback_rate"), rate, formatPlaybackRate(rate), 0.5f..2f, onValueChange = viewModel::setPlaybackRate)
     }

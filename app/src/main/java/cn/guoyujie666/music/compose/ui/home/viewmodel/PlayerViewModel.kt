@@ -3,6 +3,7 @@ package cn.guoyujie666.music.compose.ui.home.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cn.guoyujie666.music.compose.core.lyric.LyricLine
+import cn.guoyujie666.music.compose.core.model.AppSetting
 import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.PlayInfo
@@ -12,9 +13,10 @@ import cn.guoyujie666.music.compose.core.model.PlayerStatus
 import cn.guoyujie666.music.compose.core.player.PlayerController
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -23,42 +25,37 @@ class PlayerViewModel @Inject constructor(
     private val playerController: PlayerController,
     private val settingsManager: SettingsManager
 ) : ViewModel() {
-    // Play detail UI settings persisted via DataStore
-    private val _lyricFontSize = MutableStateFlow(16)
-    val lyricFontSize = _lyricFontSize.asStateFlow()
-    private val _transFontSize = MutableStateFlow(12)
-    val transFontSize = _transFontSize.asStateFlow()
-    private val _lyricAlign = MutableStateFlow("center")
-    val lyricAlign = _lyricAlign.asStateFlow()
-    private val _lyricSeekEnabled = MutableStateFlow(true)
-    val lyricSeekEnabled = _lyricSeekEnabled.asStateFlow()
-    private val _showWordHighlight = MutableStateFlow(true)
-    val showWordHighlight = _showWordHighlight.asStateFlow()
-    private val _wordHighlightStyle = MutableStateFlow(LyricWordHighlightStyles.FADE)
-    val wordHighlightStyle = _wordHighlightStyle.asStateFlow()
-    private val _showDuetLyric = MutableStateFlow(true)
-    val showDuetLyric = _showDuetLyric.asStateFlow()
+    // Both playback settings entry points observe the same DataStore stream.
+    // Each edit targets a single field against the latest persisted snapshot.
+    private val defaults = AppSetting()
+    private val playSettings = settingsManager.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, defaults)
 
-    init {
-        viewModelScope.launch {
-            val s = settingsManager.getSettings()
-            _lyricFontSize.value = s.lyricFontSize
-            _transFontSize.value = s.transFontSize
-            _lyricAlign.value = s.lyricAlign
-            _lyricSeekEnabled.value = s.lyricSeekEnabled
-            _showWordHighlight.value = s.showWordHighlight
-            _wordHighlightStyle.value = LyricWordHighlightStyles.normalize(s.wordHighlightStyle)
-            _showDuetLyric.value = s.showDuetLyric
-        }
+    private fun <T> setting(initial: T, getter: (AppSetting) -> T) =
+        playSettings.map(getter)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, initial)
+
+    val lyricFontSize = setting(defaults.lyricFontSize) { it.lyricFontSize }
+    val transFontSize = setting(defaults.transFontSize) { it.transFontSize }
+    val lyricAlign = setting(defaults.lyricAlign) { it.lyricAlign }
+    val lyricSeekEnabled = setting(defaults.lyricSeekEnabled) { it.lyricSeekEnabled }
+    val showWordHighlight = setting(defaults.showWordHighlight) { it.showWordHighlight }
+    val wordHighlightStyle = setting(LyricWordHighlightStyles.normalize(defaults.wordHighlightStyle)) {
+        LyricWordHighlightStyles.normalize(it.wordHighlightStyle)
+    }
+    val showDuetLyric = setting(defaults.showDuetLyric) { it.showDuetLyric }
+
+    private fun savePlaySetting(block: AppSetting.() -> AppSetting) {
+        viewModelScope.launch { settingsManager.transformSettings(block) }
     }
 
-    fun setLyricFontSize(v: Int) { _lyricFontSize.value = v; savePlaySettings() }
-    fun setTransFontSize(v: Int) { _transFontSize.value = v; savePlaySettings() }
-    fun setLyricAlign(v: String) { _lyricAlign.value = v; savePlaySettings() }
-    fun setLyricSeekEnabled(v: Boolean) { _lyricSeekEnabled.value = v; savePlaySettings() }
-    fun setShowWordHighlight(v: Boolean) { _showWordHighlight.value = v; savePlaySettings() }
-    fun setWordHighlightStyle(v: String) { _wordHighlightStyle.value = LyricWordHighlightStyles.normalize(v); savePlaySettings() }
-    fun setShowDuetLyric(v: Boolean) { _showDuetLyric.value = v; savePlaySettings() }
+    fun setLyricFontSize(v: Int) = savePlaySetting { copy(lyricFontSize = v.coerceIn(10, 24)) }
+    fun setTransFontSize(v: Int) = savePlaySetting { copy(transFontSize = v.coerceIn(8, 20)) }
+    fun setLyricAlign(v: String) = savePlaySetting { copy(lyricAlign = v.takeIf { it == "left" || it == "right" } ?: "center") }
+    fun setLyricSeekEnabled(v: Boolean) = savePlaySetting { copy(lyricSeekEnabled = v) }
+    fun setShowWordHighlight(v: Boolean) = savePlaySetting { copy(showWordHighlight = v) }
+    fun setWordHighlightStyle(v: String) = savePlaySetting { copy(wordHighlightStyle = LyricWordHighlightStyles.normalize(v)) }
+    fun setShowDuetLyric(v: Boolean) = savePlaySetting { copy(showDuetLyric = v) }
     fun setBluetoothLyric(v: Boolean) {
         playerController.bluetoothLyricEnabled = v
     }
@@ -77,23 +74,6 @@ class PlayerViewModel @Inject constructor(
                     newSong.id
                 )
             }
-        }
-    }
-
-    private fun savePlaySettings() {
-        viewModelScope.launch {
-            val current = settingsManager.getSettings()
-            settingsManager.updateSettings(
-                current.copy(
-                    lyricFontSize = _lyricFontSize.value,
-                    transFontSize = _transFontSize.value,
-                    lyricAlign = _lyricAlign.value,
-                    lyricSeekEnabled = _lyricSeekEnabled.value,
-                    showDuetLyric = _showDuetLyric.value,
-                    showWordHighlight = _showWordHighlight.value,
-                    wordHighlightStyle = _wordHighlightStyle.value
-                )
-            )
         }
     }
 

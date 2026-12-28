@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -124,6 +123,7 @@ fun SearchTab(
                 SearchResults(
                     state = state,
                     current = current?.musicInfo,
+                    playlistColumns = settings.listPlaylistGridColumns,
                     showAlbum = settings.listIsShowAlbumName,
                     showDuration = settings.listIsShowInterval,
                     showSource = settings.listIsShowSource,
@@ -325,6 +325,7 @@ private fun SearchSectionTitle(text: String, hot: Boolean = false) {
 private fun SearchResults(
     state: SearchUiState,
     current: MusicInfo?,
+    playlistColumns: Int,
     showAlbum: Boolean,
     showDuration: Boolean,
     showSource: Boolean,
@@ -367,7 +368,7 @@ private fun SearchResults(
                         }
                     }
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(130.dp), state = grid, modifier = Modifier.fillMaxSize(),
+                        columns = playlistGridCells(playlistColumns), state = grid, modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
                         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {

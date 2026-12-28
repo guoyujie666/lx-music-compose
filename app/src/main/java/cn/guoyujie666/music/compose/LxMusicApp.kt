@@ -39,8 +39,10 @@ fun LxMusicApp(viewModel: MainViewModel, onDarkThemeChanged: (Boolean) -> Unit) 
     val mode by viewModel.appearanceMode.collectAsStateWithLifecycle(initialValue = null)
     val backGestures by viewModel.backGestures.collectAsStateWithLifecycle(initialValue = BackGestureSettings())
     val themeColors by viewModel.themeColors.collectAsStateWithLifecycle(initialValue = null)
+    val fontSize by viewModel.appFontSize.collectAsStateWithLifecycle(initialValue = null)
     val darkTheme = mode?.isDark(systemDark = isSystemInDarkTheme()) ?: return
     val colorSettings = themeColors ?: return
+    val appFontSize = fontSize ?: return
     SideEffect { onDarkThemeChanged(darkTheme) }
 
     val cover = if (uiState.isAppInitialized) {
@@ -52,7 +54,7 @@ fun LxMusicApp(viewModel: MainViewModel, onDarkThemeChanged: (Boolean) -> Unit) 
         rememberPlayerCover(url)
     } else null
     val artwork = if (colorSettings.dynamicBackground) rememberPlayerArtwork(cover?.url) else null
-    LxMusicTheme(darkTheme = darkTheme, colorSettings = colorSettings, artworkSeed = artwork?.seed) {
+    LxMusicTheme(darkTheme = darkTheme, colorSettings = colorSettings, artworkSeed = artwork?.seed, appFontSize = appFontSize) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.surface

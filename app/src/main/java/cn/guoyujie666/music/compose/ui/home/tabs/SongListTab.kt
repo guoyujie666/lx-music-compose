@@ -4,6 +4,7 @@ package cn.guoyujie666.music.compose.ui.home.tabs
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -111,6 +111,7 @@ fun SongListTab(
             key(state.selectedSource, state.selectedTagId) {
                 SongListGrid(
                     state = state,
+                    playlistColumns = settings.listPlaylistGridColumns,
                     filter = { SongListTagFilter(state, onClick = { choosingTag = true }) },
                     onOpen = onSongListClick,
                     onRefresh = viewModel::refresh,
@@ -167,6 +168,7 @@ private fun SongListTagFilter(state: SongListUiState, onClick: () -> Unit) {
 @Composable
 private fun SongListGrid(
     state: SongListUiState,
+    playlistColumns: Int,
     filter: @Composable () -> Unit,
     onOpen: (String, String) -> Unit,
     onRefresh: () -> Unit,
@@ -198,7 +200,7 @@ private fun SongListGrid(
             Box(Modifier.padding(horizontal = 16.dp)) { filter() }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 130.dp),
+                columns = playlistGridCells(playlistColumns),
                 state = gridState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 12.dp + LocalMiniPlayerBottomPadding.current),
@@ -262,29 +264,32 @@ internal fun SongListCardExpressive(data: SongListItem, onClick: () -> Unit, mod
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        Column {
-            Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-                PlaylistArtwork(data.pic, Modifier.matchParentSize())
-                if (data.playCount > 0) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.inverseSurface,
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                    ) {
-                        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(14.dp))
-                            Text(playlistPlayCount(data.playCount), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        BoxWithConstraints {
+            val compact = maxWidth < 130.dp
+            Column {
+                Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
+                    PlaylistArtwork(data.pic, Modifier.matchParentSize())
+                    if (data.playCount > 0) {
+                        Surface(
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(if (compact) 4.dp else 8.dp),
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                        ) {
+                            Row(Modifier.padding(horizontal = if (compact) 4.dp else 8.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(14.dp))
+                                Text(playlistPlayCount(data.playCount), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
-            }
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(data.name, style = MaterialTheme.typography.titleSmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (data.author.isNotBlank()) {
-                    Text(data.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(data.name, style = MaterialTheme.typography.titleSmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (data.author.isNotBlank()) {
+                        Text(data.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }

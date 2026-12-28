@@ -10,6 +10,7 @@ import cn.guoyujie666.music.compose.core.model.PlayerCoverAnimation
 import cn.guoyujie666.music.compose.core.model.AppearanceMode
 import cn.guoyujie666.music.compose.core.model.BackGestureSettings
 import cn.guoyujie666.music.compose.core.model.AppSetting
+import cn.guoyujie666.music.compose.core.model.AppFontSize
 import cn.guoyujie666.music.compose.core.model.ThemeColorSettings
 import cn.guoyujie666.music.compose.core.backup.BackupManager
 import cn.guoyujie666.music.compose.core.player.PlayerController
@@ -146,13 +147,17 @@ class SettingsViewModel @Inject constructor(
     fun update(block: AppSetting.() -> AppSetting) {
         val updated = block(settings.value)
         viewModelScope.launch {
-            settingsManager.updateSettings(updated)
+            settingsManager.transformSettings(block)
         }
         // Propagate settings
         cn.guoyujie666.music.compose.ui.common.globalSourceNameType = updated.sourceNameType
         if (updated.isShowBluetoothLyric != settings.value.isShowBluetoothLyric) {
             playerController.bluetoothLyricEnabled = updated.isShowBluetoothLyric
         }
+    }
+
+    fun updatePlaylistGridColumns(columns: Int) {
+        viewModelScope.launch { settingsManager.updatePlaylistGridColumns(columns) }
     }
 
     fun updatePlaybackCacheSize(sizeMb: String) {
@@ -164,6 +169,10 @@ class SettingsViewModel @Inject constructor(
 
     fun updateAppearanceMode(mode: AppearanceMode) {
         viewModelScope.launch { settingsManager.updateAppearanceMode(mode) }
+    }
+
+    fun updateAppFontSize(size: AppFontSize) {
+        viewModelScope.launch { settingsManager.updateAppFontSize(size) }
     }
 
     fun updateThemeColors(block: ThemeColorSettings.() -> ThemeColorSettings) {

@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -50,7 +51,9 @@ fun AddToPlaylistDialog(
     onDismiss: () -> Unit,
     onAddToList: (listId: String) -> Unit,
     onCreateList: (name: String) -> Unit,
-    excludeListId: String? = null
+    excludeListId: String? = null,
+    alreadyAddedListIds: Set<String> = emptySet(),
+    showSongName: Boolean = false,
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
 
@@ -73,7 +76,19 @@ fun AddToPlaylistDialog(
     ) + userLists).filter { it.id != excludeListId }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(t("add_to_playlist")) },
+        title = {
+            if (showSongName) {
+                androidx.compose.foundation.layout.Column {
+                    Text(t("now_playing_add_to_playlist"))
+                    Text(
+                        song.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else Text(t("add_to_playlist"))
+        },
         text = {
             val rowCount = destinations.size + 1
             LazyColumn(
@@ -81,14 +96,21 @@ fun AddToPlaylistDialog(
                 verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
                 itemsIndexed(destinations, key = { _, list -> list.id }) { index, list ->
+                    val added = list.id in alreadyAddedListIds
                     SegmentedListItem(
-                        onClick = { onAddToList(list.id) },
+                        onClick = { if (!added) onAddToList(list.id) },
+                        enabled = !added,
                         shapes = ListItemDefaults.segmentedShapes(index, rowCount),
                         colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
                         leadingContent = {
                             Icon(if (list.id == "love") Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.QueueMusic, null)
                         },
-                        supportingContent = { Text(t("songs_count", "n" to "${songCounts[list.id] ?: 0}")) },
+                        supportingContent = {
+                            Text(if (added) t("playlist_already_added") else t("songs_count", "n" to "${songCounts[list.id] ?: 0}"))
+                        },
+                        trailingContent = if (added) {
+                            { Icon(Icons.Rounded.Check, contentDescription = null) }
+                        } else null,
                     ) { Text(list.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 }
                 item(key = "create-playlist") {

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.guoyujie666.music.compose.core.model.PlayerCoverAnimation
 import cn.guoyujie666.music.compose.core.model.AppearanceMode
+import cn.guoyujie666.music.compose.core.model.AppFontSize
 import cn.guoyujie666.music.compose.core.model.ThemeColorSettings
 import cn.guoyujie666.music.compose.core.model.ThemeColorSource
 import cn.guoyujie666.music.compose.core.model.ThemeColorSpec
@@ -129,14 +130,21 @@ internal fun ThemeSettings(viewModel: SettingsViewModel) {
     val dynamicColorsDescription = t("theme_dynamic_cover_colors_desc")
     val sharedLabel = t("theme_share_background")
     val sharedDescription = t("theme_share_background_desc")
+    val fontSizeLabel = t("app_font_size")
+    val fontSizes = AppFontSize.entries.map { it to t("app_font_size_${it.storageValue}") }
     SettingsGroup {
-        choice(styleLabel, ThemeColorStyle.entries.map { it to Strings.get("theme_style_${it.name}") }, themeColors.style,
-            leadingIcon = Icons.Rounded.Palette,
-        ) { style -> viewModel.updateThemeColors { copy(style = style) } }
-        choice(specLabel, ThemeColorSpec.entries.map { it to Strings.get("theme_spec_${it.name}") }, themeColors.effectiveSpec,
-            enabled = themeColors.style.supportsSpec2025,
-            leadingIcon = Icons.Rounded.Tune,
-        ) { spec -> viewModel.updateThemeColors { copy(spec = spec) } }
+        choice(fontSizeLabel, fontSizes, settings.appFontSize, onSelect = viewModel::updateAppFontSize)
+    }
+    Column(Modifier.padding(top = 12.dp)) {
+        SettingsGroup {
+            choice(styleLabel, ThemeColorStyle.entries.map { it to Strings.get("theme_style_${it.name}") }, themeColors.style,
+                leadingIcon = Icons.Rounded.Palette,
+            ) { style -> viewModel.updateThemeColors { copy(style = style) } }
+            choice(specLabel, ThemeColorSpec.entries.map { it to Strings.get("theme_spec_${it.name}") }, themeColors.effectiveSpec,
+                enabled = themeColors.style.supportsSpec2025,
+                leadingIcon = Icons.Rounded.Tune,
+            ) { spec -> viewModel.updateThemeColors { copy(spec = spec) } }
+        }
     }
     Column(Modifier.padding(top = 12.dp)) {
         SettingsGroup {

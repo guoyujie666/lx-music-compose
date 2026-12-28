@@ -1439,6 +1439,27 @@ class PlayerControllerTest {
         }
     }
 
+    @Test
+    fun playbackAdjustmentsMergeWithoutOverwritingRecentlyEditedLyrics() = runTest(dispatcher) {
+        createController()
+        coEvery { settings.transformSettings(any()) } coAnswers {
+            val transform = firstArg<AppSetting.() -> AppSetting>()
+            settingsState.value = transform(settingsState.value)
+            mockk(relaxed = true)
+        }
+        controller.setVolume(0.6f)
+        controller.setPlaybackRate(1.25f)
+        // Simulate another settings entry point having committed while writes are queued.
+        settingsState.value = settingsState.value.copy(lyricFontSize = 22, lyricSeekEnabled = true)
+        runCurrent()
+        assertEquals(0.6f, settingsState.value.volume, 0.001f)
+        assertEquals(1.25f, settingsState.value.playbackRate, 0.001f)
+        assertEquals(22, settingsState.value.lyricFontSize)
+        assertTrue(settingsState.value.lyricSeekEnabled)
+        verify { manager.setVolume(0.6f) }
+        verify { manager.setPlaybackSpeed(1.25f) }
+    }
+
     private fun createController(value: AppSetting = AppSetting()) {
         settingsState = MutableStateFlow(value)
         coEvery { settings.getSettings() } coAnswers { settingsState.value }

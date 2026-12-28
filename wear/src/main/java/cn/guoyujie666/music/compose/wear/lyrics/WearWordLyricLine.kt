@@ -10,9 +10,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -66,7 +68,7 @@ internal fun WearWordLyricLine(
                             val from = maxOf(start, result.getLineStart(row))
                             val to = minOf(end, result.getLineEnd(row, visibleEnd = true))
                             if (from >= to) continue
-                            val path = result.getPathForRange(from, to)
+                            val path = result.highlightRowPath(from, to, row)
                             val bounds = path.getBounds()
                             if (bounds.width > 0f) add(WordFragment(path, bounds, result.getBidiRunDirection(from) == ResolvedTextDirection.Rtl))
                         }
@@ -145,4 +147,20 @@ internal fun WearWordLyricLine(
             }
         },
     )
+}
+
+/** Extend the selection clip vertically to the real row cell, never into a
+ * neighbouring wrapped row. Keep exact x geometry (including bidi runs). */
+private fun TextLayoutResult.highlightRowPath(start: Int, end: Int, row: Int): Path {
+    val path = getPathForRange(start, end)
+    val bounds = path.getBounds()
+    if (bounds.isEmpty) return path
+    val top = if (row == 0) 0f else getLineTop(row)
+    val bottom = if (row == lineCount - 1) size.height.toFloat() else getLineBottom(row)
+    if (bottom > top && (bounds.top != top || bounds.bottom != bottom)) {
+        path.translate(Offset(0f, -bounds.top))
+        path.transform(Matrix().apply { scale(1f, (bottom - top) / bounds.height) })
+        path.translate(Offset(0f, top))
+    }
+    return path
 }

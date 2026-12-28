@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.automirrored.rounded.Comment
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Repeat
@@ -37,6 +38,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -69,11 +71,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.guoyujie666.music.compose.R
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.MusicToggleModes
+import cn.guoyujie666.music.compose.ui.common.AddToPlaylistDialog
 import cn.guoyujie666.music.compose.ui.common.AppBarBackButton
 import cn.guoyujie666.music.compose.ui.common.LocalPlayerCover
 import cn.guoyujie666.music.compose.ui.common.MaxPlayerCoverSize
 import cn.guoyujie666.music.compose.ui.common.PlayerCover
 import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
+import cn.guoyujie666.music.compose.ui.home.viewmodel.UserListViewModel
 import cn.guoyujie666.music.compose.ui.i18n.t
 import cn.guoyujie666.music.compose.ui.playdetail.components.LyricView
 import cn.guoyujie666.music.compose.ui.playdetail.components.LocalBackgroundArtwork
@@ -109,7 +113,8 @@ fun PlayDetailScreen(
 
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showSleepTimer by rememberSaveable { mutableStateOf(false) }
-    val unobscured = !showSettings && !showSleepTimer
+    var pendingPlaylistSong by remember { mutableStateOf<MusicInfo?>(null) }
+    val unobscured = !showSettings && !showSleepTimer && pendingPlaylistSong == null
     val pager = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
     val lyricsSelected = pager.settledPage == 1
@@ -190,6 +195,7 @@ fun PlayDetailScreen(
                         // Discard in-progress scrubs when playback changes tracks.
                         track = track,
                         scrubFraction = scrubFraction,
+                        onAddToPlaylist = song?.let { snapshot -> { pendingPlaylistSong = snapshot } },
                         onShowComment = onShowComment,
                         onShowDesktopLyrics = onShowDesktopLyrics,
                         onShowSleepTimer = { showSleepTimer = true },
@@ -211,6 +217,13 @@ fun PlayDetailScreen(
             }
         }
 
+        pendingPlaylistSong?.let { snapshot ->
+            NowPlayingPlaylistDialog(
+                song = snapshot,
+                player = viewModel,
+                onDismiss = { pendingPlaylistSong = null },
+            )
+        }
         if (showSleepTimer) SleepTimerDialog(viewModel, onDismiss = { showSleepTimer = false })
         if (showSettings) PlaySettingsSheet(viewModel = viewModel, onDismiss = { showSettings = false })
     }
@@ -356,6 +369,7 @@ private fun PlayerControls(
     waveMotionEnabled: Boolean,
     track: Triple<String, String, String>?,
     scrubFraction: MutableState<Float?>,
+    onAddToPlaylist: (() -> Unit)?,
     onShowComment: () -> Unit,
     onShowDesktopLyrics: (() -> Unit)?,
     onShowSleepTimer: () -> Unit,
@@ -365,6 +379,12 @@ private fun PlayerControls(
     val progress by viewModel.progress.collectAsStateWithLifecycle()
     val mode by viewModel.playMode.collectAsStateWithLifecycle()
     Column(modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (onAddToPlaylist != null) {
+            AddCurrentToPlaylistButton(
+                onClick = onAddToPlaylist,
+                modifier = Modifier.align(Alignment.End).padding(end = 4.dp),
+            )
+        }
         key(track) {
             PlaybackSeekBar(
                 progress = progress,
@@ -418,4 +438,51 @@ private fun PlaybackModeIcon(mode: String) {
         }
         Icon(icon, label)
     }
+}
+
+/** Keep the saved-song action separate from the temporary queue and transport controls. */
+@Composable
+internal fun AddCurrentToPlaylistButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    FilledTonalButton(onClick = onClick, modifier = modifier) {
+        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null)
+        Text(t("now_playing_add_to_playlist"), modifier = Modifier.padding(start = 6.dp))
+    }
+}
+
+@Composable
+private fun NowPlayingPlaylistDialog(
+    song: MusicInfo,
+    player: PlayerViewModel,
+    onDismiss: () -> Unit,
+    library: UserListViewModel = hiltViewModel(),
+) {
+    val userLists by library.userLists.collectAsStateWithLifecycle()
+    val songsVersion by library.songsVersion.collectAsStateWithLifecycle()
+    val defaultListVersion by player.defaultListVersion.collectAsStateWithLifecycle()
+    // Only read playlist data while the picker is open. Observe versions, never
+    // playback progress; the song snapshot is independent of track changes.
+    val destinations = remember(userLists, songsVersion, defaultListVersion, song.id) {
+        val lists = mapOf(
+            "default" to player.getDefaultList(),
+            "love" to library.getSongs("love"),
+        ) + userLists.associate { it.id to library.getSongs(it.id) }
+        lists.mapValues { (_, songs) -> songs.size } to
+            lists.filterValues { songs -> songs.any { it.id == song.id } }.keys
+    }
+    AddToPlaylistDialog(
+        song = song,
+        userLists = userLists,
+        songCounts = destinations.first,
+        alreadyAddedListIds = destinations.second,
+        showSongName = true,
+        onDismiss = onDismiss,
+        onAddToList = { id ->
+            // The underlying storage methods also de-duplicate by canonical song ID.
+            // Default is the persisted listening list, NOT Play Later.
+            if (id == "default") player.addToDefaultList(listOf(song))
+            else library.addSong(id, song)
+            onDismiss()
+        },
+        onCreateList = { library.createList(it) },
+    )
 }

@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.R
 import cn.guoyujie666.music.compose.core.lyric.LyricLine
 import cn.guoyujie666.music.compose.ui.i18n.t
+import cn.guoyujie666.music.compose.ui.theme.WithSystemTextDensity
 
 @Composable
 fun LyricView(
@@ -93,7 +94,7 @@ fun LyricView(
     seekRevision: Long = 0L,
     playbackSpeedProvider: (() -> Float)? = null,
     diagnosticQualityProvider: (() -> String?)? = null,
-) {
+) = WithSystemTextDensity {
     val scrubbing = scrubTimeMs != null || holdPlayback
     // The player remains the source of truth. A word-timed drag holds this clock until release.
     // A quick tap may never compose the dragging state. Drop any old preview and
@@ -217,7 +218,7 @@ fun LyricView(
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(t("no_lyrics"), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        return
+        return@WithSystemTextDensity
     }
 
     // Reuse the blur effects across lyric rows.

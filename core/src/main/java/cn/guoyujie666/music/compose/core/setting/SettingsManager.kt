@@ -13,6 +13,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import cn.guoyujie666.music.compose.core.R
 import cn.guoyujie666.music.compose.core.model.PlayerCoverAnimation
 import cn.guoyujie666.music.compose.core.model.AppSetting
+import cn.guoyujie666.music.compose.core.model.AppFontSize
 import cn.guoyujie666.music.compose.core.model.AppearanceMode
 import cn.guoyujie666.music.compose.core.model.BackGestureSettings
 import cn.guoyujie666.music.compose.core.model.KnownQualities
@@ -52,6 +53,7 @@ class SettingsManager @Inject constructor(
     companion object {
         // Preference keys matching the original flat dotted keys
         private val KEY_VERSION = stringPreferencesKey("version")
+        private val KEY_APP_FONT_SIZE = stringPreferencesKey(AppFontSize.SETTING_KEY)
         private val KEY_THEME_SOURCE = stringPreferencesKey("appearance.colors.source")
         private val KEY_THEME_STYLE = stringPreferencesKey("appearance.colors.style")
         private val KEY_THEME_SPEC = stringPreferencesKey("appearance.colors.spec")
@@ -137,6 +139,7 @@ class SettingsManager @Inject constructor(
         private val KEY_SAVED_PLAY_INFO = stringPreferencesKey("player.savedPlayInfo")
 
         // List
+        private val KEY_PLAYLIST_GRID_COLUMNS = intPreferencesKey("list.playlistGridColumns")
         private val KEY_LIST_IS_CLICK_PLAY = booleanPreferencesKey("list.isClickPlayList")
         private val KEY_LIST_IS_SHOW_SOURCE = booleanPreferencesKey("list.isShowSource")
         private val KEY_LIST_IS_SHOW_ALBUM_NAME = booleanPreferencesKey("list.isShowAlbumName")
@@ -173,6 +176,10 @@ class SettingsManager @Inject constructor(
         .map(::readBackGestures)
         .distinctUntilChanged()
 
+    val appFontSizeFlow: Flow<AppFontSize> = context.dataStore.data
+        .map { AppFontSize.fromStorage(it[KEY_APP_FONT_SIZE]) }
+        .distinctUntilChanged()
+
     val themeColorsFlow: Flow<ThemeColorSettings> = context.dataStore.data
         .map(::readThemeColors)
         .distinctUntilChanged()
@@ -197,6 +204,7 @@ class SettingsManager @Inject constructor(
         AppSetting(
             version = prefs[KEY_VERSION] ?: "2.0.0",
             appearanceMode = readAppearanceMode(prefs),
+            appFontSize = AppFontSize.fromStorage(prefs[KEY_APP_FONT_SIZE]),
             playerCoverAnimation = PlayerCoverAnimation.entries.firstOrNull {
                 it.name == prefs[KEY_PLAYER_COVER_ANIMATION]
             } ?: PlayerCoverAnimation.Zoom,
@@ -271,6 +279,7 @@ class SettingsManager @Inject constructor(
 
             listIsClickPlayList = prefs[KEY_LIST_IS_CLICK_PLAY] ?: false,
             listIsShowSource = prefs[KEY_LIST_IS_SHOW_SOURCE] ?: false,
+            listPlaylistGridColumns = normalizePlaylistGridColumns(prefs[KEY_PLAYLIST_GRID_COLUMNS]),
             listIsShowAlbumName = prefs[KEY_LIST_IS_SHOW_ALBUM_NAME] ?: false,
             listIsShowInterval = prefs[KEY_LIST_IS_SHOW_INTERVAL] ?: false,
             listIsSaveScrollLocation = prefs[KEY_LIST_IS_SAVE_SCROLL] ?: false,
@@ -296,6 +305,10 @@ class SettingsManager @Inject constructor(
 
     suspend fun updateAppearanceMode(mode: AppearanceMode) {
         context.dataStore.edit { it[APPEARANCE_MODE_KEY] = mode.storageValue }
+    }
+
+    suspend fun updateAppFontSize(size: AppFontSize) {
+        context.dataStore.edit { it[KEY_APP_FONT_SIZE] = size.storageValue }
     }
 
     suspend fun updateThemeColors(block: ThemeColorSettings.() -> ThemeColorSettings) {
@@ -347,8 +360,19 @@ class SettingsManager @Inject constructor(
         writeSettings(prefs, update)
     }
 
+    /** Merge a field change against the current persisted value under the DataStore edit lock. */
+    suspend fun transformSettings(block: AppSetting.() -> AppSetting) = context.dataStore.edit { prefs ->
+        writeSettings(prefs, readSettings(prefs).block())
+    }
+
+    suspend fun updatePlaylistGridColumns(columns: Int) = context.dataStore.edit { prefs ->
+        prefs[KEY_PLAYLIST_GRID_COLUMNS] = normalizePlaylistGridColumns(columns)
+    }
+
     suspend fun restoreSettings(update: AppSetting) = context.dataStore.edit { prefs ->
+        prefs[KEY_PLAYLIST_GRID_COLUMNS] = normalizePlaylistGridColumns(update.listPlaylistGridColumns)
         prefs[APPEARANCE_MODE_KEY] = update.appearanceMode.storageValue
+        prefs[KEY_APP_FONT_SIZE] = update.appFontSize.storageValue
         prefs[KEY_PLAYER_COVER_ANIMATION] = update.playerCoverAnimation.name
         writeBackGestures(prefs, update.backGestures)
         writeThemeColors(prefs, update.themeColors)

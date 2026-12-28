@@ -34,6 +34,9 @@ data class AppSetting(
     @SerialName(AppearanceMode.SETTING_KEY)
     val appearanceMode: AppearanceMode = AppearanceMode.System,
 
+    @SerialName(AppFontSize.SETTING_KEY)
+    val appFontSize: AppFontSize = AppFontSize.System,
+
     @SerialName(ThemeColorSettings.SETTING_KEY)
     val themeColors: ThemeColorSettings = ThemeColorSettings(),
 
@@ -241,6 +244,9 @@ data class AppSetting(
     val searchSource: String = "all",  // persisted search source across tabs
 
     // === List ===
+    @SerialName("list.playlistGridColumns")
+    val listPlaylistGridColumns: Int = 0, // 0: adaptive, 2/3: preferred fixed columns
+
     @SerialName("list.isClickPlayList")
     val listIsClickPlayList: Boolean = false,
 

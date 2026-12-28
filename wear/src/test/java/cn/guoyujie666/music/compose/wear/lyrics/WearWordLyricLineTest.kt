@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -30,6 +31,37 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class WearWordLyricLineTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun completedSweepAndFadeCoverAllDescendersAcrossRows() {
+        val clock = mutableLongStateOf(0L)
+        val style = mutableStateOf(LyricWordHighlightStyles.SWEEP)
+        val words = listOf(LyricWord("gyp ", 100L, 800L), LyricWord("jq ", 1000L, 800L),
+            LyricWord("gyp jq", 1900L, 900L))
+        val line = LyricLine(0L, words.joinToString("") { it.text }, words = words)
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.width(110.dp).background(Color.Black).testTag("descenders")) {
+                    WearWordLyricLine(line, clock, WearLyricFontSize.Large, Color.Gray, Color.Green, style.value)
+                }
+            }
+        }
+        for (mode in listOf(LyricWordHighlightStyles.SWEEP, LyricWordHighlightStyles.FADE)) {
+            compose.runOnIdle { style.value = mode; clock.longValue = 0L }
+            val dim = compose.onNodeWithTag("descenders").captureToImage().toPixelMap()
+            compose.runOnIdle { clock.longValue = 3000L }
+            val complete = compose.onNodeWithTag("descenders").captureToImage().toPixelMap()
+            var interior = 0
+            var missed = 0
+            for (y in 0 until dim.height) for (x in 0 until dim.width) {
+                if (dim[x, y].red > 0.45f) {
+                    interior++
+                    if (complete[x, y].green - complete[x, y].red < 0.6f) missed++
+                }
+            }
+            assertTrue("Expected visible glyph interiors", interior > 0)
+            assertEquals("Completed $mode must cover descenders, including wrapped rows", 0, missed)
+        }
+    }
 
     @Test fun softEdgeBlendsColorsAndDoesNotDimCompletedWords() {
         val clock = mutableLongStateOf(0L)

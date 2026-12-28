@@ -177,7 +177,7 @@ class PlayerController @Inject constructor(
     fun cyclePlayMode() {
         _togglePlayMethod.value = MusicToggleModes.next(_togglePlayMethod.value)
         scope.launch {
-            settingsManager.updateSettings(settingsManager.getSettings().copy(togglePlayMethod = _togglePlayMethod.value))
+            settingsManager.transformSettings { copy(togglePlayMethod = _togglePlayMethod.value) }
         }
     }
     private var isSavePlayTime: Boolean = false
@@ -789,7 +789,7 @@ class PlayerController @Inject constructor(
         _volume.value = clamped
         exoPlayerManager.setVolume(clamped)
         scope.launch {
-            settingsManager.updateSettings(settingsManager.getSettings().copy(volume = clamped))
+            settingsManager.transformSettings { copy(volume = clamped) }
         }
     }
 
@@ -798,7 +798,7 @@ class PlayerController @Inject constructor(
         _playbackRate.value = clamped
         exoPlayerManager.setPlaybackSpeed(clamped)
         scope.launch {
-            settingsManager.updateSettings(settingsManager.getSettings().copy(playbackRate = clamped))
+            settingsManager.transformSettings { copy(playbackRate = clamped) }
         }
     }
 

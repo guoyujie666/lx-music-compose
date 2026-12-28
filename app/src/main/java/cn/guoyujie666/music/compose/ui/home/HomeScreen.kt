@@ -12,18 +12,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -50,6 +45,7 @@ import androidx.compose.material3.WideNavigationRailItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,11 +53,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -94,7 +90,7 @@ internal val LocalMiniPlayerBottomPadding = staticCompositionLocalOf { 0.dp }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun HomeScreen(navigator: Navigator, onOpenPlayer: (useFlip: Boolean) -> Unit) {
+fun HomeScreen(navigator: Navigator, onDockMeasured: (widthPx: Int, bottom: Dp) -> Unit) {
     val player: PlayerViewModel = hiltViewModel()
     val preferences: SettingsViewModel = hiltViewModel()
     val settings by preferences.settings.collectAsStateWithLifecycle()
@@ -134,6 +130,7 @@ fun HomeScreen(navigator: Navigator, onOpenPlayer: (useFlip: Boolean) -> Unit) {
     }
     val openList: (String, String) -> Unit = { id, source -> navigator.push(SonglistDetailRoute(id, source)) }
 
+    var contentWidth by remember { mutableIntStateOf(0) }
     Row(Modifier.fillMaxSize()) {
         if (isWide) {
             val railState = rememberWideNavigationRailState()
@@ -167,15 +164,17 @@ fun HomeScreen(navigator: Navigator, onOpenPlayer: (useFlip: Boolean) -> Unit) {
             }
         }
         Scaffold(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).onSizeChanged { contentWidth = it.width },
             containerColor = pageSurfaceColor(),
             contentColor = MaterialTheme.colorScheme.onSurface,
             bottomBar = {
                 if (!isWide && !hideDock) HomeNavigationBar(labels, selectedTab, onSelect = { requestedTab = it })
             },
         ) { padding ->
-            var playerHeight by remember { mutableIntStateOf(0) }
-            val playerPadding = if (hideDock) 0.dp else with(LocalDensity.current) { playerHeight.toDp() }
+            val dockBottom = padding.calculateBottomPadding()
+            SideEffect { if (contentWidth > 0 && !hideDock) onDockMeasured(contentWidth, dockBottom) }
+            val safeBottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
+            val playerPadding = if (hideDock) 0.dp else LocalMiniPlayerBottomPadding.current + (safeBottom - dockBottom).coerceAtLeast(0.dp)
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 CompositionLocalProvider(LocalMiniPlayerBottomPadding provides playerPadding) {
                     HorizontalPager(
@@ -203,16 +202,6 @@ fun HomeScreen(navigator: Navigator, onOpenPlayer: (useFlip: Boolean) -> Unit) {
                             }
                         }
                     }
-                }
-                if (!hideDock) {
-                    HomeMiniPlayer(
-                        player = player,
-                        allowSeek = settings.allowProgressBarSeek,
-                        onOpenPlayer = { onOpenPlayer(settings.playerCoverAnimation.useFlip()) },
-                        modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { playerHeight = it.height }
-                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal))
-                            .padding(horizontal = 12.dp, vertical = 6.dp).widthIn(max = 640.dp),
-                    )
                 }
             }
         }
@@ -257,7 +246,7 @@ private fun HomeTabLabel(label: String) {
 }
 
 @Composable
-private fun HomeMiniPlayer(player: PlayerViewModel, allowSeek: Boolean, onOpenPlayer: () -> Unit, modifier: Modifier) {
+internal fun HomeMiniPlayer(player: PlayerViewModel, allowSeek: Boolean, onOpenPlayer: () -> Unit, modifier: Modifier, interactive: Boolean = true) {
     val current by player.currentMusicInfo.collectAsStateWithLifecycle()
     val isPlaying by player.isPlaying.collectAsStateWithLifecycle()
     val progress by player.progress.collectAsStateWithLifecycle()
@@ -271,16 +260,16 @@ private fun HomeMiniPlayer(player: PlayerViewModel, allowSeek: Boolean, onOpenPl
             isPlaying = isPlaying,
             lyricLines = lyricLines,
             positionProvider = player::lyricPlaybackPosition,
-            allowSeek = allowSeek,
-            onPlayPause = player::togglePlay,
-            onNext = player::playNext,
+            allowSeek = allowSeek && interactive,
+            onPlayPause = { if (interactive) player.togglePlay() },
+            onNext = { if (interactive) player.playNext() },
             onSeek = { position ->
                 val playing = player.currentMusicInfo.value?.musicInfo
-                if (playing != null && track == Triple(playing.source, playing.id, playing.meta.songId)) {
+                if (interactive && playing != null && track == Triple(playing.source, playing.id, playing.meta.songId)) {
                     player.seekTo(position)
                 }
             },
-            onOpen = onOpenPlayer,
+            onOpen = { if (interactive) onOpenPlayer() },
             modifier = modifier,
         )
     }

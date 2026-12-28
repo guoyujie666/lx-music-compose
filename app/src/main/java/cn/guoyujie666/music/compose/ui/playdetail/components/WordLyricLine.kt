@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.core.lyric.LyricHighlightTiming
 import cn.guoyujie666.music.compose.core.lyric.LyricLine
@@ -53,10 +55,18 @@ internal fun WordLyricLine(
 ) {
     val words = line.words.orEmpty()
     val text = remember(words) { words.joinToString("") { it.text } }
+    // The inherited Material line height is a fixed 24sp, but playback can
+    // enlarge the lyric to 28.8sp. Never compress the font's vertical cell.
+    val baseStyle = LocalTextStyle.current
+    val minimumLineHeight = fontSize * 1.3f
+    val lineHeight = baseStyle.lineHeight.takeIf {
+        it.type == TextUnitType.Sp && it.value >= minimumLineHeight.value
+    } ?: minimumLineHeight
     if (!isActive || words.isEmpty()) {
         Text(
             text = text.ifEmpty { line.text },
             fontSize = fontSize,
+            lineHeight = lineHeight,
             fontWeight = FontWeight.Normal,
             color = if (isPast) activeColor else dimColor,
             textAlign = textAlign,
@@ -71,6 +81,7 @@ internal fun WordLyricLine(
     Text(
         text = text,
         fontSize = fontSize,
+        lineHeight = lineHeight,
         fontWeight = fontWeight,
         color = dimColor,
         style = LocalTextStyle.current.copy(shadow = Shadow.None),
@@ -224,7 +235,7 @@ private fun prepareHighlights(
                     val fragmentStart = maxOf(start, layout.getLineStart(lineIndex))
                     val fragmentEnd = minOf(end, layout.getLineEnd(lineIndex, visibleEnd = true))
                     if (fragmentStart >= fragmentEnd) continue
-                    val path = layout.getPathForRange(fragmentStart, fragmentEnd)
+                    val path = layout.highlightRowPath(fragmentStart, fragmentEnd, lineIndex)
                     val bounds = path.getBounds()
                     if (bounds.width > 0f && bounds.height > 0f) {
                         add(HighlightFragment(path, bounds, layout.getBidiRunDirection(fragmentStart) == ResolvedTextDirection.Rtl))
@@ -243,11 +254,32 @@ private fun prepareHighlights(
                     fadeDuration = LyricHighlightTiming.fadeDurationBeforeLineBoundary(
                         word.startTime, word.duration, lineStartMs, nextLineStartMs,
                     ),
-                    path = layout.getPathForRange(start, end),
+                    path = Path().apply { fragments.forEach { addPath(it.path) } },
                     fragments = fragments,
                     width = fragments.sumOf { it.bounds.width.toDouble() }.toFloat()
                 )
             )
         }
     }
+}
+
+/** Selection paths describe caret/selection geometry, not the full ink height.
+ * Keep their exact horizontal and bidi geometry, but cover the complete text
+ * layout cell in Y. Expanding only inside the current row avoids colouring the
+ * next wrapped row's glyphs; first/last rows also include layout padding.
+ */
+private fun TextLayoutResult.highlightRowPath(start: Int, end: Int, row: Int): Path {
+    val path = getPathForRange(start, end)
+    val bounds = path.getBounds()
+    if (bounds.isEmpty) return path
+    val top = if (row == 0) 0f else getLineTop(row)
+    val bottom = if (row == lineCount - 1) size.height.toFloat() else getLineBottom(row)
+    if (bottom <= top) return path
+    // Scale around selection top, then shift to the row top. X never changes.
+    if (bounds.top != top || bounds.bottom != bottom) {
+        path.translate(Offset(0f, -bounds.top))
+        path.transform(Matrix().apply { scale(1f, (bottom - top) / bounds.height) })
+        path.translate(Offset(0f, top))
+    }
+    return path
 }

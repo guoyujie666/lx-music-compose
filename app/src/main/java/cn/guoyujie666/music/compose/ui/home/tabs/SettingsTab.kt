@@ -84,8 +84,9 @@ import cn.guoyujie666.music.compose.R
 import cn.guoyujie666.music.compose.ui.desktoplyric.DesktopLyricRuntime
 import cn.guoyujie666.music.compose.ui.desktoplyric.DesktopLyricStage
 import cn.guoyujie666.music.compose.ui.desktoplyric.DesktopLyricStatus
-import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
 import cn.guoyujie666.music.compose.ui.home.viewmodel.SettingsViewModel
+import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
+import cn.guoyujie666.music.compose.ui.playdetail.PlaySettingsContent
 import cn.guoyujie666.music.compose.ui.i18n.t
 import cn.guoyujie666.music.compose.ui.navigation.LocalNavigator
 import cn.guoyujie666.music.compose.ui.navigation.Navigator
@@ -104,7 +105,7 @@ private data class SettingsEntry(
 private val settingsGroups = listOf(
     "常规" to listOf(
         SettingsEntry("basic", "基本设置", Icons.Rounded.Tune),
-        SettingsEntry("theme", "主题设置", Icons.Rounded.Palette),
+        SettingsEntry("theme", "外观和主题", Icons.Rounded.Palette),
         SettingsEntry("player", "播放设置", Icons.Rounded.MusicNote),
         SettingsEntry("desktopLyric", "桌面歌词", Icons.Rounded.Lyrics),
     ),
@@ -209,7 +210,7 @@ private val qualityChoices = listOf("128k", "192k", "320k", "flac", "flac24bit")
 private val cacheChoices = listOf("0" to "关闭") + listOf("100", "200", "500", "1000", "2000").map { it to "$it MB" }
 
 @Composable
-private fun PlayerSettings(viewModel: SettingsViewModel) {
+private fun PlayerSettings(viewModel: SettingsViewModel, playerViewModel: PlayerViewModel = hiltViewModel()) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val playbackCacheUsage by viewModel.playbackCacheSizeStr.collectAsStateWithLifecycle()
     LaunchedEffect(viewModel) {
@@ -239,6 +240,7 @@ private fun PlayerSettings(viewModel: SettingsViewModel) {
         toggle("自动清空已播放列表", checked = settings.isAutoCleanPlayedList) { viewModel.update { copy(isAutoCleanPlayedList = it) } }
         toggle("蓝牙歌词", "蓝牙设备上显示当前歌词", settings.isShowBluetoothLyric) { viewModel.update { copy(isShowBluetoothLyric = it) } }
     }
+    PlaySettingsContent(playerViewModel, playbackTitle = t("playback_adjustments"))
 }
 
 @Composable
@@ -382,6 +384,10 @@ private fun ListSettings(viewModel: SettingsViewModel) {
         toggle("显示歌曲专辑名", checked = settings.listIsShowAlbumName) { viewModel.update { copy(listIsShowAlbumName = it) } }
         toggle("显示歌曲时长", checked = settings.listIsShowInterval) { viewModel.update { copy(listIsShowInterval = it) } }
         toggle("保存滚动位置", checked = settings.listIsSaveScrollLocation) { viewModel.update { copy(listIsSaveScrollLocation = it) } }
+    }
+    SettingsGroup("歌单") {
+        choice("歌单每行数量", listOf(0 to "自适应", 2 to "两个", 3 to "三个"),
+            settings.listPlaylistGridColumns, onSelect = viewModel::updatePlaylistGridColumns)
     }
     SettingsGroup("添加歌曲") {
         choice("位置", listLocationChoices, settings.listAddMusicLocationType) {

@@ -70,6 +70,7 @@ import cn.guoyujie666.music.compose.ui.common.ExpressivePullToRefreshBox
 import cn.guoyujie666.music.compose.ui.common.OnlineSongRow
 import cn.guoyujie666.music.compose.ui.common.PlaylistArtwork
 import cn.guoyujie666.music.compose.ui.common.playlistPlayCount
+import cn.guoyujie666.music.compose.ui.home.LocalMiniPlayerBottomPadding
 import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
 import cn.guoyujie666.music.compose.ui.home.viewmodel.SettingsViewModel
 import cn.guoyujie666.music.compose.ui.home.viewmodel.UserListViewModel
@@ -225,7 +226,7 @@ private fun SongListDetailContent(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomInset + 16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomInset + 16.dp + LocalMiniPlayerBottomPadding.current),
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
             val showHeader = state.name.isNotBlank() || state.songs.isNotEmpty() ||

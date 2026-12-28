@@ -7,10 +7,21 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.guoyujie666.music.compose.ui.home.LocalMiniPlayerBottomPadding
+import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
+import cn.guoyujie666.music.compose.ui.home.viewmodel.SettingsViewModel
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +76,11 @@ fun AppNavigation(backGestures: BackGestureSettings) {
     val backStack = rememberNavBackStack(HomeRoute)
     val navigator = remember(backStack) { Navigator(backStack) }
     val sharedBackground = LocalThemeColors.current.usesSharedBackground
+    val dock = remember { MiniDockMeasurements() }
+    val player: PlayerViewModel = hiltViewModel()
+    val preferences: SettingsViewModel = hiltViewModel()
+    val settings by preferences.settings.collectAsStateWithLifecycle()
+    val hideDock = settings.autoHidePlayBar && WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     // Keep the outgoing player's selection available until the pop transition finishes.
     val flipCover = rememberSaveable { mutableStateOf(false) }
@@ -86,12 +102,7 @@ fun AppNavigation(backGestures: BackGestureSettings) {
                 // Keep the keys used by Navigation3 1.1 when restoring saved page state.
                 entry<HomeRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(PLAYER_TRANSITION_ROLE to PlayerTransitionRoute.HOME)) {
                     ArtworkPage {
-                        HomeScreen(navigator = navigator, onOpenPlayer = { useFlip ->
-                            // Keep the same choice through recomposition, back previews and pop.
-                            flipCover.value = useFlip
-                            coverSettled.value = true
-                            navigator.push(PlayDetailRoute(fromMiniPlayer = true))
-                        })
+                        HomeScreen(navigator = navigator, onDockMeasured = dock::measureHome)
                     }
                 }
 
@@ -110,16 +121,24 @@ fun AppNavigation(backGestures: BackGestureSettings) {
                     )
                 }
 
-                entry<SonglistDetailRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true)) { key ->
+                entry<SonglistDetailRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true, PLAYER_TRANSITION_ROLE to PlayerTransitionRoute.MINI_DETAIL)) { key ->
                     ArtworkPage { SonglistDetailScreen(listId = key.listId, source = key.source, onBack = onBack) }
                 }
 
                 entry<CommentRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true)) {
-                    ArtworkPage { CommentScreen(onBack = onBack) }
+                    ArtworkPage {
+                        CompositionLocalProvider(LocalMiniPlayerBottomPadding provides 0.dp) {
+                            CommentScreen(onBack = onBack)
+                        }
+                    }
                 }
 
                 entry<SettingsDetailRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true)) { key ->
-                    ArtworkPage { SettingsCategoryDetail(category = key.category, onBack = onBack) }
+                    ArtworkPage {
+                        CompositionLocalProvider(LocalMiniPlayerBottomPadding provides 0.dp) {
+                            SettingsCategoryDetail(category = key.category, onBack = onBack)
+                        }
+                    }
                 }
             }
         )
@@ -154,40 +173,58 @@ fun AppNavigation(backGestures: BackGestureSettings) {
                 route = navigator.current(),
             ),
         ) {
-            NavDisplay(
-                sceneState = sceneState,
-                navigationEventState = displayState,
-                modifier = Modifier.fillMaxSize(),
-                transitionEffects = NavDisplayTransitionEffects(
-                    dimAmount = 0f,
-                    blockInputDuringTransition = true
-                ),
-                predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
-                popTransitionSpec = {
-                    val from = initialState.playerTransitionRole()
-                    val to = targetState.playerTransitionRole()
-                    val leavingSlidePage = initialState.entries.lastOrNull()?.metadata?.get(MIUIX_PAGE_SLIDE) == true
-                    when {
-                        sharedBackground -> EnterTransition.None togetherWith ExitTransition.None
-                        usesPlayerCoverTransition(from, to, initialState.playerFromMini(), coverSettled.value) ->
-                            playerCoverSceneTransform(opening = false)
-                        to == PlayerTransitionRoute.HOME -> EnterTransition.None togetherWith ExitTransition.None
-                        leavingSlidePage -> defaultPopTransitionSpec<NavKey>().invoke(this)
-                        else -> with(predictiveBackHandler) { onPopTransitionSpec() }
-                    }
-                },
-                transitionSpec = {
-                    if (sharedBackground) slidePages(direction = -1, shared = true)
-                    else if (usesPlayerCoverTransition(
-                            initialState.playerTransitionRole(), targetState.playerTransitionRole(),
-                            targetState.playerFromMini(), coverSettled.value
-                        )
-                    ) playerCoverSceneTransform(opening = true)
-                    else if (targetState.entries.lastOrNull()?.metadata?.get(MIUIX_PAGE_SLIDE) == true)
-                        defaultTransitionSpec<NavKey>().invoke(this)
-                    else with(predictiveBackHandler) { onTransitionSpec() }
+            Box(Modifier.fillMaxSize()) {
+                CompositionLocalProvider(LocalMiniPlayerBottomPadding provides if (hideDock) 0.dp else dock.height) {
+                    NavDisplay(
+                        sceneState = sceneState,
+                        navigationEventState = displayState,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionEffects = NavDisplayTransitionEffects(
+                            dimAmount = 0f,
+                            blockInputDuringTransition = true
+                        ),
+                        predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+                        popTransitionSpec = {
+                            val from = initialState.playerTransitionRole()
+                            val to = targetState.playerTransitionRole()
+                            val leavingSlidePage = initialState.entries.lastOrNull()?.metadata?.get(MIUIX_PAGE_SLIDE) == true
+                            when {
+                                sharedBackground -> EnterTransition.None togetherWith ExitTransition.None
+                                usesPlayerCoverTransition(from, to, initialState.playerFromMini(), coverSettled.value) ->
+                                    playerCoverSceneTransform(opening = false)
+                                to == PlayerTransitionRoute.HOME -> EnterTransition.None togetherWith ExitTransition.None
+                                leavingSlidePage -> defaultPopTransitionSpec<NavKey>().invoke(this)
+                                else -> with(predictiveBackHandler) { onPopTransitionSpec() }
+                            }
+                        },
+                        transitionSpec = {
+                            if (sharedBackground) slidePages(direction = -1, shared = true)
+                            else if (usesPlayerCoverTransition(
+                                    initialState.playerTransitionRole(), targetState.playerTransitionRole(),
+                                    targetState.playerFromMini(), coverSettled.value
+                                )
+                            ) playerCoverSceneTransform(opening = true)
+                            else if (targetState.entries.lastOrNull()?.metadata?.get(MIUIX_PAGE_SLIDE) == true)
+                                defaultTransitionSpec<NavKey>().invoke(this)
+                            else with(predictiveBackHandler) { onTransitionSpec() }
+                        }
+                    )
                 }
-            )
+                NavigationMiniDock(
+                    route = navigator.current(),
+                    previousRoute = backStack.getOrNull(backStack.lastIndex - 1),
+                    measurements = dock,
+                    player = player,
+                    hidden = hideDock,
+                    allowSeek = settings.allowProgressBarSeek,
+                    backProgress = motion::activeBackProgress,
+                    onOpen = {
+                        flipCover.value = settings.playerCoverAnimation.useFlip()
+                        coverSettled.value = true
+                        navigator.push(PlayDetailRoute(fromMiniPlayer = true))
+                    },
+                )
+            }
         }
     }
 }

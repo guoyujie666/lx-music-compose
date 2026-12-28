@@ -42,13 +42,13 @@ import cn.guoyujie666.music.compose.ui.common.LocalPlayerCover
 import cn.guoyujie666.music.compose.ui.common.MaxPlayerCoverSize
 import cn.guoyujie666.music.compose.ui.common.PlayerCoverContent
 
-internal enum class PlayerTransitionRoute { OTHER, HOME, PLAYER }
+internal enum class PlayerTransitionRoute { OTHER, HOME, MINI_DETAIL, PLAYER }
 
 internal fun usesPlayerCoverTransition(
     from: PlayerTransitionRoute, to: PlayerTransitionRoute, fromMiniPlayer: Boolean, coverSettled: Boolean
 ): Boolean = fromMiniPlayer && when {
-    from == PlayerTransitionRoute.HOME && to == PlayerTransitionRoute.PLAYER -> true
-    from == PlayerTransitionRoute.PLAYER && to == PlayerTransitionRoute.HOME -> coverSettled
+    (from == PlayerTransitionRoute.HOME || from == PlayerTransitionRoute.MINI_DETAIL) && to == PlayerTransitionRoute.PLAYER -> true
+    from == PlayerTransitionRoute.PLAYER && (to == PlayerTransitionRoute.HOME || to == PlayerTransitionRoute.MINI_DETAIL) -> coverSettled
     else -> false
 }
 
