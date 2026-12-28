@@ -509,6 +509,21 @@ class PlayerControllerTest {
     }
 
     @Test
+    fun lyricClockUsesAppliedSpeedAndFreezesDuringRealBuffering() = regression {
+        createController(AppSetting(playbackRate = 1.5f))
+        controller.playInList("main", listOf(a, b), 0)
+        runCurrent()
+        every { manager.actualPlaybackSpeed } returns 1f
+        every { manager.isPlaying } returns true
+        assertEquals(1f, controller.lyricPlaybackSpeed(), 0f)
+        every { manager.actualPlaybackSpeed } returns 1.25f
+        assertEquals(1.25f, controller.lyricPlaybackSpeed(), 0f)
+        every { manager.isPlaying } returns false
+        assertTrue(controller.isPlaying.value) // Play intent stays on while buffering.
+        assertEquals(0f, controller.lyricPlaybackSpeed(), 0f)
+    }
+
+    @Test
     fun pausedSeekAndDecoderAdjustmentResetLyricsEvenBetweenProgressTicks() = regression {
         createController()
         controller.playInList("main", listOf(a, b), 0)
@@ -767,7 +782,88 @@ class PlayerControllerTest {
         runCurrent()
         assertEquals(listOf("A"), loads.map { it.title })
         assertTrue(loads.single().autoPlay)
-        verify(exactly = 1) { manager.endPreparingPlayback(loads.single().requestId) }
+        // Successful URL resolution transfers ownership to ExoPlayer; controller must
+        // not release its preparation state before decoder BUFFERING/READY.
+        verify(exactly = 0) { manager.endPreparingPlayback(loads.single().requestId) }
+    }
+
+    @Test
+    fun completionHoldsPreparationBeforePostingTheNextTrackLookup() = regression {
+        createController()
+        controller.playInList("main", listOf(a, b), 0)
+        runCurrent()
+        val request = loads.single().requestId
+        val nextUrl = urlGate()
+        coEvery { source.getMusicUrl(b, any()) } coAnswers { nextUrl.await() }
+        completion!!.invoke(request)
+        // The main coroutine has not yet run; preparation already covers STATE_ENDED.
+        verify(exactly = 2) { manager.beginPreparingPlayback(request) }
+        assertCurrent(a)
+        runCurrent()
+        assertCurrent(b)
+        assertEquals(1, loads.size)
+        nextUrl.complete(Result.success("https://audio.test/B"))
+        runCurrent()
+        assertEquals(listOf("A", "B"), loads.map { it.title })
+        assertNotEquals(request, loads.last().requestId)
+        verify(exactly = 0) { manager.endPreparingPlayback(request) }
+    }
+
+    @Test
+    fun timerExpiringBetweenCompletionAndQueuedNavigationCancelsPreparation() = regression {
+        createController()
+        controller.playInList("main", listOf(a, b), 0)
+        runCurrent()
+        val request = loads.single().requestId
+        assertTrue(controller.startSleepTimer(1, finishCurrentTrack = true))
+        runCurrent()
+        completion!!.invoke(request)
+        verify(exactly = 2) { manager.beginPreparingPlayback(request) }
+        // Completion was eligible when posted, but the monotonic deadline may
+        // expire before the main dispatcher executes queue navigation.
+        elapsedRealtimeOffset = 60_001L
+        runCurrent()
+        assertCurrent(a)
+        assertFalse(controller.isPlaying.value)
+        assertEquals(SleepTimerState.Off, controller.sleepTimer.value)
+        verify(exactly = 1) { manager.cancelPreparingPlayback() }
+        assertEquals(1, loads.size)
+    }
+
+    @Test
+    fun staleQueuedCompletionDoesNotAdvanceAfterUserPauseAndReplay() = regression {
+        createController()
+        controller.playInList("main", listOf(a, b), 0)
+        runCurrent()
+        val request = loads.single().requestId
+        completion!!.invoke(request)
+        controller.pause()
+        controller.play()
+        runCurrent()
+        assertCurrent(a)
+        assertTrue(controller.isPlaying.value)
+        assertEquals(1, loads.size)
+        verify(exactly = 1) { manager.cancelPreparingPlayback() }
+    }
+
+    @Test
+    fun unresolvedScriptsHaveABoundedPreparationAndCanBeCancelledInDelayedSkip() = regression {
+        createController()
+        val audio = urlGate()
+        coEvery { source.getMusicUrl(a, any()) } coAnswers { audio.await() }
+        controller.playInList("main", listOf(a, b), 0)
+        runCurrent()
+        assertTrue(loads.isEmpty())
+        advanceTimeBy(110_001L)
+        runCurrent()
+        assertFalse(controller.isPlaying.value)
+        // Failed request is still in its short auto-skip window, not stuck indefinitely.
+        controller.pause()
+        advanceTimeBy(6_000L)
+        runCurrent()
+        assertCurrent(a)
+        assertTrue(loads.isEmpty())
+        verify(atLeast = 1) { manager.cancelPreparingPlayback() }
     }
 
     @Test
@@ -820,9 +916,10 @@ class PlayerControllerTest {
         assertEquals(listOf("A"), loads.map { it.title })
         assertTrue(controller.isPlaying.value)
         val request = loads.single().requestId
-        // The preparation phase releases its lock even while optional artwork is pending.
+        // Optional artwork does not block the handoff; ExoPlayer alone releases
+        // the preparation state after it enters BUFFERING/READY.
         verify(exactly = 1) { manager.beginPreparingPlayback(request) }
-        verify(exactly = 1) { manager.endPreparingPlayback(request) }
+        verify(exactly = 0) { manager.endPreparingPlayback(request) }
 
         position = 2_000L
         advanceTimeBy(2_000L)
@@ -1204,6 +1301,7 @@ class PlayerControllerTest {
         assertFalse(controller.isPlaying.value)
         assertCurrent(a)
         verify(exactly = 1) { manager.pause() }
+        verify(exactly = 1) { manager.beginPreparingPlayback(loads.single().requestId) }
     }
 
     @Test

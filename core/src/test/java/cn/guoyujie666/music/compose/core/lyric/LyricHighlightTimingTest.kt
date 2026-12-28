@@ -6,6 +6,26 @@ import org.junit.Test
 
 class LyricHighlightTimingTest {
     @Test
+    fun highlightEndRespectsNextLineBoundaryWithoutMovingOnsets() {
+        val t = LyricHighlightTiming
+        for (offset in listOf(-2500L, 0L, 1800L)) {
+            val lineStart = 10_000 + offset
+            val nextStart = 11_000 + offset
+            val duration = t.wordDurationBeforeLineBoundary(750, 600, lineStart, nextStart)
+            assertEquals(250L, duration)
+            assertEquals(0f, t.fractionAt(749, 750, duration), 0f)
+            assertEquals(1f, t.fractionAt(1000, 750, duration), 0f)
+            assertEquals(1, t.lineIndexAt(linesAt(lineStart, nextStart), nextStart))
+            assertEquals(50L, t.fadeDurationBeforeLineBoundary(950, 600, lineStart, nextStart))
+        }
+        assertEquals(0L, t.wordDurationBeforeLineBoundary(1100, 500, 10000, 11000))
+        assertEquals(300L, t.wordDurationBeforeLineBoundary(100, 300, 10000, 11000))
+        assertEquals(500L, t.wordDurationBeforeLineBoundary(100, 500, 10000, null))
+        assertEquals(0L, t.wordDurationBeforeLineBoundary(100, 0, 10000, 11000))
+        assertEquals(500L, t.wordDurationBeforeLineBoundary(200, 500, Long.MIN_VALUE, Long.MAX_VALUE))
+    }
+
+    @Test
     fun sungLinesFollowWordModeAndRewindWithThePlayhead() {
         val lines = linesAt(1_000L, 3_000L, 5_000L)
         fun sung(time: Long, enabled: Boolean = true): List<Int> {

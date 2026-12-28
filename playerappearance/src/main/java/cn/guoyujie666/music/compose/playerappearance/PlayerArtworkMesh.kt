@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.nativeCanvas
 
 /** Uses bitmap-mesh vertex color modulation (hardware supported on Android API 18+).
@@ -26,33 +28,40 @@ fun PlayerArtworkMesh(
     surface: Color,
     phaseNanos: () -> Long,
     modifier: Modifier = Modifier,
+    foreground: Color = if (surface.luminance() < .5f) Color.White else Color.Black,
 ) {
     val white = remember { Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.WHITE) } }
     val paint = remember { Paint(Paint.FILTER_BITMAP_FLAG) }
-    val scrim = remember(surface) {
-        Brush.verticalGradient(
-            0f to surface.copy(alpha = .78f),
-            .2f to surface.copy(alpha = .69f),
-            .5f to surface.copy(alpha = .66f),
-            .8f to surface.copy(alpha = .71f),
-            1f to surface.copy(alpha = .82f),
-        )
-    }
+    val mesh = remember(palette) { palette?.takeIf { it.size == 9 }?.let(::ArtworkMeshGeometry) }
+    // Unlike the default album blur, use only a neutral black/white scrim here.
+    // A color-picked surface would otherwise mask the palette and moving gradients.
+    val neutral = if (surface.luminance() < .5f) Color.Black else Color.White
     Box(modifier.background(surface)) {
-        Crossfade(palette, Modifier.matchParentSize(), animationSpec = tween(320), label = "artworkMesh") { colors ->
-            if (colors != null && colors.size == 9) {
-                val geometry = remember(colors) { ArtworkMeshGeometry(colors) }
-                Canvas(Modifier.fillMaxSize().graphicsLayer { }) {
-                    geometry.update(phaseNanos(), size.width, size.height)
-                    drawIntoCanvas { canvas ->
-                        canvas.nativeCanvas.drawBitmapMesh(
-                            white, MESH_SUBDIVISIONS, MESH_SUBDIVISIONS,
-                            geometry.vertices, 0, geometry.vertexColors, 0, paint,
-                        )
+        Crossfade(mesh, Modifier.matchParentSize(), animationSpec = tween(320), label = "artworkMesh") { geometry ->
+            if (geometry != null) {
+                val scrim = remember(geometry, neutral, foreground) {
+                    val floor = meshContrastScrim(geometry.vertexColors, neutral.toArgb(), foreground.toArgb())
+                    Brush.verticalGradient(
+                        0f to neutral.copy(alpha = maxOf(.72f, floor)),
+                        .2f to neutral.copy(alpha = maxOf(.49f, floor)),
+                        .5f to neutral.copy(alpha = maxOf(.44f, floor)),
+                        .8f to neutral.copy(alpha = maxOf(.52f, floor)),
+                        1f to neutral.copy(alpha = maxOf(.76f, floor)),
+                    )
+                }
+                Box(Modifier.fillMaxSize()) {
+                    Canvas(Modifier.fillMaxSize().graphicsLayer { }) {
+                        geometry.update(phaseNanos(), size.width, size.height)
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.drawBitmapMesh(
+                                white, MESH_SUBDIVISIONS, MESH_SUBDIVISIONS,
+                                geometry.vertices, 0, geometry.vertexColors, 0, paint,
+                            )
+                        }
                     }
+                    Box(Modifier.matchParentSize().background(scrim))
                 }
             }
         }
-        Box(Modifier.matchParentSize().background(scrim))
     }
 }

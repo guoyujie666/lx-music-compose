@@ -141,7 +141,7 @@ private fun WearLyricsContent(
     }
 
     val spec = rememberTransformationSpec()
-    val clock = remember(playback.currentTrack.mediaId, lyricsState.songId, lines, playback.seekRevision) {
+    val clock = remember(playback.currentTrack.mediaId, playback.currentQueueIndex, lyricsState.songId, lines, playback.seekRevision) {
         mutableLongStateOf(if (isVisible) positionProvider?.invoke() ?: playback.positionMs else playback.positionMs)
     }
     // LrcParser already includes the file offset in line.timeMs, including seek targets.
@@ -173,16 +173,48 @@ private fun WearLyricsContent(
             if (advancing) playback.playbackSpeed else 0f, playback.durationMs, remote = sampleTime != null,
         )
     }
-    LaunchedEffect(clock, anchor, isTimed, isVisible, lifecycle, hasActiveWords) {
+    val latestAnchor by rememberUpdatedState(anchor)
+    val latestHasActiveWords by rememberUpdatedState(hasActiveWords)
+    val interpolateWords = remember(lines, settings.wordHighlight) {
+        settings.wordHighlight && lines.any { !it.words.isNullOrEmpty() }
+    }
+    val latestInterpolateWords by rememberUpdatedState(interpolateWords)
+    val latestSpeed by rememberUpdatedState(playback.playbackSpeed)
+    val latestDuration by rememberUpdatedState(playback.durationMs)
+    val localClock = positionProvider != null && sampleTime == null
+    // A local 500 ms UI poll must not restart the estimator or reset its phase.
+    // Paused and remote states do need a fresh sample whenever their anchor changes.
+    val anchorKey = if (localClock && advancing) null else anchor
+    LaunchedEffect(clock, anchorKey, isTimed, isVisible, lifecycle, localClock, advancing) {
         if (!isVisible || !isTimed) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            // Refresh even when paused, including on return from the background after a seek.
+            val displayClock = WearLyricDisplayClock()
+            fun updateLocal(now: Long) {
+                val speed = if (advancing) latestSpeed else 0f
+                val sample = if (displayClock.shouldSample(now, speed)) {
+                    latestProvider?.invoke() ?: latestAnchor.positionMs
+                } else null
+                val displayPosition = displayClock.advance(now, speed, sample, interpolate = latestInterpolateWords)
+                val duration = latestDuration
+                clock.longValue = if (duration > 0L) displayPosition.coerceIn(0L, duration)
+                    else displayPosition.coerceAtLeast(0L)
+            }
             while (isActive) {
-                clock.longValue = anchor.positionAt(SystemClock.elapsedRealtime(), latestProvider?.invoke())
-                if (!advancing) break
-                // In word mode use the display's frame clock instead of an unsynchronised
-                // ~29 Hz timer. Only the current line's draw phase reads the changing value.
-                if (hasActiveWords) withFrameNanos { } else delay(100L)
+                if (localClock) {
+                    if (!advancing) {
+                        // A paused/buffering seek must land on the actual position.
+                        clock.longValue = latestAnchor.positionAt(SystemClock.elapsedRealtime(), latestProvider?.invoke())
+                        break
+                    }
+                    withFrameNanos { frame -> updateLocal(frame) }
+                    if (!latestHasActiveWords) delay(100L)
+                } else {
+                    // Keep remote snapshots, resume and paused seeks aligned to the
+                    // original bounded remote clock; no local phase estimator here.
+                    clock.longValue = latestAnchor.positionAt(SystemClock.elapsedRealtime(), latestProvider?.invoke())
+                    if (!advancing) break
+                    if (latestHasActiveWords) withFrameNanos { } else delay(100L)
+                }
             }
         }
     }
@@ -292,6 +324,7 @@ private fun WearLyricsContent(
                         val focus = lyricFocus(index, activeLineIndex, settings.focusBlur, browsing)
                         WearLyricLineItem(
                             line = line,
+                            nextLineStartMs = lines.getOrNull(index + 1)?.timeMs,
                             isActive = isActive,
                             isSung = LyricHighlightTiming.isSungLine(index, activeLineIndex, settings.wordHighlight),
                             clock = clock,
@@ -318,6 +351,7 @@ private fun WearLyricsContent(
 @Composable
 private fun WearLyricLineItem(
     line: LyricLine,
+    nextLineStartMs: Long?,
     isActive: Boolean,
     isSung: Boolean,
     clock: LongState,
@@ -351,6 +385,7 @@ private fun WearLyricLineItem(
                 dimColor = inactiveColor,
                 activeColor = activeColor,
                 style = settings.highlightStyle,
+                nextLineStartMs = nextLineStartMs,
             )
         } else {
             Text(

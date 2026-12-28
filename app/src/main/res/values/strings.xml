@@ -2,4 +2,6 @@
 <resources>
     <string name="app_name">LX Music Compose</string>
     <string name="desktop_lyric_notification">LX Music desktop lyrics</string>
+    <string name="playback_preparing">Loading track…</string>
+    <string name="playback_pause">Pause</string>
 </resources>

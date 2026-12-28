@@ -4,6 +4,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -21,7 +23,6 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.MoreExecutors
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
@@ -32,6 +33,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -89,17 +93,35 @@ class ExoPlayerManager @Inject constructor(
             ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lx-music:prepare")
     }
 
+    /** MediaSession must reflect the genuine pending load even with the old timeline retained. */
+    val preparingPlayback: StateFlow<Boolean> = preparationLock.preparing
+    private val preparationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var preparationTimeout: Job? = null
+
     fun beginPreparingPlayback(requestId: Long) {
         runCatching { preparationLock.begin(requestId) }
             .onFailure { Log.e("ExoPlayerManager", "Could not acquire preparation wake lock", it) }
+        preparationTimeout?.cancel()
+        preparationTimeout = preparationScope.launch {
+            delay(PlaybackPreparationLock.TIMEOUT_MS)
+            endPreparingPlayback(requestId)
+        }
+        // Start while the playback command is still in the foreground. Waiting until
+        // a script resolves the URL can race Android's background FGS start restriction.
+        startPlaybackService()
     }
 
     fun endPreparingPlayback(requestId: Long) {
+        if (!preparationLock.isPreparing(requestId)) return
+        preparationTimeout?.cancel()
+        preparationTimeout = null
         runCatching { preparationLock.end(requestId) }
             .onFailure { Log.e("ExoPlayerManager", "Could not release preparation wake lock", it) }
     }
 
     fun cancelPreparingPlayback() {
+        preparationTimeout?.cancel()
+        preparationTimeout = null
         runCatching { preparationLock.cancel() }
             .onFailure { Log.e("ExoPlayerManager", "Could not cancel preparation wake lock", it) }
     }
@@ -134,6 +156,7 @@ class ExoPlayerManager @Inject constructor(
     // Media3 drops its CPU lock while hardware offload is sleeping. Keep that lock
     // covered only while a countdown must pause audio at a specific time.
     private var sleepTimerCountingDown = false
+    private var audioOffloaded = false
     private var offloadTimerWakeLock: PowerManager.WakeLock? = null
 
     init {
@@ -151,10 +174,27 @@ class ExoPlayerManager @Inject constructor(
         val listener = object : Player.Listener, ExoPlayer.AudioOffloadListener {
             override fun onPlaybackStateChanged(playbackState: Int) = updateOffloadTimerWakeLock()
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = updateOffloadTimerWakeLock()
-            override fun onSleepingForOffloadChanged(isSleepingForOffload: Boolean) = updateOffloadTimerWakeLock()
+            override fun onSleepingForOffloadChanged(isSleepingForOffload: Boolean) {
+                updateOffloadTimerWakeLock()
+                logLyricTimingAudioState("offload sleep changed")
+            }
+
+            override fun onOffloadedPlayback(isOffloadedPlayback: Boolean) {
+                audioOffloaded = isOffloadedPlayback
+                logLyricTimingAudioState("audio output changed")
+            }
         }
         exoPlayer.addListener(listener)
         exoPlayer.addAudioOffloadListener(listener)
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun logLyricTimingAudioState(event: String) {
+        if (!Log.isLoggable("LxLyricClock", Log.DEBUG)) return
+        val format = exoPlayer.audioFormat
+        Log.d("LxLyricClock", "$event: mime=${format?.sampleMimeType} sampleRate=${format?.sampleRate} " +
+            "bitrate=${format?.bitrate} speed=${exoPlayer.playbackParameters.speed} " +
+            "offloaded=$audioOffloaded sleeping=${exoPlayer.isSleepingForOffload}")
     }
 
     internal fun setSleepTimerCountingDown(countingDown: Boolean) {
@@ -188,29 +228,45 @@ class ExoPlayerManager @Inject constructor(
      */
     fun startPlaybackService() {
         if (serviceStarted) return
-        serviceStarted = true
-        // Start the service explicitly first (required for foreground service on O+)
-        val serviceClass = Class.forName("cn.guoyujie666.music.compose.core.player.MusicPlaybackService")
-        val intent = Intent(context, serviceClass)
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            context.startForegroundService(intent)
-        } else {
-            context.startService(intent)
+        try {
+            val serviceClass = Class.forName("cn.guoyujie666.music.compose.core.player.MusicPlaybackService")
+            val intent = Intent(context, serviceClass)
+            if (preparingPlayback.value) intent.action = "cn.guoyujie666.music.compose.PREPARE_PLAYBACK"
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+            serviceStarted = true
+            val sessionToken = SessionToken(context, ComponentName(context, serviceClass))
+            val future = MediaController.Builder(context, sessionToken).buildAsync()
+            controllerFuture = future
+            future.addListener({
+                runCatching { future.get() }.onFailure { e ->
+                    Log.w("ExoPlayerManager", "Could not connect playback service", e)
+                    if (controllerFuture === future) onPlaybackServiceDestroyed()
+                }
+            }, java.util.concurrent.Executor { runnable ->
+                Handler(Looper.getMainLooper()).post(runnable)
+            })
+        } catch (e: Exception) {
+            // A rejected foreground-service start must not poison subsequent attempts
+            // or fail a playback request whose audio can otherwise be prepared.
+            onPlaybackServiceDestroyed()
+            Log.w("ExoPlayerManager", "Could not start playback service", e)
         }
-        // Then connect via MediaController — this tells Media3 to post the notification
-        val sessionToken = SessionToken(context, ComponentName(context, serviceClass))
-        controllerFuture = MediaController.Builder(context, sessionToken)
-            .buildAsync()
-        controllerFuture?.addListener({
-            Log.d("ExoPlayerManager", "MediaController connected")
-        }, MoreExecutors.directExecutor())
+    }
+
+    fun onPlaybackServiceDestroyed() {
+        serviceStarted = false
+        val future = controllerFuture
+        controllerFuture = null
+        runCatching { future?.let { MediaController.releaseFuture(it) } }
     }
 
     fun stopPlaybackService() {
-        serviceStarted = false
+        onPlaybackServiceDestroyed()
         try {
-            controllerFuture?.let { MediaController.releaseFuture(it) }
-            controllerFuture = null
             val intent = Intent(context, Class.forName("cn.guoyujie666.music.compose.core.player.MusicPlaybackService"))
             context.stopService(intent)
         } catch (_: Exception) {}
@@ -228,6 +284,7 @@ class ExoPlayerManager @Inject constructor(
         autoPlay: Boolean = true,
         artworkBytes: ByteArray? = null,
     ) {
+        if (autoPlay && !preparationLock.isPreparing(requestId)) beginPreparingPlayback(requestId)
         val existingMetadata = if (requestId == currentRequestId) exoPlayer.currentMediaItem?.mediaMetadata else null
         invalidatePlaybackRequest()
         currentRequestId = requestId
@@ -245,8 +302,10 @@ class ExoPlayerManager @Inject constructor(
         exoPlayer.playWhenReady = autoPlay
         exoPlayer.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
         exoPlayer.prepare()
-        // ExoPlayer now owns the playback locks; do not wait for lyrics or artwork.
-        endPreparingPlayback(requestId)
+        // Hand over only when the decoder actually enters BUFFERING/READY. Until then
+        // the preparation state and CPU lock keep the service/transition alive.
+        if (!autoPlay || exoPlayer.playbackState == Player.STATE_BUFFERING ||
+            exoPlayer.playbackState == Player.STATE_READY) endPreparingPlayback(requestId)
         startPlaybackService()
     }
 
@@ -369,6 +428,8 @@ class ExoPlayerManager @Inject constructor(
     }
 
     val isPlaying: Boolean get() = exoPlayer.isPlaying
+    /** Applied player speed, not the desired preference awaiting decoder/offload negotiation. */
+    val actualPlaybackSpeed: Float get() = exoPlayer.playbackParameters.speed
     val duration: Long get() {
         val d = exoPlayer.duration
         if (d > 0) return d
@@ -395,10 +456,14 @@ class ExoPlayerManager @Inject constructor(
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (!isCurrent()) return
+                if (state == Player.STATE_BUFFERING || state == Player.STATE_READY) {
+                    endPreparingPlayback(requestId)
+                }
                 // Leaving the ended state (seek back or replay) arms the next completion.
                 if (state != Player.STATE_ENDED) completionNotified = false
                 if (state == Player.STATE_READY) {
                     checkAndNotifyDuration(requestId)
+                    logLyricTimingAudioState("decoder ready")
                     onStreamReady?.invoke(requestId)
                 }
                 if (state == Player.STATE_ENDED && !completionNotified) {
@@ -442,6 +507,7 @@ class ExoPlayerManager @Inject constructor(
 
     fun release() {
         cacheScope.cancel()
+        preparationScope.cancel()
         setSleepTimerCountingDown(false)
         cancelPreparingPlayback()
         stopPlaybackService()

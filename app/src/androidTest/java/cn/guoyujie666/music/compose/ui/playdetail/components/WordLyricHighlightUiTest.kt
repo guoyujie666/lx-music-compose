@@ -72,6 +72,47 @@ class WordLyricHighlightUiTest {
         }
     }
 
+    @Test fun fadeFinishesBeforeNextLineEvenWhenMinimumFadeWouldOverlap() =
+        checkOverlappingWordCompletes(LyricWordHighlightStyles.FADE)
+
+    @Test fun sweepFinishesBeforeNextLineEvenWhenRawWordDurationWouldOverlap() =
+        checkOverlappingWordCompletes(LyricWordHighlightStyles.SWEEP)
+
+    private fun checkOverlappingWordCompletes(style: String) {
+        val time = mutableLongStateOf(1949L)
+        // Only 50 ms remain until the next lyric row, despite a malformed
+        // 900 ms word duration and the ordinary fade minimum of 100 ms.
+        val line = LyricLine(1000L, "MMMMMM", words = listOf(LyricWord("MMMMMM", 950L, 900L)))
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.width(284.dp).background(Color.Black).testTag("boundary").padding(12.dp)) {
+                    WordLyricLine(
+                        line, { time.longValue }, true, false, style, 22.sp, FontWeight.Bold,
+                        Color.Gray, Color.Green, TextAlign.Left, nextLineStartMs = 2000L,
+                    )
+                }
+            }
+        }
+        fun strengthAt(position: Long): Float {
+            compose.runOnIdle { time.longValue = position }
+            val pixels = compose.onNodeWithTag("boundary").captureToImage().toPixelMap()
+            var strength = 0f
+            for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
+                val pixel = pixels[x, y]
+                strength += (pixel.green - pixel.red).coerceAtLeast(0f)
+            }
+            return strength
+        }
+        val before = strengthAt(1949L)
+        val halfway = strengthAt(1975L)
+        val nearBoundary = strengthAt(1999L)
+        val complete = strengthAt(2000L)
+        assertEquals(0f, before, 0f)
+        assertTrue(halfway > 0f && halfway < nearBoundary)
+        assertTrue(nearBoundary >= complete * 0.90f)
+        assertEquals(complete, strengthAt(3000L), 0.01f)
+    }
+
     private fun checkHighlight(style: String, partialTime: Long) {
         val time = mutableLongStateOf(0L)
         val words = listOf(LyricWord("MMMM ", 100L, 900L), LyricWord("MMMM", 2000L, 600L))

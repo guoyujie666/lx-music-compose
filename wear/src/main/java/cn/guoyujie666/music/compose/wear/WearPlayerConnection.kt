@@ -50,9 +50,10 @@ internal class WearPlayerConnection(private val context: Context) {
             newPosition: Player.PositionInfo,
             reason: Int,
         ) {
-            if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
-                seekRevision++
-            }
+            // A repeat of the same item or an internal timeline adjustment can
+            // rewind position without changing mediaId. Invalidate the lyric clock
+            // on every actual playback discontinuity (not routine position polls).
+            seekRevision++
         }
 
         override fun onEvents(player: Player, events: Player.Events) = refresh()

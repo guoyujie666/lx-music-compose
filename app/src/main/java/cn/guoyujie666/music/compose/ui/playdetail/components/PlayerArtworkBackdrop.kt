@@ -154,5 +154,5 @@ internal fun AnimatedPlayerArtworkMesh(
         }
     }
     val readPhase = remember(phase) { { phase.longValue } }
-    PlayerArtworkMesh(palette, MaterialTheme.colorScheme.surface, readPhase, modifier)
+    PlayerArtworkMesh(palette, MaterialTheme.colorScheme.surface, readPhase, modifier, MaterialTheme.colorScheme.onSurface)
 }

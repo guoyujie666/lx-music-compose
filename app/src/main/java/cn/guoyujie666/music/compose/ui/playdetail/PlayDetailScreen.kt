@@ -341,6 +341,8 @@ private fun PlayerLyrics(
         isPlaying = isPlaying,
         isVisible = isVisible,
         positionProvider = viewModel::lyricPlaybackPosition,
+        playbackSpeedProvider = viewModel::lyricPlaybackSpeed,
+        diagnosticQualityProvider = { viewModel.currentQuality.value },
         onSeekToLine = viewModel::seekTo,
         modifier = Modifier.fillMaxSize(),
     )

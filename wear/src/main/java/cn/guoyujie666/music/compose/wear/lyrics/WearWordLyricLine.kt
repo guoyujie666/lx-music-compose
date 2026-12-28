@@ -38,6 +38,7 @@ internal fun WearWordLyricLine(
     dimColor: Color,
     activeColor: Color,
     style: String,
+    nextLineStartMs: Long? = null,
 ) {
     val words = line.words.orEmpty()
     val text = remember(words) { words.joinToString("") { it.text }.ifEmpty { line.text } }
@@ -85,7 +86,7 @@ internal fun WearWordLyricLine(
                 val position = clock.longValue
                 var completedDirty = false
                 for (i in masks.indices) {
-                    val fraction = words[i].highlightAt(position, line.timeMs, style)
+                    val fraction = words[i].highlightAt(position, line.timeMs, style, nextLineStartMs)
                     var remaining = widths[i] * fraction
                     for ((partIndex, part) in masks[i].withIndex()) {
                         val bounds = part.bounds

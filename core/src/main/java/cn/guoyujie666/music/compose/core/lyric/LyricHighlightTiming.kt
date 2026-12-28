@@ -38,6 +38,33 @@ object LyricHighlightTiming {
         return passedMs.toFloat() / durationMs.toFloat()
     }
 
+    /**
+     * Keep each word's original onset, but cap its highlight end at the next
+     * main lyric row. Otherwise a long final word can never finish highlighting
+     * before lineIndexAt() selects the next row.
+     */
+    fun wordDurationBeforeLineBoundary(
+        wordStartMs: Long, durationMs: Long, lineStartMs: Long, nextLineStartMs: Long?,
+    ): Long {
+        if (nextLineStartMs == null || durationMs <= 0) return durationMs
+        val relativeBoundary = subtractSaturating(nextLineStartMs, lineStartMs)
+        val available = subtractSaturating(relativeBoundary, wordStartMs).coerceAtLeast(0L)
+        return minOf(durationMs, available)
+    }
+
+    fun fadeDurationBeforeLineBoundary(
+        wordStartMs: Long, durationMs: Long, lineStartMs: Long, nextLineStartMs: Long?,
+    ): Long = wordDurationBeforeLineBoundary(
+        wordStartMs, if (durationMs > 0L) durationMs.coerceIn(100L, 500L) else durationMs,
+        lineStartMs, nextLineStartMs,
+    )
+
+    private fun subtractSaturating(a: Long, b: Long): Long {
+        val result = a - b
+        if (((a xor b) and (a xor result)) < 0L) return if (a < 0L) Long.MIN_VALUE else Long.MAX_VALUE
+        return result
+    }
+
     /** Fades a whole word over 100..500 ms, or immediately for a nonpositive duration. */
     fun fadeFractionAt(elapsedMs: Long, startMs: Long, durationMs: Long): Float {
         val fadeDurationMs = if (durationMs > 0L) durationMs.coerceIn(100L, 500L) else durationMs

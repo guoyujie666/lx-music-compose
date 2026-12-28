@@ -2,6 +2,7 @@ package cn.guoyujie666.music.compose.ui.playdetail.components
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -47,6 +48,29 @@ class PlayerArtworkMeshUiTest {
         }
         assertTrue("The interior gradient must animate", moving > 10)
         assertEquals(5_000_000_000L, phase.longValue)
+    }
+
+    @Test fun stationaryPhaseAndPaletteReplacementUseStableMotionAndThemeFallback() {
+        val phase = mutableLongStateOf(3_000_000_000L)
+        val palette = mutableStateOf<List<Int>?>(List(9) { 0xffc04010.toInt() })
+        val surface = Color(0xff202938)
+        compose.setContent {
+            PlayerArtworkMesh(palette.value, surface, { phase.longValue }, Modifier.size(100.dp).testTag("mesh"))
+        }
+        fun center(): Color {
+            val pixels = compose.onNodeWithTag("mesh").captureToImage().toPixelMap()
+            return pixels[pixels.width / 2, pixels.height / 2]
+        }
+        val paused = center()
+        compose.mainClock.advanceTimeBy(2_000L)
+        assertEquals(paused, center())
+        compose.runOnIdle { palette.value = List(9) { 0xff1050c0.toInt() } }
+        compose.mainClock.advanceTimeBy(350L)
+        val next = center()
+        assertTrue(paused.red > next.red && next.blue > paused.blue)
+        compose.runOnIdle { palette.value = null }
+        compose.mainClock.advanceTimeBy(350L)
+        assertEquals(surface, center())
     }
 
     @Test fun missingPaletteFallsBackToSurface() {

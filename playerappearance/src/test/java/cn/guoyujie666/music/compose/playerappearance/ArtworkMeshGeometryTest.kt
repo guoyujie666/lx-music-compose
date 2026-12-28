@@ -30,7 +30,7 @@ class ArtworkMeshGeometryTest {
         assertNotEquals(start[offset(half, half)], end[offset(half, half)])
         assertNotEquals(start[offset(half, 0)], end[offset(half, 0)])
         for (y in 0..2) for (x in 0..2) {
-            assertEquals(palette[y * 3 + x], mesh.vertexColors[y * half * n + x * half])
+            assertEquals(enhanceMeshPalette(palette)[y * 3 + x], mesh.vertexColors[y * half * n + x * half])
         }
         mesh.update(MESH_LOOP_NANOS, 300f, 500f)
         assertArrayEquals(start, mesh.vertices, 0f)
@@ -41,8 +41,8 @@ class ArtworkMeshGeometryTest {
         val n = MESH_SUBDIVISIONS + 1
         val w = 300f
         val h = 500f
-        for (second in 0..360) {
-            mesh.update(second * 1_000_000_000L, w, h)
+        for (tick in 0..3600) {
+            mesh.update(tick * 100_000_000L, w, h)
             val v = mesh.vertices
             for (x in 0 until n) {
                 assertEquals(0f, v[2 * x + 1], 0f)
@@ -65,4 +65,32 @@ class ArtworkMeshGeometryTest {
             }
         }
     }
+
+    @Test fun meshPaletteEnhancementIncreasesLightnessSeparationWithoutInventingHue() {
+        val shades = listOf(0xff333333.toInt(), 0xff444444.toInt(), 0xff555555.toInt())
+        val enhanced = enhanceMeshPalette(shades)
+        assertTrue((enhanced.last() and 255) - (enhanced.first() and 255) > 34)
+        for (color in enhanced) {
+            assertEquals(color and 255, (color ushr 8) and 255)
+            assertEquals(color and 255, (color ushr 16) and 255)
+        }
+        val solid = List(9) { 0xff406080.toInt() }
+        assertEquals(solid, enhanceMeshPalette(solid))
+        val redBlue = listOf(0xff884444.toInt(), 0xff445588.toInt())
+        val saturated = enhanceMeshPalette(redBlue)
+        assertTrue(((saturated[0] ushr 16) and 255) > ((saturated[0] ushr 8) and 255))
+        assertTrue((saturated[1] and 255) > ((saturated[1] ushr 16) and 255))
+    }
+
+    @Test fun meshContrastScrimOnlyDarkensOrLightensWhenPrimaryTextNeedsIt() {
+        val black = 0xff000000.toInt()
+        val white = 0xffffffff.toInt()
+        assertEquals(.44f, meshContrastScrim(intArrayOf(black), black, white), .0001f)
+        assertEquals(.44f, meshContrastScrim(intArrayOf(white), white, black), .0001f)
+        val darkScrim = meshContrastScrim(intArrayOf(white), black, white)
+        assertTrue(darkScrim > .50f && darkScrim < .60f)
+        val lightScrim = meshContrastScrim(intArrayOf(black), white, black)
+        assertTrue(lightScrim >= .44f && lightScrim < .50f)
+    }
+
 }

@@ -1,6 +1,8 @@
 package cn.guoyujie666.music.compose.ui.playdetail.components
 
 import android.os.Build
+import android.util.Log
+import cn.guoyujie666.music.compose.BuildConfig
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.DragInteraction
@@ -41,7 +43,7 @@ import cn.guoyujie666.music.compose.core.lyric.LyricHighlightTiming
 import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import androidx.compose.runtime.withFrameMillis
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +91,8 @@ fun LyricView(
     scrubTimeMs: Long? = null,
     holdPlayback: Boolean = false,
     seekRevision: Long = 0L,
+    playbackSpeedProvider: (() -> Float)? = null,
+    diagnosticQualityProvider: (() -> String?)? = null,
 ) {
     val scrubbing = scrubTimeMs != null || holdPlayback
     // The player remains the source of truth. A word-timed drag holds this clock until release.
@@ -130,21 +134,38 @@ fun LyricView(
 
     val latestPositionProvider = rememberUpdatedState(positionProvider)
     val latestCurrentTime = rememberUpdatedState(currentTime)
+    val latestPlaybackSpeedProvider = rememberUpdatedState(playbackSpeedProvider)
+    val latestDiagnosticQuality = rememberUpdatedState(diagnosticQualityProvider)
     val lifecycleOwner = LocalLifecycleOwner.current
     val readingManually = !allowSeek && manualScroll
     val focusIndex = if (previewVisible) previewFocusIndex ?: activeLineIndex else activeLineIndex
     val hasActiveWords = showWordHighlight && !lyrics.getOrNull(activeLineIndex)?.words.isNullOrEmpty()
     LaunchedEffect(clock, currentTime, isPlaying, isVisible, previewVisible, scrubbing) {
-        if (!previewVisible && !scrubbing && (!isPlaying || !isVisible || latestPositionProvider.value == null)) {
+        if (!previewVisible && !scrubbing && (!isPlaying || !isVisible)) {
             clock.longValue = latestPositionProvider.value?.invoke() ?: currentTime
         }
     }
     LaunchedEffect(clock, lifecycleOwner, isPlaying, isVisible, previewVisible, hasActiveWords, scrubbing) {
         if (!scrubbing && isPlaying && isVisible && !previewVisible && lyrics.isNotEmpty()) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                val displayClock = LyricDisplayClock()
+                // Debug-only and opt-in (adb shell setprop log.tag.LxLyricClock DEBUG).
+                // Do not log song identifiers, media URLs, or lyric text.
+                val diagnostics = if (BuildConfig.DEBUG && Log.isLoggable(LYRIC_CLOCK_TAG, Log.DEBUG)) {
+                    LyricClockDiagnostics()
+                } else null
                 while (isActive) {
                     if (hasActiveWords) {
-                        withFrameMillis { clock.longValue = latestPositionProvider.value?.invoke() ?: latestCurrentTime.value }
+                        withFrameNanos { frame ->
+                            val speed = latestPlaybackSpeedProvider.value?.invoke() ?: 1f
+                            val sample = if (displayClock.shouldSample(frame, speed)) {
+                                latestPositionProvider.value?.invoke() ?: latestCurrentTime.value
+                            } else null
+                            clock.longValue = displayClock.advance(frame, speed, sample)
+                            diagnostics?.record(frame, speed, sample, clock.longValue)?.let { report ->
+                                Log.d(LYRIC_CLOCK_TAG, "quality=${latestDiagnosticQuality.value?.invoke() ?: "unknown"} $report")
+                            }
+                        }
                     } else {
                         delay(100L)
                         clock.longValue = latestPositionProvider.value?.invoke() ?: latestCurrentTime.value
@@ -233,9 +254,14 @@ fun LyricView(
                 // Translation highlight: in word mode, fade in over 0.5s,
                 // starting 0.5s before the last word of the line finishes.
                 // In line mode, highlight with the main lyric line.
+                val nextLineStartMs = lyrics.getOrNull(index + 1)?.timeMs
                 val lastWord = line.words?.lastOrNull()
-                val lastWordEnd = lastWord?.let { line.timeMs + it.startTime + it.duration } ?: Long.MAX_VALUE
-                val translationHighlighted by remember(line, highlighted, isSung, isPlaybackLine, showWordHighlight, showTranslation, lyricTime) {
+                val lastWordEnd = lastWord?.let {
+                    line.timeMs + it.startTime + LyricHighlightTiming.wordDurationBeforeLineBoundary(
+                        it.startTime, it.duration, line.timeMs, nextLineStartMs,
+                    )
+                } ?: Long.MAX_VALUE
+                val translationHighlighted by remember(line, highlighted, isSung, isPlaybackLine, showWordHighlight, showTranslation, lyricTime, lastWordEnd) {
                     derivedStateOf {
                         when {
                             isSung -> true
@@ -290,6 +316,7 @@ fun LyricView(
                             fontSize = fontSize, fontWeight = fontWeight,
                             dimColor = colors.onSurfaceVariant,
                             activeColor = activeColor,
+                            nextLineStartMs = nextLineStartMs,
                             textAlign = when (roleArrangement) {
                                 Arrangement.Start -> TextAlign.Start
                                 Arrangement.End -> TextAlign.End

@@ -48,7 +48,8 @@ internal fun WordLyricLine(
     fontWeight: FontWeight,
     dimColor: Color,
     activeColor: Color,
-    textAlign: TextAlign
+    textAlign: TextAlign,
+    nextLineStartMs: Long? = null,
 ) {
     val words = line.words.orEmpty()
     val text = remember(words) { words.joinToString("") { it.text } }
@@ -79,7 +80,7 @@ internal fun WordLyricLine(
             // Layout/selection paths are rebuilt only when text, font or width
             // changes. Neither the clock nor its value is read in this block.
             val layout = textLayout
-            val highlights = layout?.let { prepareHighlights(it, words) }.orEmpty()
+            val highlights = layout?.let { prepareHighlights(it, words, line.timeMs, nextLineStartMs) }.orEmpty()
             val completed = CompletedHighlightMask(highlights)
             val featherPx = minOf(10.dp.toPx(), fontSize.toPx() * 0.5f)
             onDrawWithContent {
@@ -107,7 +108,7 @@ private class CompletedHighlightMask(private val words: List<HighlightWord>) {
             val isComplete = if (sweep) {
                 LyricHighlightTiming.fractionAt(elapsed, word.startTime, word.duration) >= 1f
             } else {
-                LyricHighlightTiming.fadeFractionAt(elapsed, word.startTime, word.duration) >= 1f
+                LyricHighlightTiming.fractionAt(elapsed, word.startTime, word.fadeDuration) >= 1f
             }
             if (complete[i] != isComplete) {
                 complete[i] = isComplete
@@ -143,7 +144,7 @@ private fun DrawScope.drawHighlights(
         val fraction = if (sweep) {
             LyricHighlightTiming.fractionAt(elapsed, word.startTime, word.duration)
         } else {
-            LyricHighlightTiming.fadeFractionAt(elapsed, word.startTime, word.duration)
+            LyricHighlightTiming.fractionAt(elapsed, word.startTime, word.fadeDuration)
         }
         if (fraction <= 0f) continue
         if (!sweep) {
@@ -193,12 +194,18 @@ private data class HighlightFragment(val path: Path, val bounds: Rect, val rtl: 
 private data class HighlightWord(
     val startTime: Long,
     val duration: Long,
+    val fadeDuration: Long,
     val path: Path,
     val fragments: List<HighlightFragment>,
     val width: Float
 )
 
-private fun prepareHighlights(layout: TextLayoutResult, words: List<LyricWord>): List<HighlightWord> {
+private fun prepareHighlights(
+    layout: TextLayoutResult,
+    words: List<LyricWord>,
+    lineStartMs: Long,
+    nextLineStartMs: Long?,
+): List<HighlightWord> {
     var offset = 0
     return buildList {
         for (word in words) {
@@ -223,7 +230,12 @@ private fun prepareHighlights(layout: TextLayoutResult, words: List<LyricWord>):
             add(
                 HighlightWord(
                     startTime = word.startTime,
-                    duration = word.duration,
+                    duration = LyricHighlightTiming.wordDurationBeforeLineBoundary(
+                        word.startTime, word.duration, lineStartMs, nextLineStartMs,
+                    ),
+                    fadeDuration = LyricHighlightTiming.fadeDurationBeforeLineBoundary(
+                        word.startTime, word.duration, lineStartMs, nextLineStartMs,
+                    ),
                     path = layout.getPathForRange(start, end),
                     fragments = fragments,
                     width = fragments.sumOf { it.bounds.width.toDouble() }.toFloat()

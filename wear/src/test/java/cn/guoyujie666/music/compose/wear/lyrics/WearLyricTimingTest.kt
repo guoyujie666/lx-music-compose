@@ -3,9 +3,74 @@ package cn.guoyujie666.music.compose.wear.lyrics
 import cn.guoyujie666.music.compose.core.lyric.LyricWord
 import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WearLyricTimingTest {
+    @Test fun localDisplayClockInterpolatesQuantizedSamplesWithoutMovingBackward() {
+        val clock = WearLyricDisplayClock()
+        var last = 0L
+        for (ms in 0L..4000L step 16L) {
+            val raw = (ms / 1000L) * 1000L
+            val now = ms * 1_000_000L
+            val sample = raw.takeIf { clock.shouldSample(now, 1f) }
+            val displayed = clock.advance(now, 1f, sample)
+            assertTrue("At $ms ms, lyric position must not regress", displayed >= last)
+            assertTrue("At $ms ms, interpolation should advance near real time",
+                kotlin.math.abs(displayed - ms) <= 200L)
+            last = displayed
+        }
+    }
+
+    @Test fun plainLineLyricsStayAuthoritativeAndMonotonicWithoutPredictingAhead() {
+        val clock = WearLyricDisplayClock()
+        assertEquals(20_000L, clock.advance(0L, 1f, 20_000L, interpolate = false))
+        assertEquals(20_000L, clock.advance(1_000_000_000L, 1f, 19_950L, interpolate = false))
+        assertEquals(21_000L, clock.advance(2_000_000_000L, 1f, 21_000L, interpolate = false))
+    }
+
+    @Test fun localDisplayClockIgnoresSmallBackwardSamplesAndBoundsAnActualStall() {
+        val clock = WearLyricDisplayClock()
+        assertEquals(1000L, clock.advance(0L, 1f, 1000L))
+        assertEquals(1080L, clock.advance(80_000_000L, 1f, 990L))
+        assertEquals(1160L, clock.advance(160_000_000L, 1f, 1000L))
+        val stalled = clock.advance(5_000_000_000L, 1f, 1000L)
+        assertEquals(2250L, stalled)
+        assertEquals(stalled, clock.advance(6_000_000_000L, 1f, 1000L))
+        // A legitimate advance catches up without ever snapping backwards.
+        assertTrue(clock.advance(6_080_000_000L, 1f, 2000L) >= stalled)
+    }
+
+    @Test fun localClockUsesActualSpeedPausesAndReseedsAfterSeekOrRepeat() {
+        val clock = WearLyricDisplayClock()
+        assertEquals(5000L, clock.advance(0L, 2f, 5000L))
+        assertEquals(5200L, clock.advance(100_000_000L, 2f))
+        assertEquals(5150L, clock.advance(200_000_000L, 0f, 5150L))
+        assertEquals(5150L, clock.advance(300_000_000L, 0f))
+        assertEquals(5150L, clock.advance(400_000_000L, 0.5f, 5150L))
+        assertEquals(5200L, clock.advance(500_000_000L, 0.5f))
+        // The UI recreates this clock on discontinuity/queue identity.
+        assertEquals(100L, WearLyricDisplayClock().advance(0L, 1f, 100L))
+    }
+
+    @Test fun overlappingLastWordFinishesAtNextLineWithEitherOffsetSign() {
+        val last = LyricWord("last", startTime = 800L, duration = 600L)
+        for (offset in listOf(-350L, 0L, 350L)) {
+            val start = 5000L + offset
+            val next = 6000L + offset
+            assertEquals(0f, last.highlightAt(start + 799L, start, LyricWordHighlightStyles.SWEEP, next), 0f)
+            assertEquals(0.5f, last.highlightAt(start + 900L, start, LyricWordHighlightStyles.SWEEP, next), 0f)
+            assertEquals(1f, last.highlightAt(next, start, LyricWordHighlightStyles.SWEEP, next), 0f)
+            assertEquals(1f / 3f, last.highlightAt(next, start, LyricWordHighlightStyles.SWEEP), 0.0001f)
+        }
+    }
+
+    @Test fun minimumFadeDurationDoesNotCrossNextLine() {
+        val word = LyricWord("end", 950L, 30L)
+        assertEquals(0.5f, word.highlightAt(1975L, 1000L, LyricWordHighlightStyles.FADE, 2000L), 0f)
+        assertEquals(1f, word.highlightAt(2000L, 1000L, LyricWordHighlightStyles.FADE, 2000L), 0f)
+    }
+
     @Test fun featherIsCenteredAndNarrowsAtWrappedFragmentBoundaries() {
         assertEquals(0f, sweepFeatherHalfWidth(0f, 40f, 8f), 0f)
         assertEquals(1f, sweepFeatherHalfWidth(1f, 40f, 8f), 0f)

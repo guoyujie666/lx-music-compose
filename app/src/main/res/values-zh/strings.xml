@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="desktop_lyric_notification">LX Music 桌面歌词</string>
+    <string name="playback_preparing">正在加载歌曲…</string>
+    <string name="playback_pause">暂停</string>
 </resources>

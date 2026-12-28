@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +48,9 @@ import kotlinx.coroutines.flow.stateIn
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
+
+// Leave a short margin before PlaybackPreparationLock's OS-enforced 120s timeout.
+private const val PREPARATION_RESOLVE_TIMEOUT_MS = 110_000L
 
 /**
  * Core player controller — orchestrates music playback.
@@ -212,6 +216,7 @@ class PlayerController @Inject constructor(
     val sleepTimerPreferences: StateFlow<SleepTimerPreferences>
     // Auto-skip timer for unplayable songs (matches RN's delayNextTimeout = 5000ms)
     private var autoSkipJob: Job? = null
+    private var autoSkipRequestId: Long? = null
 
     // Play state persistence — mirrors RN's SavedPlayInfo + initPlayInfo flow
     private val playStatePrefs = context.getSharedPreferences("lx_play_state", android.content.Context.MODE_PRIVATE)
@@ -285,7 +290,16 @@ class PlayerController @Inject constructor(
                 }
             }
         }
-        exoPlayerManager.onCompletion = { requestId ->
+        exoPlayerManager.onCompletion = completion@{ requestId ->
+            if (requestId != playbackRequestId || requestId != exoPlayerManager.currentRequestId || !playWhenReady)
+                return@completion
+            if (sleepTimerEngine.shouldStopAtTrackEnd(requestId)) {
+                pause()
+                return@completion
+            }
+            // Acquire before posting queue navigation: STATE_ENDED has just dropped
+            // ExoPlayer's wake lock and could otherwise suspend this continuation.
+            exoPlayerManager.beginPreparingPlayback(requestId)
             val controlGeneration = playbackControlGeneration
             scope.launch {
                 if (requestId != playbackRequestId || requestId != exoPlayerManager.currentRequestId ||
@@ -665,6 +679,10 @@ class PlayerController @Inject constructor(
         playbackControlGeneration++
         playWhenReady = true
         _isPlaying.value = true
+        if (qualityRecoveryJob?.isActive == true) {
+            exoPlayerManager.beginPreparingPlayback(playbackRequestId)
+            return
+        }
         if (exoPlayerManager.currentRequestId != playbackRequestId) {
             // Resume a pending load, never the previous song's media item.
             if (playbackJob?.isActive != true) {
@@ -727,7 +745,7 @@ class PlayerController @Inject constructor(
     /** The play intent can remain true while loading or buffering. */
     fun lyricPlaybackSpeed(): Float =
         if (exoPlayerManager.currentRequestId == playbackRequestId && exoPlayerManager.isPlaying) {
-            playbackRate.value
+            exoPlayerManager.actualPlaybackSpeed.takeIf { it.isFinite() && it > 0f } ?: 0f
         } else 0f
 
     /** Main-thread, on-demand lyric clock; does not increase progress-bar emissions. */
@@ -919,7 +937,10 @@ class PlayerController @Inject constructor(
             stream.song.isLocal || !playWhenReady || attempts.isEmpty()) return false
         if (qualityRecoveryJob?.isActive == true) return true
         failedStreamUrls.add(stream.url)
+        val recoveryGeneration = playbackControlGeneration
+        exoPlayerManager.beginPreparingPlayback(requestId)
         qualityRecoveryJob = scope.launch {
+            var handedOff = false
             try {
                 // A fully cached stream is independent of link expiration. Do not replace it.
                 if (exoPlayerManager.validateAudioCache(stream.url, clearIncomplete = false)) {
@@ -929,28 +950,38 @@ class PlayerController @Inject constructor(
                 if (requestId != playbackRequestId || !playWhenReady) return@launch
                 val apiId = settingsManager.getSettings().apiSource
                 cachePrefs.edit().remove(urlCacheKey(stream.song.id, stream.quality)).apply()
-                for (tier in attempts) {
-                    val url = resolveUrl(stream.song, tier, playbackSource(stream.song, apiId), apiId)
-                    currentCoroutineContext().ensureActive()
-                    if (requestId != playbackRequestId || !playWhenReady) return@launch
-                    if (url.isEmpty() || url in failedStreamUrls) continue
-                    saveCachedUrl(stream.song.id, tier, url)
-                    activeStream = Stream(url, tier, stream.song)
-                    _currentQuality.value = tier
-                    val position = _progress.value.nowPlayTime
-                    publishSeek(position)
-                    // Clear the resolver before loading so a second preparation failure
-                    // can continue below this tier, never restart the full ladder.
-                    qualityRecoveryJob = null
-                    loadReplacement(url, position)
-                    startProgressTracking()
+                val lower = withTimeoutOrNull(PREPARATION_RESOLVE_TIMEOUT_MS) {
+                    for (tier in attempts) {
+                        val url = resolveUrl(stream.song, tier, playbackSource(stream.song, apiId), apiId)
+                        currentCoroutineContext().ensureActive()
+                        if (requestId != playbackRequestId || !playWhenReady) return@withTimeoutOrNull null
+                        if (url.isEmpty() || url in failedStreamUrls) continue
+                        return@withTimeoutOrNull tier to url
+                    }
+                    null
+                }
+                if (requestId != playbackRequestId || !playWhenReady) return@launch
+                if (lower == null) {
+                    handleStreamFailure(requestId, error)
                     return@launch
                 }
-                handleStreamFailure(requestId, error)
+                val (tier, url) = lower
+                saveCachedUrl(stream.song.id, tier, url)
+                activeStream = Stream(url, tier, stream.song)
+                _currentQuality.value = tier
+                val position = _progress.value.nowPlayTime
+                publishSeek(position)
+                qualityRecoveryJob = null
+                loadReplacement(url, position)
+                handedOff = true
+                startProgressTracking()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 if (requestId == playbackRequestId && playWhenReady) handleStreamFailure(requestId, error)
+            } finally {
+                if (!handedOff && recoveryGeneration == playbackControlGeneration && autoSkipRequestId != requestId)
+                    exoPlayerManager.endPreparingPlayback(requestId)
             }
         }
         return true
@@ -1073,6 +1104,7 @@ class PlayerController @Inject constructor(
         startTrackLyrics(musicInfo, requestId)
         savePlayState(force = true)
         playbackJob = scope.launch {
+            var handedOff = false
             try {
                 val s = settingsManager.getSettings()
                 currentCoroutineContext().ensureActive()
@@ -1122,22 +1154,27 @@ class PlayerController @Inject constructor(
 
                 val preferred = qualityPrefs.getString(musicInfo.id, null)
                     ?.takeIf { !musicInfo.isLocal && it in playbackQualityOptions }
-                var quality = preferred ?: s.playQuality
-                val attempts = if (musicInfo.isLocal) listOf(quality) else playbackFallbackQualities(quality)
-                var url = ""
-                for (tier in attempts) {
+                val preferredQuality = preferred ?: s.playQuality
+                val resolved = withTimeoutOrNull(PREPARATION_RESOLVE_TIMEOUT_MS) {
+                    var quality = preferredQuality
+                    val attempts = if (musicInfo.isLocal) listOf(quality) else playbackFallbackQualities(quality)
+                    var url = ""
+                    for (tier in attempts) {
+                        currentCoroutineContext().ensureActive()
+                        quality = tier
+                        url = resolveUrl(musicInfo, tier, selectedSource, apiSourceId)
+                        if (url.isNotEmpty()) break
+                    }
                     currentCoroutineContext().ensureActive()
-                    quality = tier
-                    url = resolveUrl(musicInfo, tier, selectedSource, apiSourceId)
-                    if (url.isNotEmpty()) break
+                    val alternate = if (url.isEmpty() && !musicInfo.isLocal)
+                        tryToggleSource(musicInfo, attempts, musicInfo.source, apiSourceId) else null
+                    if (alternate != null) {
+                        url = alternate.url
+                        quality = alternate.quality
+                    }
+                    Triple(url, quality, alternate)
                 }
-                currentCoroutineContext().ensureActive()
-                val alternate = if (url.isEmpty() && !musicInfo.isLocal)
-                    tryToggleSource(musicInfo, attempts, musicInfo.source, apiSourceId) else null
-                if (alternate != null) {
-                    url = alternate.url
-                    quality = alternate.quality
-                }
+                val (url, quality, alternate) = resolved ?: Triple("", preferredQuality, null)
                 currentCoroutineContext().ensureActive()
                 if (requestId != playbackRequestId) return@launch
                 if (url.isNotEmpty()) {
@@ -1155,6 +1192,7 @@ class PlayerController @Inject constructor(
                         requestId = requestId, startPositionMs = startPosition, autoPlay = playWhenReady,
                         artworkBytes = artworkBytes,
                     )
+                    handedOff = true
                     cancelAutoSkip()
                     _isPlaying.value = playWhenReady
                     if (playWhenReady) startProgressTracking()
@@ -1185,8 +1223,9 @@ class PlayerController @Inject constructor(
                 showError("播放失败: ${e.message}")
                 scheduleAutoSkip(requestId)
             } finally {
-                // Runs when URL preparation returns, without awaiting optional child work.
-                exoPlayerManager.endPreparingPlayback(requestId)
+                // The manager now owns a successful handoff until actual buffering/ready.
+                // Failed requests transfer the lock to the bounded delayed auto-skip.
+                if (!handedOff && autoSkipRequestId != requestId) exoPlayerManager.endPreparingPlayback(requestId)
             }
         }
     }
@@ -1394,12 +1433,21 @@ class PlayerController @Inject constructor(
 
     private fun scheduleAutoSkip(requestId: Long) {
         if (requestId != playbackRequestId || !playWhenReady) return
-        autoSkipJob?.cancel()
+        cancelAutoSkip()
+        autoSkipRequestId = requestId
+        exoPlayerManager.beginPreparingPlayback(requestId)
         autoSkipJob = scope.launch {
             delay(5000)
-            if (requestId == playbackRequestId && playWhenReady) {
-                // A failed song must not bypass an elapsed sleep timer or single-repeat mode.
-                if (sleepTimerEngine.shouldStopAtTrackEnd(requestId)) pause() else playNext(isAuto = false)
+            if (autoSkipRequestId != requestId) return@launch
+            autoSkipRequestId = null
+            autoSkipJob = null
+            try {
+                if (requestId == playbackRequestId && playWhenReady) {
+                    // A failed song must not bypass an elapsed sleep timer or single-repeat mode.
+                    if (sleepTimerEngine.shouldStopAtTrackEnd(requestId)) pause() else playNext(isAuto = false)
+                }
+            } finally {
+                exoPlayerManager.endPreparingPlayback(requestId)
             }
         }
     }
@@ -1407,6 +1455,8 @@ class PlayerController @Inject constructor(
     private fun cancelAutoSkip() {
         autoSkipJob?.cancel()
         autoSkipJob = null
+        autoSkipRequestId?.let(exoPlayerManager::endPreparingPlayback)
+        autoSkipRequestId = null
     }
 
     /**

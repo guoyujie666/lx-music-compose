@@ -21,10 +21,12 @@ class PlaybackPreparationLockTest {
     fun loadingHoldsABoundedLockUntilTheMatchingRequestFinishes() {
         preparation.begin(1L)
         assertTrue(held)
+        assertTrue(preparation.preparing.value)
         verify(exactly = 1) { wakeLock.setReferenceCounted(false) }
         verify(exactly = 1) { wakeLock.acquire(120_000L) }
         preparation.end(1L)
         assertFalse(held)
+        assertFalse(preparation.preparing.value)
         verify(exactly = 1) { wakeLock.release() }
     }
 
@@ -34,6 +36,7 @@ class PlaybackPreparationLockTest {
         preparation.begin(2L)
         preparation.end(1L)
         assertTrue(held)
+        assertTrue(preparation.preparing.value)
         verify(exactly = 0) { wakeLock.release() }
         verify(exactly = 2) { wakeLock.acquire(120_000L) }
         verify(exactly = 1) { wakeLock.setReferenceCounted(false) }
@@ -67,8 +70,11 @@ class PlaybackPreparationLockTest {
     fun missingPowerServiceDoesNotBlockPlaybackOrCleanup() {
         val unavailable = PlaybackPreparationLock { null }
         unavailable.begin(1L)
+        assertTrue(unavailable.preparing.value)
         unavailable.end(0L)
+        assertTrue(unavailable.preparing.value)
         unavailable.end(1L)
         unavailable.cancel()
+        assertFalse(unavailable.preparing.value)
     }
 }
