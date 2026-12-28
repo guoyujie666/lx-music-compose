@@ -44,6 +44,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -117,22 +119,24 @@ fun PlayDetailScreen(
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showSleepTimer by rememberSaveable { mutableStateOf(false) }
     var pendingPlaylistSong by remember { mutableStateOf<MusicInfo?>(null) }
-    val unobscured = !showSettings && !showSleepTimer && pendingPlaylistSong == null
+    var queueVisible by rememberSaveable { mutableStateOf(false) }
+    val unobscured = !showSettings && !showSleepTimer && pendingPlaylistSong == null && !queueVisible
     val pager = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
     val lyricsSelected = pager.settledPage == 1
-    val queuePager = rememberPagerState(pageCount = { 2 })
     var queueSorting by rememberSaveable { mutableStateOf(false) }
-    val playerSettled = queuePager.settledPage == 0 && !queuePager.isScrollInProgress
-    val showQueue = remember(scope, queuePager) { { scope.launch { queuePager.animateScrollToPage(1) }; Unit } }
-    val hideQueue = remember(scope, queuePager) {
+    val playerSettled = !queueVisible
+    val showQueue = remember { { queueVisible = true } }
+    val hideQueue = remember {
         {
-            if (queueSorting) queueSorting = false
-            else scope.launch { queuePager.animateScrollToPage(0) }
-            Unit
+            if (queueSorting) queueSorting = false else queueVisible = false
         }
     }
-    val coverSettled = playerSettled && !lyricsSelected && !pager.isScrollInProgress
+    val latestQueueBack = rememberUpdatedState(onQueueBackActionChange)
+    SideEffect { latestQueueBack.value(if (queueVisible) hideQueue else null) }
+    DisposableEffect(Unit) { onDispose { latestQueueBack.value(null) } }
+    // Opening a modal doesn't unmount or move the shared cover.
+    val coverSettled = !lyricsSelected && !pager.isScrollInProgress
     SideEffect { onCoverSettledChange(coverSettled) }
 
     val appColors = MaterialTheme.colorScheme
@@ -167,21 +171,9 @@ fun PlayDetailScreen(
                 )
             }
             PlaybackQueuePager(
-                pager = queuePager,
                 allowPlayerSwipe = !lyricsSelected && unobscured && !pager.isScrollInProgress,
-                queueCanSwipe = !queueSorting,
                 showQueue = showQueue,
-                hideQueue = hideQueue,
-                onBackActionChange = onQueueBackActionChange,
                 modifier = Modifier.fillMaxSize(),
-                queue = {
-                    val snapshot by viewModel.playbackQueue.collectAsStateWithLifecycle()
-                    PlaybackQueuePage(
-                        snapshot, hideQueue, viewModel::playQueueEntry, viewModel::removeQueueEntry,
-                        viewModel::moveQueueEntry, sorting = queueSorting,
-                        onSortingChange = { queueSorting = it },
-                    )
-                },
             ) {
                 Column(
                     Modifier.fillMaxSize().windowInsetsPadding(
@@ -194,7 +186,7 @@ fun PlayDetailScreen(
                         singer = song?.singer ?: t("select_song_to_play"),
                         onBack = onBack,
                         onAddToPlaylist = song?.let { snapshot -> { pendingPlaylistSong = snapshot } },
-                        modifier = if (lyricsSelected) Modifier.queueRevealSwipe(showQueue) else Modifier,
+                        modifier = Modifier.queueRevealSwipe(showQueue, enabled = lyricsSelected && unobscured),
                         qualityAction = {
                             if (song != null && !song.isLocal) key(track) {
                                 SongQualityMenu(
@@ -259,6 +251,20 @@ fun PlayDetailScreen(
         }
         if (showSleepTimer) SleepTimerDialog(viewModel, onDismiss = { showSleepTimer = false })
         if (showSettings) PlaySettingsSheet(viewModel = viewModel, onDismiss = { showSettings = false })
+        if (queueVisible) {
+            val snapshot by viewModel.playbackQueue.collectAsStateWithLifecycle()
+            val rowSettings by viewModel.queueRowSettings.collectAsStateWithLifecycle()
+            PlaybackQueueSheet(
+                snapshot = snapshot,
+                onDismiss = { queueVisible = false; queueSorting = false },
+                onPlay = viewModel::playQueueEntry,
+                onRemove = viewModel::removeQueueEntry,
+                onMove = viewModel::moveQueueEntry,
+                sorting = queueSorting,
+                onSortingChange = { queueSorting = it },
+                rowSettings = rowSettings,
+            )
+        }
     }
 }
 

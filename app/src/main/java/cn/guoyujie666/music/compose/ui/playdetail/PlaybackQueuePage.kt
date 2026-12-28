@@ -2,7 +2,6 @@ package cn.guoyujie666.music.compose.ui.playdetail
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -10,6 +9,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.WindowInsets
@@ -27,47 +27,48 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -75,69 +76,71 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import cn.guoyujie666.music.compose.core.model.AppSetting
 import cn.guoyujie666.music.compose.core.player.PlaybackQueueEntry
+import cn.guoyujie666.music.compose.ui.home.tabs.LibrarySongRow
+import cn.guoyujie666.music.compose.ui.common.PlayerModalBottomSheet
 import cn.guoyujie666.music.compose.core.player.PlaybackQueueSnapshot
-import cn.guoyujie666.music.compose.ui.common.AppBarBackButton
 import cn.guoyujie666.music.compose.ui.i18n.t
 import kotlinx.coroutines.launch
 
-/**
- * The player and queue share one vertical page stack and one navigation owner.
- * Lyrics need their own vertical scrolling, so in lyrics mode the header and
- * explicit reveal handle are the swipe targets instead of the lyric viewport.
- */
+/** Open the modal from available vertical gestures without moving the player.
+ * The cover can open it directly; lyrics retain native vertical scroll. */
 @Composable
 internal fun PlaybackQueuePager(
-    pager: PagerState,
     allowPlayerSwipe: Boolean,
     showQueue: () -> Unit,
-    hideQueue: () -> Unit,
     modifier: Modifier = Modifier,
-    onBackActionChange: ((() -> Unit)?) -> Unit = {},
-    queueCanSwipe: Boolean = true,
-    queue: @Composable () -> Unit,
     player: @Composable () -> Unit,
 ) {
-    val showingQueue = pager.settledPage == 1
-    val queueEngaged = pager.currentPage == 1 || pager.targetPage == 1 || showingQueue
-    val currentBackAction = rememberUpdatedState(onBackActionChange)
-    SideEffect { currentBackAction.value(if (queueEngaged) hideQueue else null) }
-    DisposableEffect(Unit) { onDispose { currentBackAction.value(null) } }
-    val label = t(if (showingQueue && !queueCanSwipe) "done" else if (showingQueue) "playback_queue_close" else "playback_queue_open")
-    VerticalPager(
-        state = pager,
-        // Keep the player composed while advancing to the queue and vice versa.
-        beyondViewportPageCount = 1,
-        userScrollEnabled = if (queueEngaged) queueCanSwipe else allowPlayerSwipe,
-        modifier = modifier.testTag("playerQueuePager").semantics {
-            customActions = listOf(CustomAccessibilityAction(label) {
-                if (showingQueue) hideQueue() else showQueue()
-                true
-            })
-        },
-    ) { page ->
-        if (page == 0) player() else queue()
-    }
+    val label = t("playback_queue_open")
+    Box(
+        modifier.testTag("playerQueuePager")
+            .queueRevealSwipe(showQueue, enabled = allowPlayerSwipe)
+            .semantics { customActions = listOf(CustomAccessibilityAction(label) { showQueue(); true }) },
+    ) { player() }
 }
 
-/** Dedicated non-scrolling gesture surface for the lyrics page. */
-internal fun Modifier.queueRevealSwipe(open: () -> Unit): Modifier = pointerInput(open) {
-    var vertical = 0f
-    detectVerticalDragGestures(
-        onDragStart = { vertical = 0f },
-        onVerticalDrag = { change, amount -> change.consume(); vertical += amount },
-        onDragEnd = { if (vertical < -24.dp.toPx()) open() },
-        onDragCancel = { vertical = 0f },
-    )
+/** A stable, direction-locked recognizer. In Main pass descendants get first
+ * refusal; never steal cover/lyric paging, seek or normal scrolling. */
+@Composable
+internal fun Modifier.queueRevealSwipe(open: () -> Unit, enabled: Boolean = true): Modifier {
+    val latestOpen = rememberUpdatedState(open)
+    val latestEnabled = rememberUpdatedState(enabled)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+            if (!latestEnabled.value) return@awaitEachGesture
+            val slop = viewConfiguration.touchSlop
+            var vertical = false
+            while (true) {
+                val event = awaitPointerEvent(if (vertical) PointerEventPass.Initial else PointerEventPass.Main)
+                if (event.changes.any { it.id != down.id && it.pressed }) break
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (change.isConsumed) break
+                val delta = change.position - down.position
+                if (!vertical && (abs(delta.x) > slop || abs(delta.y) > slop)) {
+                    // Once horizontal/downward, never reclassify the gesture.
+                    if (abs(delta.x) >= abs(delta.y) || delta.y >= 0f) break
+                    vertical = true
+                }
+                if (vertical) change.consume()
+                if (!change.pressed) {
+                    if (vertical && event.type == PointerEventType.Release && delta.y < -24.dp.toPx()) {
+                        latestOpen.value()
+                    }
+                    break
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -155,7 +158,14 @@ internal fun QueueRevealHandle(open: () -> Unit) {
     }
 }
 
-private data class QueueDrag(val key: Long, val y: Float, val rowHeight: Int, val moved: Boolean = false)
+private data class QueueDrag(
+    val key: Long,
+    val y: Float,
+    val rowHeight: Int,
+    val base: PlaybackQueueSnapshot,
+    val moved: Boolean = false,
+    val drop: QueueDrop? = null,
+)
 private data class QueueDrop(val toLater: Boolean, val beforeKey: Long?)
 
 /** Built once for each immutable list replacement, not on pointer events. */
@@ -167,8 +177,6 @@ private class QueueGroupIndex(val entries: List<PlaybackQueueEntry>) {
     fun entry(key: Long): PlaybackQueueEntry? = entries.getOrNull(indexOf(key))
     fun firstAtOrAfter(index: Int, excluding: Long): Long? =
         entries.getOrNull(index)?.let { if (it.key == excluding) entries.getOrNull(index + 1)?.key else it.key }
-    fun lastExcept(excluding: Long?): Long? =
-        entries.lastOrNull()?.let { if (it.key == excluding) entries.getOrNull(entries.lastIndex - 1)?.key else it.key }
 }
 
 private class QueueIndex(val later: QueueGroupIndex, val regular: QueueGroupIndex, val currentKey: Long?) {
@@ -185,8 +193,12 @@ private fun resolveQueueDrop(index: QueueIndex, drag: QueueDrag, layout: LazyLis
     val fromLater = index.later.contains(drag.key)
     val y = drag.y + layout.viewportStartOffset
     val visible = layout.visibleItemsInfo
+    val placeholder = visible.firstOrNull { it.key == drag.key }
+    if (drag.drop != null && placeholder != null && y in placeholder.offset.toFloat()..(placeholder.offset + placeholder.size).toFloat()) {
+        return drag.drop
+    }
     val regularHeader = visible.firstOrNull { it.key == "regular-label" }
-    val closest = visible.minByOrNull { abs(it.offset + it.size / 2f - y) }
+    val closest = visible.filterNot { it.key == drag.key }.minByOrNull { abs(it.offset + it.size / 2f - y) }
     val toLater = fromLater && when {
         regularHeader != null -> y < regularHeader.offset
         closest == null -> true
@@ -210,14 +222,73 @@ private fun resolveQueueDrop(index: QueueIndex, drag: QueueDrag, layout: LazyLis
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PlaybackQueuePage(
+internal fun PlaybackQueueSheet(
     snapshot: PlaybackQueueSnapshot,
-    onBack: () -> Unit,
+    onDismiss: () -> Unit,
     onPlay: (Long) -> Boolean,
     onRemove: (Long) -> Boolean,
     onMove: (Long, Boolean, Long?) -> Boolean = { _, _, _ -> false },
     sorting: Boolean = false,
     onSortingChange: (Boolean) -> Unit = {},
+    rowSettings: AppSetting = AppSetting(),
+) {
+    val editing = rememberUpdatedState(sorting)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = {
+        it != SheetValue.Hidden || !editing.value
+    })
+    PlayerModalBottomSheet(
+        onDismiss = { if (sorting) onSortingChange(false) else onDismiss() },
+        sheetState = sheetState,
+        gesturesEnabled = !sorting,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !sorting),
+        modifier = Modifier.testTag("playbackQueueSheet"),
+        handleTag = "playbackQueueSheetHandle",
+    ) {
+        // The sheet lives in its own Android ComponentDialog. Register on its
+        // view-tree dispatcher, rather than the activity/navigation dispatcher.
+        val dialogOwner = LocalView.current.findViewTreeOnBackPressedDispatcherOwner()
+        if (dialogOwner != null) {
+            CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides dialogOwner) {
+                BackHandler(enabled = sorting) { onSortingChange(false) }
+            }
+        }
+        PlaybackQueuePage(
+            snapshot = snapshot,
+            onPlay = onPlay,
+            onRemove = onRemove,
+            onMove = onMove,
+            sorting = sorting,
+            onSortingChange = onSortingChange,
+            rowSettings = rowSettings,
+            modifier = Modifier.height((LocalConfiguration.current.screenHeightDp * .72f).dp),
+        )
+    }
+}
+
+/** A visual, reversible working order. Player state changes only on release. */
+private fun previewOrder(base: PlaybackQueueSnapshot, drag: QueueDrag?, drop: QueueDrop?): PlaybackQueueSnapshot {
+    if (drag == null || drop == null) return base
+    val source = (base.later + base.regular).firstOrNull { it.key == drag.key } ?: return base
+    val later = base.later.filterNot { it.key == drag.key }.toMutableList()
+    val regular = base.regular.filterNot { it.key == drag.key }.toMutableList()
+    val destination = if (drop.toLater) later else regular
+    val at = drop.beforeKey?.let { key -> destination.indexOfFirst { it.key == key } } ?: destination.size
+    if (at < 0) return base
+    destination.add(at, source)
+    return base.copy(later = later, regular = regular)
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PlaybackQueuePage(
+    snapshot: PlaybackQueueSnapshot,
+    onPlay: (Long) -> Boolean,
+    onRemove: (Long) -> Boolean,
+    onMove: (Long, Boolean, Long?) -> Boolean,
+    sorting: Boolean,
+    onSortingChange: (Boolean) -> Unit,
+    rowSettings: AppSetting,
+    modifier: Modifier = Modifier,
 ) {
     val current = snapshot.current
     val laterIndex = remember(snapshot.later) { QueueGroupIndex(snapshot.later) }
@@ -230,8 +301,14 @@ internal fun PlaybackQueuePage(
     val direction = LocalLayoutDirection.current
     val state = rememberLazyListState()
     var drag by remember { mutableStateOf<QueueDrag?>(null) }
-    val activeDrag = drag
-    val drop = activeDrag?.let { resolveQueueDrop(index, it, state.layoutInfo) }
+    val latestSnapshot = rememberUpdatedState(snapshot)
+    // Any external queue change cancels this preview, including a track advance.
+    val activeDrag = drag?.takeIf { sorting && it.base == snapshot && index.canMove(it.key) }
+    val drop = activeDrag?.drop
+    val dragKey = activeDrag?.key
+    val visual = remember(snapshot, dragKey, drop) { previewOrder(snapshot, activeDrag, drop) }
+    val visualLater = remember(visual.later) { QueueGroupIndex(visual.later) }
+    val visualRegular = remember(visual.regular) { QueueGroupIndex(visual.regular) }
     // Normal long press enters a persistent editor, but never starts a drag.
     // In the editor only the end handle of a non-current row begins a direct
     // drag; elsewhere the list retains ordinary scrolling rather than playing.
@@ -256,7 +333,7 @@ internal fun PlaybackQueuePage(
             // list insets and 16dp ListItem padding on both layout directions.
             val endDistance = if (direction == LayoutDirection.Ltr) size.width - start.position.x else start.position.x
             if (endDistance !in 16.dp.toPx()..82.dp.toPx()) return@awaitEachGesture
-            drag = QueueDrag(key, start.position.y, row.size)
+            drag = QueueDrag(key, start.position.y, row.size, latestSnapshot.value)
             start.consume()
             val touchSlop = viewConfiguration.touchSlop
             try {
@@ -267,14 +344,17 @@ internal fun PlaybackQueuePage(
                     if (change.isConsumed) break
                     val active = drag ?: break
                     // A song can advance or disappear while holding the pointer.
-                    if (!latest.value.canMove(active.key)) break
-                    val updated = active.copy(y = change.position.y,
-                        moved = active.moved || abs(change.position.y - start.position.y) >= touchSlop)
-                    drag = updated
+                    if (active.base != latestSnapshot.value || !latest.value.canMove(active.key)) break
+                    val moving = active.moved || abs(change.position.y - start.position.y) >= touchSlop
+                    val updated = active.copy(y = change.position.y, moved = moving)
+                    val candidate = if (moving && (updated.y != active.y || !active.moved)) {
+                        resolveQueueDrop(latest.value, updated, state.layoutInfo)
+                    } else active.drop
+                    drag = updated.copy(drop = candidate)
                     change.consume()
                     if (!change.pressed) {
                         if (updated.moved && event.type == PointerEventType.Release) {
-                            resolveQueueDrop(latest.value, updated, state.layoutInfo)?.let { destination ->
+                            candidate?.let { destination ->
                                 move.value(key, destination.toLater, destination.beforeKey)
                             }
                         }
@@ -300,57 +380,66 @@ internal fun PlaybackQueuePage(
                 item.y > height - edge -> speed * ((item.y - (height - edge)) / edge).coerceIn(0f, 1f)
                 else -> 0f
             }
-            if (delta != 0f) state.scrollBy(delta)
+            if (item.base != latestSnapshot.value || !latest.value.canMove(item.key)) break
+            if (delta != 0f && state.scrollBy(delta) != 0f) {
+                // Re-evaluate only after actual movement; never churn the queue
+                // every frame while the finger is stationary.
+                drag?.takeIf { it.base == latestSnapshot.value }?.let { currentDrag ->
+                    drag = currentDrag.copy(drop = resolveQueueDrop(latest.value, currentDrag, state.layoutInfo))
+                }
+            }
         }
     }
     Column(
-        Modifier.fillMaxSize().windowInsetsPadding(
-            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
-        ),
+        modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
     ) {
-        TopAppBar(
-            title = { Text(t(if (sorting) "playback_queue_sorting" else "playback_queue")) },
-            navigationIcon = { AppBarBackButton(onBack) },
-            actions = {
-                if (sorting) TextButton(onClick = { onSortingChange(false) }) { Text(t("done")) }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-        )
-        // Hold the pointer on a stable ancestor, not on the lazy list's
-        // scrollable modifier chain. Taking ownership must survive recomposition,
-        // and moving the source row outside the viewport must not cancel it.
-        // The ancestor consumes drag changes in Initial; scrolling therefore
-        // stays available elsewhere without replacing its pointer handler.
+        Row(
+            Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 12.dp)
+                .testTag("playbackQueueHeader"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                t(if (sorting) "playback_queue_sorting" else "playback_queue"),
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
+            if (sorting) TextButton(onClick = { onSortingChange(false) }) { Text(t("done")) }
+        }
+        // Keep the pointer owner above the lazy rows so rearranging or scrolling
+        // them can't cancel the gesture. The held row becomes a transparent
+        // placeholder at its live destination; stable-key siblings move aside.
         Box(Modifier.weight(1f).fillMaxWidth().then(reorderGesture)) {
             LazyColumn(
                 state = state,
                 modifier = Modifier.fillMaxSize().testTag("playbackQueueList"),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
                 if (detachedCurrent != null) {
                     item(key = "now-label") { QueueHeading(t("playback_queue_now")) }
                     item(key = detachedCurrent.key) {
-                        QueueRow(detachedCurrent, current = true, onPlay, onRemove)
+                        QueueRow(detachedCurrent, true, 0, 1, rowSettings, onPlay, onRemove)
                     }
                 }
-                if (snapshot.later.isNotEmpty()) {
-                    item(key = "later-label") {
-                        QueueHeading(t("play_later"), markAfter = drop != null && drop.toLater && drop.beforeKey == null &&
-                            laterIndex.lastExcept(activeDrag?.key) == null)
-                    }
-                    items(snapshot.later, key = { it.key }) { entry ->
-                        QueueGroupRow(entry, laterIndex, true, current?.key, activeDrag, drop, sorting, { onSortingChange(true) }, onPlay, onRemove, onMove)
+                // Keep the origin heading during transfer, allowing a drag
+                // to reverse into the priority section. It disappears on drop.
+                if (visual.later.isNotEmpty() || (activeDrag != null && snapshot.later.isNotEmpty())) {
+                    item(key = "later-label") { QueueHeading(t("play_later")) }
+                    items(visual.later, key = { it.key }, contentType = { "song" }) { entry ->
+                        val placement = if (dragKey == entry.key) Modifier else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+                        QueueGroupRow(entry, visualLater, true, current?.key, activeDrag, sorting,
+                            { onSortingChange(true) }, onPlay, onRemove, onMove, rowSettings, placement)
                     }
                 }
                 item(key = "regular-label") {
-                    QueueHeading(t("playback_queue_regular"), markAfter = drop != null && !drop.toLater && drop.beforeKey == null &&
-                        regularIndex.lastExcept(activeDrag?.key) == null)
+                    QueueHeading(t("playback_queue_regular"), if (dragKey == null) Modifier else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null))
                 }
-                items(snapshot.regular, key = { it.key }) { entry ->
-                    QueueGroupRow(entry, regularIndex, false, current?.key, activeDrag, drop, sorting, { onSortingChange(true) }, onPlay, onRemove, onMove)
+                items(visual.regular, key = { it.key }, contentType = { "song" }) { entry ->
+                    val placement = if (dragKey == entry.key) Modifier else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+                    QueueGroupRow(entry, visualRegular, false, current?.key, activeDrag, sorting,
+                        { onSortingChange(true) }, onPlay, onRemove, onMove, rowSettings, placement)
                 }
-                if (snapshot.regular.isEmpty() && snapshot.later.isEmpty() && detachedCurrent == null) {
+                if (visual.regular.isEmpty() && visual.later.isEmpty() && detachedCurrent == null) {
                     item(key = "empty-state") {
                         Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                             Text(t("playback_queue_empty"), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -359,16 +448,23 @@ internal fun PlaybackQueuePage(
                 }
             }
             val held = activeDrag?.let { index.entry(it.key) }
-            if (activeDrag != null && held != null && held.key != current?.key) {
+            if (activeDrag != null && held != null) {
                 val position = (activeDrag.y - activeDrag.rowHeight / 2f).roundToInt()
                     .coerceIn(0, (state.layoutInfo.viewportSize.height - activeDrag.rowHeight).coerceAtLeast(0))
-                ListItem(
-                    headlineContent = { Text(held.song.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text(t("playback_queue_dragging")) },
+                val group = if (visualLater.contains(held.key)) visualLater else visualRegular
+                LibrarySongRow(
+                    song = held.song, index = group.indexOf(held.key), segmentIndex = 0, segmentCount = 1,
+                    showAlbum = rowSettings.listIsShowAlbumName,
+                    showSource = rowSettings.listIsShowSource,
+                    showDuration = rowSettings.listIsShowInterval,
+                    current = false, onClick = null,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).offset { IntOffset(0, position) }
-                        .zIndex(1f).clip(RoundedCornerShape(18.dp)).alpha(.94f)
-                        .clearAndSetSemantics { testTag = "queueDragPreview" },
-                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                        .zIndex(1f).alpha(.94f).clearAndSetSemantics { testTag = "queueDragPreview" },
+                    dragHandle = {
+                        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.DragHandle, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
                 )
             }
         }
@@ -382,68 +478,58 @@ private fun QueueGroupRow(
     toLater: Boolean,
     currentKey: Long?,
     drag: QueueDrag?,
-    drop: QueueDrop?,
     sorting: Boolean,
     onEnterSorting: () -> Unit,
     onPlay: (Long) -> Boolean,
     onRemove: (Long) -> Boolean,
     onMove: (Long, Boolean, Long?) -> Boolean,
+    rowSettings: AppSetting,
+    modifier: Modifier = Modifier,
 ) {
     val index = group.indexOf(entry.key)
     val upLabel = t("playback_queue_move_up")
     val downLabel = t("playback_queue_move_down")
     val regularLabel = t("playback_queue_move_regular")
-    val markBefore = drop != null && drop.toLater == toLater && drop.beforeKey == entry.key
-    val markAfter = drop != null && drop.toLater == toLater && drop.beforeKey == null &&
-        group.lastExcept(drag?.key) == entry.key
-    Box(Modifier.fillMaxWidth()) {
-        QueueRow(
-            entry, currentKey == entry.key, onPlay, onRemove,
-            dragging = drag?.key == entry.key,
-            dragActive = drag != null,
-            sorting = sorting,
-            onEnterSorting = onEnterSorting,
-            moves = buildList {
-                if (index > 0) add(CustomAccessibilityAction(upLabel) {
-                    onMove(entry.key, toLater, group.entries[index - 1].key)
-                })
-                if (index in 0 until group.entries.lastIndex) add(CustomAccessibilityAction(downLabel) {
-                    onMove(entry.key, toLater, group.entries.getOrNull(index + 2)?.key)
-                })
-                if (toLater) add(CustomAccessibilityAction(regularLabel) {
-                    onMove(entry.key, false, null)
-                })
-            },
-        )
-        if (markBefore || markAfter) DropMarker(Modifier.align(if (markBefore) Alignment.TopCenter else Alignment.BottomCenter))
-    }
+    QueueRow(
+        entry, currentKey == entry.key, index, group.entries.size, rowSettings, onPlay, onRemove,
+        modifier = modifier,
+        dragging = drag?.key == entry.key,
+        dragActive = drag != null,
+        sorting = sorting,
+        onEnterSorting = onEnterSorting,
+        moves = buildList {
+            if (index > 0) add(CustomAccessibilityAction(upLabel) {
+                onMove(entry.key, toLater, group.entries[index - 1].key)
+            })
+            if (index in 0 until group.entries.lastIndex) add(CustomAccessibilityAction(downLabel) {
+                onMove(entry.key, toLater, group.entries.getOrNull(index + 2)?.key)
+            })
+            if (toLater) add(CustomAccessibilityAction(regularLabel) { onMove(entry.key, false, null) })
+        },
+    )
 }
 
 @Composable
-private fun DropMarker(modifier: Modifier) {
-    Box(modifier.fillMaxWidth().height(3.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
+private fun QueueHeading(label: String, modifier: Modifier = Modifier) {
+    Text(
+        label,
+        modifier.fillMaxWidth().padding(start = 12.dp, top = 12.dp, bottom = 6.dp).semantics { heading() },
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+    )
 }
 
-@Composable
-private fun QueueHeading(label: String, markAfter: Boolean = false) {
-    Box(Modifier.fillMaxWidth()) {
-        Text(
-            label,
-            Modifier.padding(start = 12.dp, top = 12.dp, bottom = 6.dp).semantics { heading() },
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        if (markAfter) DropMarker(Modifier.align(Alignment.BottomCenter))
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun QueueRow(
     entry: PlaybackQueueEntry,
     current: Boolean,
+    index: Int,
+    count: Int,
+    rowSettings: AppSetting,
     onPlay: (Long) -> Boolean,
     onRemove: (Long) -> Boolean,
+    modifier: Modifier = Modifier,
     dragging: Boolean = false,
     dragActive: Boolean = false,
     sorting: Boolean = false,
@@ -452,15 +538,14 @@ private fun QueueRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val removeLabel = t("playback_queue_remove")
-    val currentLabel = t("library_current_song")
     val sortLabel = t("playback_queue_sorting")
     val remove = rememberUpdatedState(onRemove)
     val scope = rememberCoroutineScope()
     val dismiss = rememberSwipeToDismissBoxState()
-    val rowShape = RoundedCornerShape(18.dp)
+    val rowShape = ListItemDefaults.segmentedShapes(index, count).shape
     SwipeToDismissBox(
         state = dismiss,
-        modifier = Modifier.fillMaxWidth().clip(rowShape).alpha(if (dragging) .3f else 1f).testTag("queueRow:${entry.key}"),
+        modifier = modifier.fillMaxWidth().clip(rowShape).alpha(if (dragging) 0f else 1f).testTag("queueRow:${entry.key}"),
         enableDismissFromStartToEnd = false,
         enableDismissFromEndToStart = !current,
         gesturesEnabled = !current && !dragActive && !sorting,
@@ -480,34 +565,25 @@ private fun QueueRow(
             }
         },
     ) {
-        ListItem(
-            headlineContent = { Text(entry.song.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = { Text(entry.song.singer, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            leadingContent = if (current) ({
-                Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(28.dp))
-            }) else null,
-            trailingContent = if (sorting && !current) ({
+        LibrarySongRow(
+            song = entry.song, index = index, segmentIndex = index, segmentCount = count,
+            showAlbum = rowSettings.listIsShowAlbumName,
+            showSource = rowSettings.listIsShowSource,
+            showDuration = rowSettings.listIsShowInterval,
+            current = current,
+            onClick = if (current || sorting || dragActive) null else ({ onPlay(entry.key) }),
+            modifier = Modifier.then(
+                if (current) Modifier else Modifier.semantics(mergeDescendants = sorting) {
+                    customActions = if (dragActive) emptyList() else if (sorting) moves
+                        else listOf(CustomAccessibilityAction(removeLabel) { remove.value(entry.key) }) +
+                            listOfNotNull(onEnterSorting?.let { enter -> CustomAccessibilityAction(sortLabel) { enter(); true } })
+                }
+            ),
+            dragHandle = if (sorting && !current) ({
                 Box(Modifier.size(44.dp).testTag("queueDragHandle:${entry.key}"), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.DragHandle, t("playback_queue_drag_handle"), tint = scheme.onSurfaceVariant)
                 }
-            }) else entry.song.interval?.let { duration ->
-                { Text(duration, style = MaterialTheme.typography.labelSmall) }
-            },
-            modifier = Modifier.fillMaxWidth().then(
-                if (current) Modifier.semantics { stateDescription = currentLabel }
-                else Modifier.then(if (sorting) Modifier else Modifier.clickable(enabled = !dragActive) { onPlay(entry.key) })
-                    .semantics(mergeDescendants = sorting) {
-                        customActions = if (dragActive) emptyList() else if (sorting) moves
-                            else listOf(CustomAccessibilityAction(removeLabel) { remove.value(entry.key) }) +
-                                listOfNotNull(onEnterSorting?.let { enter -> CustomAccessibilityAction(sortLabel) { enter(); true } })
-                    }
-            ),
-            colors = ListItemDefaults.colors(
-                containerColor = if (current) scheme.primaryContainer else scheme.surfaceContainer,
-                headlineColor = if (current) scheme.onPrimaryContainer else scheme.onSurface,
-                supportingColor = if (current) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                leadingIconColor = if (current) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-            ),
+            }) else null,
         )
     }
 }

@@ -2,6 +2,7 @@ package cn.guoyujie666.music.compose.ui.playdetail
 
 import android.os.SystemClock
 import android.view.InputDevice
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import android.view.MotionEvent
 import android.view.View
 import androidx.compose.foundation.layout.Box
@@ -20,12 +21,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -49,7 +49,6 @@ class PlaybackQueueUiTest {
     private val b = entry(2, "Normal next", "duplicate")
     private val c = entry(3, "Other placement", "duplicate")
     private val later = entry(4, "Requested later")
-    private var queueBack: (() -> Unit)? = null
     private val removed = mutableListOf<Long>()
     private val selected = mutableListOf<Long>()
     private val moved = mutableListOf<Triple<Long, Boolean, Long?>>()
@@ -80,74 +79,81 @@ class PlaybackQueueUiTest {
         ui.waitForIdle()
     }
 
+    // ModalBottomSheet owns a separate Dialog window. Exercise its real
+    // AndroidX Back dispatcher rather than calling an app-level close callback.
+    private fun sheetHost(): View = (ui.onNodeWithTag("playbackQueueList")
+        .fetchSemanticsNode().root as ViewRootForTest).view
+
+    private fun pressQueueBack() {
+        val owner = requireNotNull(sheetHost().findViewTreeOnBackPressedDispatcherOwner()) {
+            "The sheet must have its own AndroidX Back dispatcher"
+        }
+        ui.runOnUiThread { owner.onBackPressedDispatcher.onBackPressed() }
+        ui.waitForIdle()
+    }
+
     private fun mount(initial: PlaybackQueueSnapshot): androidx.compose.runtime.MutableState<PlaybackQueueSnapshot> {
         val state = mutableStateOf(initial)
         ui.setContent {
             MaterialTheme {
-                val view = LocalView.current
-                SideEffect { touchHost = view }
                 val media = rememberPagerState { 2 }
-                val queue = rememberPagerState { 2 }
                 val scope = rememberCoroutineScope()
                 var sorting by remember { mutableStateOf(false) }
-                val open = remember { { scope.launch { queue.animateScrollToPage(1) }; Unit } }
-                val close = remember { { if (sorting) sorting = false else scope.launch { queue.animateScrollToPage(0) }; Unit } }
+                var queueVisible by remember { mutableStateOf(false) }
+                val open = remember { { queueVisible = true } }
+                val dismiss = remember { { queueVisible = false; sorting = false } }
+                if (queueVisible) {
+                    PlaybackQueueSheet(
+                        snapshot = state.value,
+                        onDismiss = dismiss,
+                        onPlay = { key ->
+                            selected += key
+                            val found = (state.value.later + state.value.regular).firstOrNull { it.key == key }
+                            if (found == null) false
+                            else {
+                                state.value = state.value.copy(current = found, later = state.value.later.filterNot { it.key == key })
+                                true
+                            }
+                        },
+                        onRemove = { key ->
+                            if (key == state.value.current?.key) false
+                            else {
+                                removed += key
+                                state.value = state.value.copy(
+                                    later = state.value.later.filterNot { it.key == key },
+                                    regular = state.value.regular.filterNot { it.key == key },
+                                )
+                                true
+                            }
+                        },
+                        sorting = sorting,
+                        onSortingChange = { sorting = it },
+                        onMove = { key, toLater, beforeKey ->
+                            moveAttempts += key
+                            val old = state.value
+                            val source = (old.regular + old.later).firstOrNull { it.key == key }
+                            if (source == null || key == old.current?.key ||
+                                (toLater && old.later.none { it.key == key })) false
+                            else {
+                                val laterItems = old.later.filterNot { it.key == key }.toMutableList()
+                                val regularItems = old.regular.filterNot { it.key == key }.toMutableList()
+                                val target = if (toLater) laterItems else regularItems
+                                val index = beforeKey?.let { id -> target.indexOfFirst { it.key == id } } ?: target.size
+                                if (index < 0) false
+                                else {
+                                    target.add(index, source)
+                                    moved += Triple(key, toLater, beforeKey)
+                                    state.value = old.copy(later = laterItems, regular = regularItems)
+                                    true
+                                }
+                            }
+                        },
+                    )
+                }
                 PlaybackQueuePager(
-                    pager = queue,
                     allowPlayerSwipe = media.settledPage == 0 && !media.isScrollInProgress,
-                    queueCanSwipe = !sorting,
                     showQueue = open,
-                    hideQueue = close,
-                    onBackActionChange = { queueBack = it },
                     modifier = Modifier.size(300.dp, 460.dp),
-                    queue = {
-                        PlaybackQueuePage(
-                            snapshot = state.value,
-                            onBack = close,
-                            onPlay = { key ->
-                                selected += key
-                                val found = (state.value.later + state.value.regular).firstOrNull { it.key == key }
-                                if (found == null) false
-                                else {
-                                    state.value = state.value.copy(current = found, later = state.value.later.filterNot { it.key == key })
-                                    true
-                                }
-                            },
-                            onRemove = { key ->
-                                if (key == state.value.current?.key) false
-                                else {
-                                    removed += key
-                                    state.value = state.value.copy(
-                                        later = state.value.later.filterNot { it.key == key },
-                                        regular = state.value.regular.filterNot { it.key == key },
-                                    )
-                                    true
-                                }
-                            },
-                            sorting = sorting,
-                            onSortingChange = { sorting = it },
-                            onMove = { key, toLater, beforeKey ->
-                                moveAttempts += key
-                                val old = state.value
-                                val source = (old.regular + old.later).firstOrNull { it.key == key }
-                                if (source == null || key == old.current?.key ||
-                                    (toLater && old.later.none { it.key == key })) false
-                                else {
-                                    val laterItems = old.later.filterNot { it.key == key }.toMutableList()
-                                    val regularItems = old.regular.filterNot { it.key == key }.toMutableList()
-                                    val target = if (toLater) laterItems else regularItems
-                                    val index = beforeKey?.let { id -> target.indexOfFirst { it.key == id } } ?: target.size
-                                    if (index < 0) false
-                                    else {
-                                        target.add(index, source)
-                                        moved += Triple(key, toLater, beforeKey)
-                                        state.value = old.copy(later = laterItems, regular = regularItems)
-                                        true
-                                    }
-                                }
-                            },
-                        )
-                    },
                 ) {
                     Column(Modifier.fillMaxSize()) {
                         Box(
@@ -179,6 +185,7 @@ class PlaybackQueueUiTest {
     private fun showBySwipe() {
         ui.onNodeWithTag("cover").performTouchInput { swipeUp(durationMillis = 250) }
         ui.onNodeWithText(Strings.get("playback_queue")).assertIsDisplayed()
+        ui.onNode(isDialog()).assertExists()
     }
 
     private fun row(key: Long) = ui.onNodeWithTag("queueRow:$key", useUnmergedTree = true)
@@ -189,9 +196,9 @@ class PlaybackQueueUiTest {
         showBySwipe()
         ui.onNodeWithText(Strings.get("play_later")).assertDoesNotExist()
         row(a.key).assertIsDisplayed()
-        ui.runOnIdle { assertNotNull(queueBack); queueBack!!.invoke() }
+        pressQueueBack()
+        ui.onNodeWithText(Strings.get("playback_queue")).assertDoesNotExist()
         ui.onNodeWithText("Album art").assertIsDisplayed()
-        ui.runOnIdle { assertNull(queueBack) }
     }
 
     @Test fun laterSectionAboveRegularAndExactSwipeRemoval() {
@@ -240,12 +247,13 @@ class PlaybackQueueUiTest {
         ui.onNodeWithTag("media").performTouchInput { swipeLeft() }
         ui.onNodeWithText("Lyric line 0").assertIsDisplayed()
         ui.onNodeWithTag("lyrics").performTouchInput { swipeUp() }
-        ui.runOnIdle { assertNull(queueBack) }
+        ui.onNodeWithTag("playbackQueueList").assertDoesNotExist()
         ui.onNodeWithTag("header").performTouchInput {
             swipe(start = Offset(center.x, height * .85f), end = Offset(center.x, height * .05f), durationMillis = 100)
         }
         ui.onNodeWithText(Strings.get("playback_queue")).assertIsDisplayed()
-        ui.runOnIdle { queueBack!!.invoke() }
+        pressQueueBack()
+        ui.onNodeWithTag("playbackQueueList").assertDoesNotExist()
         ui.onNodeWithTag("lyrics").assertIsDisplayed()
     }
 
@@ -255,7 +263,8 @@ class PlaybackQueueUiTest {
         ui.onNodeWithTag("lyrics").assertIsDisplayed()
         ui.onNodeWithTag("playerQueueHandle").performClick()
         ui.onNodeWithText(Strings.get("playback_queue")).assertIsDisplayed()
-        ui.runOnIdle { queueBack!!.invoke() }
+        pressQueueBack()
+        ui.onNodeWithTag("playbackQueueList").assertDoesNotExist()
         ui.onNodeWithTag("lyrics").assertIsDisplayed()
     }
 
@@ -264,13 +273,16 @@ class PlaybackQueueUiTest {
         mount(PlaybackQueueSnapshot(regular = many, current = many.first()))
         showBySwipe()
         ui.onNodeWithTag("playbackQueueList").performTouchInput { swipeUp() }
-        ui.runOnIdle { assertNotNull(queueBack) }
+        ui.onNodeWithText(Strings.get("playback_queue")).assertIsDisplayed()
         ui.onNodeWithTag("playbackQueueList").performTouchInput { swipeDown() }
         ui.onNodeWithText(Strings.get("playback_queue")).assertIsDisplayed()
-        // Start outside the scrolling list and drag down into it.
-        ui.onNodeWithTag("playerQueuePager").performTouchInput {
-            swipe(start = Offset(center.x, height * .08f), end = Offset(center.x, height * .93f), durationMillis = 300)
+        // A downward drag from the sheet chrome, not the underlying player,
+        // dismisses the real modal surface.
+        val listHeight = ui.onNodeWithTag("playbackQueueList").fetchSemanticsNode().boundsInRoot.height
+        ui.onNodeWithTag("playbackQueueHeader", useUnmergedTree = true).performTouchInput {
+            swipe(start = center, end = Offset(center.x, center.y + listHeight * .90f), durationMillis = 300)
         }
+        ui.onNodeWithTag("playbackQueueList").assertDoesNotExist()
         ui.onNodeWithText("Album art").assertIsDisplayed()
     }
 
@@ -294,6 +306,89 @@ class PlaybackQueueUiTest {
             moveTo(end)
             advanceEventTime(80)
             if (cancelDrag) cancel() else up()
+        }
+    }
+
+    private fun heldDrag(
+        fromKey: Long,
+        toKey: Long,
+        targetFraction: Float,
+        cancelDrag: Boolean = false,
+        whileHeld: () -> Unit,
+    ) {
+        val start = ui.onNodeWithTag("queueDragHandle:$fromKey", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot.center
+        val target = row(toKey).fetchSemanticsNode().boundsInRoot
+        val end = Offset(target.center.x, target.top + target.height * targetFraction)
+        touchHost = sheetHost()
+        ui.mainClock.autoAdvance = false
+        var holding = false
+        try {
+            frameworkTouch(MotionEvent.ACTION_DOWN, start)
+            holding = true
+            frameworkTouch(MotionEvent.ACTION_MOVE, start + Offset(0f, if (end.y > start.y) 12f else -12f))
+            frameworkTouch(MotionEvent.ACTION_MOVE, end)
+            flushInputFrame()
+            // Verify actual layout displacement while the pointer is held.
+            ui.mainClock.advanceTimeBy(360)
+            ui.waitForIdle()
+            ui.onNodeWithTag("queueDragPreview", useUnmergedTree = true).assertIsDisplayed()
+            whileHeld()
+            frameworkTouch(if (cancelDrag) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP, end)
+            holding = false
+            flushInputFrame()
+        } finally {
+            if (holding) runCatching { frameworkTouch(MotionEvent.ACTION_CANCEL, end) }
+            ui.mainClock.autoAdvance = true
+        }
+        ui.waitForIdle()
+    }
+
+    @Test fun heldCrossGroupDragVisiblyDisplacesRegularRowsBeforeCommit() {
+        val state = mount(PlaybackQueueSnapshot(later = listOf(later), regular = listOf(a, b, c), current = a))
+        showBySwipe()
+        enterSort(b.key)
+        val initialA = row(a.key).fetchSemanticsNode().boundsInRoot.top
+        heldDrag(later.key, b.key, .2f) {
+            val previewA = row(a.key).fetchSemanticsNode().boundsInRoot
+            assertTrue("moving a pending song into regular must displace another row before release",
+                previewA.top < initialA - previewA.height / 2f)
+            ui.runOnIdle {
+                assertEquals(listOf(later), state.value.later)
+                assertEquals(listOf(a, b, c), state.value.regular)
+                assertTrue(moveAttempts.isEmpty())
+            }
+        }
+        ui.runOnIdle {
+            assertEquals(listOf(a, later, b, c), state.value.regular)
+            assertTrue(state.value.later.isEmpty())
+            assertEquals(listOf(Triple(later.key, false, b.key)), moved)
+        }
+    }
+
+    @Test fun heldRegularDragVisiblyReordersBeforeReleaseAndCancelRollsBackPreview() {
+        val state = mount(PlaybackQueueSnapshot(regular = listOf(a, b, c), current = a))
+        showBySwipe()
+        enterSort(b.key)
+        val initialB = row(b.key).fetchSemanticsNode().boundsInRoot
+        fun assertProposedOrder() {
+            val previewB = row(b.key).fetchSemanticsNode().boundsInRoot
+            assertTrue("neighbor shifts down while finger remains pressed",
+                previewB.top > initialB.top + initialB.height / 2f)
+            ui.runOnIdle {
+                assertEquals(listOf(a, b, c), state.value.regular)
+                assertTrue(moveAttempts.isEmpty())
+            }
+        }
+        heldDrag(c.key, b.key, .2f, cancelDrag = true, whileHeld = ::assertProposedOrder)
+        val restoredB = row(b.key).fetchSemanticsNode().boundsInRoot
+        assertEquals(initialB.top, restoredB.top, 2f)
+        ui.onNodeWithTag("queueDragPreview", useUnmergedTree = true).assertDoesNotExist()
+        ui.runOnIdle { assertEquals(listOf(a, b, c), state.value.regular); assertTrue(moveAttempts.isEmpty()) }
+        heldDrag(c.key, b.key, .2f, whileHeld = ::assertProposedOrder)
+        ui.runOnIdle {
+            assertEquals(listOf(a, c, b), state.value.regular)
+            assertEquals(listOf(Triple(c.key, false, b.key)), moved)
         }
     }
 
@@ -355,6 +450,7 @@ class PlaybackQueueUiTest {
             .fetchSemanticsNode().boundsInRoot
         val start = handle.center
         val edge = Offset(viewport.center.x, viewport.bottom - 2f)
+        touchHost = sheetHost()
         ui.mainClock.autoAdvance = false
         var holding = false
         try {
@@ -368,7 +464,7 @@ class PlaybackQueueUiTest {
             // the source row is no longer composed.
             ui.mainClock.advanceTimeBy(1800)
             ui.onNodeWithTag("queueDragPreview", useUnmergedTree = true).assertIsDisplayed()
-            row(later.key).assertDoesNotExist()
+            row(regular.first().key).assertDoesNotExist()
             ui.runOnIdle { assertTrue(moveAttempts.isEmpty()) }
             frameworkTouch(MotionEvent.ACTION_UP, edge)
             holding = false
@@ -401,6 +497,7 @@ class PlaybackQueueUiTest {
         val target = row(c.key).fetchSemanticsNode().boundsInRoot
         val start = handle.center
         val end = Offset(target.center.x, target.bottom - 4f)
+        touchHost = sheetHost()
         ui.mainClock.autoAdvance = false
         var holding = false
         try {
@@ -445,11 +542,12 @@ class PlaybackQueueUiTest {
         ui.runOnIdle {
             assertEquals(listOf(a, other), state.value.regular)
             assertEquals(listOf(later), state.value.later)
-            queueBack!!.invoke()
         }
+        pressQueueBack()
         ui.onNodeWithText(Strings.get("playback_queue")).assertIsDisplayed()
         ui.onNodeWithTag("queueDragHandle:${later.key}", useUnmergedTree = true).assertDoesNotExist()
-        ui.runOnIdle { queueBack!!.invoke() }
+        pressQueueBack()
+        ui.onNodeWithTag("playbackQueueList").assertDoesNotExist()
         ui.onNodeWithText("Album art").assertIsDisplayed()
     }
 
@@ -459,6 +557,6 @@ class PlaybackQueueUiTest {
             swipe(start = Offset(width * .85f, height * .65f), end = Offset(width * .1f, height * .5f), durationMillis = 250)
         }
         ui.onNodeWithTag("lyrics").assertIsDisplayed()
-        ui.runOnIdle { assertNull(queueBack) }
+        ui.onNodeWithTag("playbackQueueList").assertDoesNotExist()
     }
 }

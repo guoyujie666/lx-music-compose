@@ -35,6 +35,8 @@ class PlayerViewModel @Inject constructor(
         playSettings.map(getter)
             .stateIn(viewModelScope, SharingStarted.Eagerly, initial)
 
+    internal val queueRowSettings = playSettings
+
     val lyricFontSize = setting(defaults.lyricFontSize) { it.lyricFontSize }
     val transFontSize = setting(defaults.transFontSize) { it.transFontSize }
     val lyricAlign = setting(defaults.lyricAlign) { it.lyricAlign }

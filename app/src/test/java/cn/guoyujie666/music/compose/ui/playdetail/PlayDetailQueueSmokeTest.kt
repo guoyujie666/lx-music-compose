@@ -1,8 +1,10 @@
 package cn.guoyujie666.music.compose.ui.playdetail
 
 import android.app.Application
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.lifecycle.viewModelScope
@@ -31,6 +33,15 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PlayDetailQueueSmokeTest {
     @get:Rule val ui = createComposeRule()
+
+    private fun dialogBack() {
+        val root = (ui.onNodeWithTag("playbackQueueList").fetchSemanticsNode().root as ViewRootForTest).view
+        val owner = requireNotNull(root.findViewTreeOnBackPressedDispatcherOwner()) {
+            "The sheet must have its own AndroidX Back dispatcher"
+        }
+        ui.runOnUiThread { owner.onBackPressedDispatcher.onBackPressed() }
+        ui.waitForIdle()
+    }
 
     @Test fun actualDetailOpensQueueRemovesOnlyQueueItemAndReturns() {
         val currentSong = MusicInfo.local("now", "Fixture current song", "Fixture artist")
@@ -81,19 +92,26 @@ class PlayDetailQueueSmokeTest {
                 swipe(start = Offset(center.x, height * .85f), end = Offset(center.x, height * .08f), durationMillis = 280)
             }
             ui.onNodeWithText(Strings.get("playback_queue")).assertIsDisplayed()
+            ui.onNode(isDialog()).assertExists()
+            val sheet = ui.onNodeWithTag("playbackQueueSheet", useUnmergedTree = true).fetchSemanticsNode()
+            val host = (sheet.root as ViewRootForTest).view
+            assertTrue("the queue is a partial-height modal, not a replacement detail page",
+                sheet.boundsInRoot.height < host.height * .85f)
+            ui.runOnIdle { assertNotNull(queueBack) }
             ui.onNodeWithText(Strings.get("play_later")).assertIsDisplayed()
             val nextRow = ui.onNodeWithTag("queueRow:2", useUnmergedTree = true)
             nextRow.performTouchInput { longClick() }
             ui.onNodeWithText(Strings.get("playback_queue_sorting")).assertIsDisplayed()
             ui.onNodeWithTag("queueDragHandle:2", useUnmergedTree = true).assertIsDisplayed()
-            ui.runOnIdle { assertNotNull(queueBack); queueBack!!.invoke() }
+            dialogBack()
             ui.onNodeWithText(Strings.get("playback_queue")).assertIsDisplayed()
             ui.onNodeWithTag("queueDragHandle:2", useUnmergedTree = true).assertDoesNotExist()
             nextRow.performTouchInput { swipeLeft(durationMillis = 250) }
             ui.onNodeWithText(Strings.get("play_later")).assertDoesNotExist()
             verify(exactly = 1) { player.removeQueueEntry(next.key) }
             verify(exactly = 0) { player.removeFromDefaultList(any()); player.onListSongsRemoved(any(), any()) }
-            ui.runOnIdle { assertNotNull(queueBack); queueBack!!.invoke() }
+            dialogBack()
+            ui.onNodeWithTag("playbackQueueList").assertDoesNotExist()
             media.assertIsDisplayed()
             ui.runOnIdle {
                 assertNull(queueBack)
