@@ -13,6 +13,13 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
+    <!-- Horologist's output switcher resolves only the system media-output handler. -->
+    <queries>
+        <intent>
+            <action android:name="com.android.settings.panel.action.MEDIA_OUTPUT" />
+        </intent>
+    </queries>
+
     <application
         android:name=".WearApplication"
         android:requestLegacyExternalStorage="true"

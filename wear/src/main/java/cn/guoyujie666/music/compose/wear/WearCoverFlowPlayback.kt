@@ -1,0 +1,78 @@
+package cn.guoyujie666.music.compose.wear
+
+import cn.guoyujie666.music.compose.core.model.MusicInfo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/** UI-only projection of the row selected from Cover Flow, never forged into the service state. */
+internal data class WearCoverFlowPending(val track: WearTrack, val loading: Boolean, val error: String? = null)
+
+internal data class WearCoverFlowSelection(
+    val songs: List<MusicInfo>,
+    val index: Int,
+    val track: WearTrack,
+    val recordTrial: Boolean,
+) {
+    val song: MusicInfo get() = songs[index]
+}
+
+/** Latest-request-wins coordination; confined to the activity's main scope. */
+internal class WearCoverFlowPlayback(
+    private val scope: CoroutineScope,
+    private val failureText: () -> String,
+    private val execute: suspend (WearCoverFlowSelection) -> Boolean,
+) {
+    private val _pending = MutableStateFlow<WearCoverFlowPending?>(null)
+    val pending = _pending.asStateFlow()
+    private var selection: WearCoverFlowSelection? = null
+    private var worker: Job? = null
+    private var generation = 0L
+
+    fun start(songs: List<MusicInfo>, index: Int, track: WearTrack, recordTrial: Boolean) {
+        if (index !in songs.indices) return
+        val next = WearCoverFlowSelection(songs.toList(), index, track, recordTrial)
+        launch(next)
+    }
+
+    fun retry() {
+        if (_pending.value?.loading != false) return
+        selection?.let(::launch)
+    }
+
+    fun cancel() {
+        generation++
+        worker?.cancel()
+        worker = null
+        selection = null
+        _pending.value = null
+    }
+
+    private fun launch(request: WearCoverFlowSelection) {
+        val token = ++generation
+        worker?.cancel()
+        selection = request
+        _pending.value = WearCoverFlowPending(request.track, loading = true)
+        worker = scope.launch {
+            val ready = try {
+                execute(request)
+            } catch (canceled: CancellationException) {
+                throw canceled
+            } catch (_: Exception) {
+                false
+            }
+            ensureActive()
+            if (token != generation) return@launch
+            if (ready) {
+                _pending.value = null
+                selection = null
+            } else {
+                _pending.value = WearCoverFlowPending(request.track, loading = false, error = failureText())
+            }
+        }
+    }
+}

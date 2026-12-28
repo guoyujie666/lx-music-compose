@@ -15,6 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import cn.guoyujie666.music.compose.wear.download.WearPlaybackCacheManager
 import cn.guoyujie666.music.compose.wear.settings.WearPlaybackSettingsScreen
+import cn.guoyujie666.music.compose.wear.settings.WearPlayerCrownMode
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -52,6 +53,32 @@ class WearTrialSettingsTest {
             compose.waitUntil { controller.uiState.value.trialSongsAtTop == top }
             compose.onNodeWithText(label).assertIsSelected()
             assertEquals(if (top) "top" else "bottom", runBlocking { settings.getSettings().listAddMusicLocationType })
+        }
+    }
+    @Test fun playerCrownChoiceDefaultsToVolumeAndPersistsAcrossControllerRecreation() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = SettingsManager(context)
+        fun controller() = WearSettingsController(context, settings, WearPlaybackCacheManager(context, settings))
+        val live = controller()
+        assertEquals(WearPlayerCrownMode.AudioVolume, WearPlayerCrownMode.fromKey("unknown"))
+        compose.setContent {
+            val state by live.uiState.collectAsState()
+            WearMusicScaffold(isWatch = true) {
+                WearPlaybackSettingsScreen(
+                    state, audioOffloadEnabled = false, onSelectQuality = {}, onToggleAudioOffload = {},
+                    onToggleStartupAutoPlay = {}, onToggleSavePlayTime = {}, onToggleAutoSkipFailed = {},
+                    onSelectTrialPosition = {}, onSetPlayerCrownMode = live::setPlayerCrownMode,
+                )
+            }
+        }
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("调节音量"))
+        compose.onNodeWithText("调节音量").assertIsSelected()
+        for (mode in WearPlayerCrownMode.entries.reversed()) {
+            val name = if (mode == WearPlayerCrownMode.AudioVolume) "调节音量" else "调节播放进度"
+            list.performScrollToNode(hasText(name))
+            compose.onNodeWithText(name).performClick().assertIsSelected()
+            assertEquals(mode, controller().uiState.value.playerCrownMode)
         }
     }
 }

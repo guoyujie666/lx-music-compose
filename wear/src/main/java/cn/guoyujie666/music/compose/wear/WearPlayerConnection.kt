@@ -100,7 +100,11 @@ internal class WearPlayerConnection(private val context: Context) {
         val pending = future
         future = null
         pending?.let(MediaController::releaseFuture)
-        playback.update { it.copy(isReady = false) }
+        playback.update { it.copy(isReady = false, isMediaReady = false) }
+    }
+
+    fun pauseForCoverFlow() {
+        controller?.takeIf { it.isConnected && it.playWhenReady }?.pause()
     }
 
     fun playItems(items: List<MediaItem>, index: Int, shuffle: Boolean = false): Boolean {
@@ -112,7 +116,9 @@ internal class WearPlayerConnection(private val context: Context) {
         player.setMediaItems(items.map { it.forWatchNetwork() }, index, C.TIME_UNSET)
         player.prepare()
         player.play()
-        refreshIfTrackChanged(player)
+        // Reselecting the same media ID/index can still restart preparation.
+        // Publish its state now rather than exposing the previous READY snapshot.
+        refresh()
         return true
     }
 
@@ -279,6 +285,7 @@ internal class WearPlayerConnection(private val context: Context) {
             currentQueueIndex = player.currentMediaItemIndex.takeIf { track != null },
             isPlaying = player.isPlaying,
             isBuffering = buffering,
+            isMediaReady = player.playbackState == Player.STATE_READY,
             playbackErrorCode = player.playerError?.errorCode,
             positionMs = player.currentPosition.coerceAtLeast(0L),
             seekRevision = seekRevision,

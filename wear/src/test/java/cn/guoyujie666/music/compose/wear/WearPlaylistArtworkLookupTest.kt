@@ -17,6 +17,7 @@ import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.wear.library.WearLibraryUiState
 import cn.guoyujie666.music.compose.wear.library.WearPlaylistSummary
+import cn.guoyujie666.music.compose.wear.library.PlaylistDetailScreen
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -105,7 +106,7 @@ class WearPlaylistArtworkLookupTest {
                 WearMusicScaffold(isWatch = true) {
                     WearPlaylistFlowPages(
                         library = library, currentMediaId = null, canPlay = true, routeVisible = true,
-                        onPlay = { _, rows, index -> played.add(rows to index) },
+                        onPlay = { _, rows, index, _, _ -> played.add(rows to index) },
                         onDetails = {},
                         resolveArtwork = { song ->
                             requested.add(song)
@@ -127,5 +128,48 @@ class WearPlaylistArtworkLookupTest {
         }
         ui.onNodeWithTag("wear-flow-card-0").performClick()
         ui.runOnIdle { assertEquals(listOf(songs to 0), played) }
+    }
+    @Test fun ordinaryPlaylistFillsVisibleRowsOnScrollWithoutScanningOrChangingQueue() {
+        val songs = List(40) { online(it) }
+        val requested = mutableListOf<MusicInfo>()
+        val rendered = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val played = mutableListOf<Pair<List<MusicInfo>, Int>>()
+        val cover = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).asImageBitmap()
+        ui.setContent {
+            CompositionLocalProvider(LocalWearArtworkOverride provides { key ->
+                if (key?.startsWith("https://example.invalid/") == true) {
+                    rendered.add(key)
+                    cover
+                } else null
+            }) {
+                WearMusicScaffold(isWatch = true) {
+                    PlaylistDetailScreen(
+                        playlist = WearPlaylistSummary("test-ordinary", "Ordinary list", songs.size, false),
+                        songs = songs, currentMediaId = null, isPlaying = false, canPlay = true,
+                        onPlaySongs = { rows, index, _ -> played.add(rows to index); true },
+                        onRemoveSong = {}, onOpenSongDetail = {}, onOpenManage = {}, onOpenBackup = {},
+                        resolveArtwork = { song ->
+                            requested.add(song)
+                            "https://example.invalid/${song.id}.jpg"
+                        },
+                    )
+                }
+            }
+        }
+        val list = ui.onNode(hasScrollToIndexAction())
+        list.performScrollToIndex(2)
+        ui.waitUntil(5_000) { rendered.contains("https://example.invalid/track-0.jpg") }
+        ui.runOnIdle {
+            assertTrue(requested.size < 8)
+            assertFalse(requested.contains(songs[25]))
+            assertTrue(played.isEmpty())
+        }
+        list.performScrollToIndex(27)
+        ui.waitUntil(5_000) { rendered.contains("https://example.invalid/track-25.jpg") }
+        ui.onNodeWithText("Song 25").performClick()
+        ui.runOnIdle {
+            assertEquals(listOf(songs to 25), played)
+            assertEquals(requested.distinct(), requested)
+        }
     }
 }

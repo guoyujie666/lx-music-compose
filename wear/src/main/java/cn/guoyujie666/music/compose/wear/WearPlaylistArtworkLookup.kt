@@ -35,12 +35,19 @@ internal class WearPlaylistArtworkLookup(
         if (selected !in songs.indices) return
         val candidates = listOfNotNull(
             songs.getOrNull(selected), songs.getOrNull(selected + 1), songs.getOrNull(selected - 1),
-        ).distinct()
-        for (song in candidates) {
+        )
+        resolveVisible(candidates)
+    }
+
+    // A row list invokes this from one collectLatest at the settled viewport.
+    // One metadata request at a time, shared with the same bounded positive and
+    // negative cache as the cover-flow gallery.
+    suspend fun resolveVisible(candidates: List<MusicInfo>) {
+        for (song in candidates.distinct()) {
             currentCoroutineContext().ensureActive()
             if (song.isLocal || onlineCoverUrl(song.meta.picUrl) != null || song in resolved) continue
             val url = try {
-                withTimeoutOrNull(6_000L) { onlineCoverUrl(lookup(song)) }
+                withTimeoutOrNull(9_000L) { onlineCoverUrl(lookup(song)) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

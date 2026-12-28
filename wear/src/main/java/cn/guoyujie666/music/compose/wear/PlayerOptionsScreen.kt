@@ -1,3 +1,5 @@
+@file:OptIn(com.google.android.horologist.annotations.ExperimentalHorologistApi::class)
+
 package cn.guoyujie666.music.compose.wear
 
 import android.content.BroadcastReceiver
@@ -5,15 +7,22 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
+import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.HighQuality
@@ -31,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.rotary.onPreRotaryScrollEvent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
@@ -45,17 +55,20 @@ import androidx.wear.compose.foundation.rotary.RotarySnapLayoutInfoProvider
 import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
-import androidx.wear.compose.material3.Slider
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.wear.download.qualityLabelRes
+import com.google.android.horologist.audio.OutputSwitcher
+import com.google.android.horologist.audio.ui.VolumeUiState
+import com.google.android.horologist.audio.ui.material3.VolumeScreen as HorologistVolumeScreen
 import kotlin.math.roundToInt
 
 @Composable
@@ -231,11 +244,15 @@ internal class VolumeCrownPosition(val maximum: Int, val stride: Float, initial:
 }
 
 @Composable
-private fun volumeCrownModifier(current: Int, maximum: Int, onStep: (Int) -> Unit): Modifier {
+internal fun volumeCrownModifier(
+    current: Int, maximum: Int, onStep: (Int) -> Unit,
+    onActivity: (() -> Unit)? = null, tag: String = "wear-volume-crown",
+): Modifier {
     // 1 logical item = 1 system volume step, not one raw rotary callback.
     val stride = with(LocalDensity.current) { 56.dp.toPx() }
     val position = remember(maximum, stride) { VolumeCrownPosition(maximum, stride, current) }
     val latestOnStep by rememberUpdatedState(onStep)
+    val latestActivity by rememberUpdatedState(onActivity)
     val scrollable = remember(position) {
         val delegate = ScrollableState { position.consume(it, latestOnStep) }
         object : ScrollableState by delegate {
@@ -248,7 +265,10 @@ private fun volumeCrownModifier(current: Int, maximum: Int, onStep: (Int) -> Uni
     val focus = remember { FocusRequester() }
     LaunchedEffect(current, position) { position.synchronize(current) }
     LaunchedEffect(focus) { focus.requestFocus() }
-    return Modifier.rotaryScrollable(rotary, focus).testTag("wear-volume-crown")
+    return Modifier.onPreRotaryScrollEvent { event ->
+        if (event.verticalScrollPixels.isFinite() && event.verticalScrollPixels != 0f) latestActivity?.invoke()
+        false
+    }.rotaryScrollable(rotary, focus).testTag(tag)
 }
 
 @Composable
@@ -283,27 +303,14 @@ internal fun PlayerVolumeScreen() {
         }
     }
 
-    ScreenScaffold { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp)
-                .then(volumeCrownModifier(currentVolume, maxVolume, ::applyVolume)),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-        ) {
-            Text(stringResource(R.string.volume), style = MaterialTheme.typography.titleMedium)
-            Slider(
-                value = currentVolume,
-                onValueChange = ::applyVolume,
-                valueProgression = 0..maxVolume,
-                segmented = maxVolume <= 15,
-            )
-            val percent = ((currentVolume.toFloat() / maxVolume) * 100f).roundToInt()
-            Text("$percent%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+    MediaVolumeControls(
+        current = currentVolume,
+        maximum = maxVolume,
+        percent = ((currentVolume.toFloat() / maxVolume) * 100f).roundToInt(),
+        title = stringResource(R.string.volume),
+        onStep = ::applyVolume,
+        onOutput = { launchAudioOutput(context) },
+    )
 }
 
 @Composable
@@ -323,28 +330,75 @@ internal fun RemotePhoneVolumeScreen(
         }
     }
 
+    MediaVolumeControls(
+        current = remoteStep,
+        maximum = 20,
+        percent = localPercent,
+        title = stringResource(R.string.mode_phone_remote),
+        onStep = { applyPercent(it * 5) },
+    )
+}
+
+private fun launchAudioOutput(context: Context) {
+    val switched = runCatching {
+        with(OutputSwitcher) { context.launchSystemMediaOutputSwitcherUi() }
+    }.getOrDefault(false)
+    if (switched) return
+    // Only opens the system's device settings; the user controls pairing/connection.
+    runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+        .onFailure { Toast.makeText(context, R.string.volume_output_unavailable, Toast.LENGTH_SHORT).show() }
+}
+
+@Composable
+private fun MediaVolumeControls(
+    current: Int,
+    maximum: Int,
+    percent: Int,
+    title: String,
+    onStep: (Int) -> Unit,
+    onOutput: (() -> Unit)? = null,
+) {
+    val latestCurrent by rememberUpdatedState(current)
+    val latestSet by rememberUpdatedState(onStep)
     ScreenScaffold { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp)
-                .then(volumeCrownModifier(remoteStep, 20) { step -> applyPercent(step * 5) }),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        // Same Wear Material 3 Stepper and side-arc volume indicator as the
+        // Horologist media control template. Attach our stable V11 rotary
+        // behavior to the low-level API, not its view-model rotary wrapper.
+        HorologistVolumeScreen(
+            volume = { VolumeUiState(current = latestCurrent, max = maximum, min = 0) },
+            increaseVolume = { latestSet((latestCurrent + 1).coerceAtMost(maximum)) },
+            decreaseVolume = { latestSet((latestCurrent - 1).coerceAtLeast(0)) },
+            modifier = Modifier.fillMaxSize().padding(padding)
+                .then(volumeCrownModifier(current, maximum, onStep)),
+            showVolumeIndicator = true,
+            colorScheme = MaterialTheme.colorScheme,
         ) {
-            Text(stringResource(R.string.mode_phone_remote), style = MaterialTheme.typography.titleMedium)
-            Slider(
-                value = remoteStep,
-                onValueChange = { step -> applyPercent(step * 5) },
-                valueProgression = 0..20,
-                segmented = false,
-            )
-            Text(
-                stringResource(R.string.sync_remote_volume, localPercent),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+            ) {
+                Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // The middle region is height constrained by the native top/bottom
+                // Stepper buttons. Put the output switcher beside the readout, not
+                // below it. Native Stepper owns touch and accessibility steps.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.heightIn(min = 44.dp).testTag("wear-volume-value"),
+                    ) {
+                        Text("$percent%", style = MaterialTheme.typography.displaySmall)
+                    }
+                    if (onOutput != null) {
+                        FilledTonalIconButton(
+                            onClick = onOutput,
+                            modifier = Modifier.size(44.dp).testTag("wear-volume-output"),
+                        ) { Icon(Icons.Rounded.BluetoothAudio, stringResource(R.string.volume_output)) }
+                    }
+                }
+            }
         }
     }
 }

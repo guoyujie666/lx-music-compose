@@ -1,8 +1,6 @@
 package cn.guoyujie666.music.compose.wear
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -18,6 +16,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.graphicsLayer
@@ -50,7 +52,7 @@ internal fun wearCoverFlip(progress: Float): Float =
 @Composable
 internal fun WearPlaylistFlowPages(
     library: WearLibraryUiState, currentMediaId: String?, canPlay: Boolean, routeVisible: Boolean,
-    onPlay: (String, List<MusicInfo>, Int) -> Unit,
+    onPlay: (String, List<MusicInfo>, Int, WearTrack, WearCoverFlight?) -> Unit,
     onDetails: (String) -> Unit,
     resolveArtwork: suspend (MusicInfo) -> String? = { null },
     lists: @Composable ((String) -> Unit) -> Unit,
@@ -91,10 +93,12 @@ internal fun WearPlaylistFlowPages(
                         initialIndex = tracks.indexOfFirst { it.mediaId == currentMediaId }.coerceAtLeast(0),
                         coverSize = minOf(maxWidth * .60f, maxHeight * .53f), top = maxHeight * .135f,
                         modifier = Modifier.fillMaxSize(), interactive = active, canOpen = canPlay,
-                        onSelect = { index, chosen ->
-                            // Never dispatch a stale index if the playlist changed during the flip.
-                            if (latestSongs.getOrNull(index)?.toWearTrack() == chosen)
-                                onPlay(id, latestSongs, index)
+                        onSelect = { index, chosen, display, flight ->
+                            val latest = latestSongs
+                            if (latest.getOrNull(index)?.toWearTrack() == chosen) {
+                                onPlay(id, latest, index, display, flight)
+                                true
+                            } else false
                         },
                         onBrowse = { onDetails(id) },
                     )
@@ -120,7 +124,7 @@ private fun WearTrack.coverRef() = artworkUri ?: mediaId?.takeIf(::isLocalAudioR
 private fun WearCoverGallery(
     queue: List<WearTrack>, songs: List<MusicInfo>, artworkLookup: WearPlaylistArtworkLookup, initialIndex: Int, coverSize: androidx.compose.ui.unit.Dp,
     top: androidx.compose.ui.unit.Dp, modifier: Modifier, interactive: Boolean, canOpen: Boolean,
-    onSelect: (Int, WearTrack) -> Unit, onBrowse: () -> Unit,
+    onSelect: (Int, WearTrack, WearTrack, WearCoverFlight?) -> Boolean, onBrowse: () -> Unit,
 ) {
     // Bundle-saveable stable keys keep the centered song when the queue is edited.
     // Duplicates remain distinct; keys are built on queue changes, never on scroll frames.
@@ -145,27 +149,13 @@ private fun WearCoverGallery(
     val track = queue[selected]
     val latestQueue by rememberUpdatedState(queue)
     val latestSelect by rememberUpdatedState(onSelect)
-    // Reuse the same decoded bitmap and GPU layer throughout the short flip.
-    // No full-screen crossfade, second flying cover, or concurrent player composition.
-    val flip = remember { Animatable(0f) }
-    var pending by remember { mutableStateOf<Pair<Int, WearTrack>?>(null) }
-    val reduceMotion = wearCoverReduceMotion()
-    val accepting = interactive && pending == null
-    val liveCanOpen by rememberUpdatedState(canOpen)
-    // Metadata lookup runs only for the settled cover and its immediate neighbours,
-    // never across the whole playlist or as part of starting playback.
+    // Tap dispatch is synchronous; the root owns the single visual flight so
+    // neither URL resolution nor service connection can block navigation.
+    var committed by remember { mutableStateOf(false) }
+    val accepting = interactive && !committed
+    LaunchedEffect(interactive) { if (!interactive) committed = false }
     LaunchedEffect(songs, pager.settledPage, accepting) {
         if (accepting) artworkLookup.resolveNear(songs, pager.settledPage)
-    }
-    LaunchedEffect(pending, interactive) {
-        val picked = pending
-        if (picked != null && interactive) {
-            if (!reduceMotion) flip.animateTo(1f, tween(185, easing = FastOutSlowInEasing))
-            if (liveCanOpen && latestQueue.getOrNull(picked.first) == picked.second)
-                latestSelect(picked.first, picked.second)
-        }
-        pending = null
-        flip.snapTo(0f)
     }
     // A foundation (not Wear) Pager permits fixed overlapping pages. Adapt its
     // *actual stride*, including overlap, to Wear Compose's native snapping
@@ -196,22 +186,37 @@ private fun WearCoverGallery(
             val cover = queue[index]
             val label = stringResource(R.string.cover_flow_open, cover.title)
             // Offset is sampled in the GPU layer, not by decomposing the whole playlist every frame.
-            WearTrackCover(artworkLookup.reference(songs.getOrNull(index), cover.coverRef()), size = coverSize, imageSizePx = 288,
+            val reference = artworkLookup.reference(songs.getOrNull(index), cover.coverRef())
+            var bitmap by remember(reference) { mutableStateOf<ImageBitmap?>(null) }
+            // Keep immutable metadata/geometry from the visible card, never re-decode it for the flight.
+            val bounds = remember { arrayOf(Rect.Zero) }
+            val readyBitmap = bitmap
+            if (index == selected && readyBitmap != null) {
+                LaunchedEffect(reference, readyBitmap) { prewarmWearCoverBackdrop(reference, readyBitmap) }
+            }
+            WearTrackCover(reference, size = coverSize, imageSizePx = 288,
+                onArtworkReady = { bitmap = it },
                 modifier = Modifier.zIndex(-abs(index - selected).toFloat())
                     .graphicsLayer {
                         val offset = (index - pager.currentPage) - pager.currentPageOffsetFraction
                         val distance = abs(offset).coerceIn(0f, 1f)
-                        val t = if (pending?.first == index) flip.value else 0f
-                        rotationY = wearCoverFlip(t) - 58f * offset.coerceIn(-1f, 1f)
+                        rotationY = -58f * offset.coerceIn(-1f, 1f)
                         cameraDistance = 12f * density
-                        scaleX = 1f - .16f * distance + .14f * t
+                        scaleX = 1f - .16f * distance
                         scaleY = scaleX
                         alpha = 1f - .29f * distance
                     }
+                    .onGloballyPositioned { bounds[0] = it.boundsInRoot() }
                     .testTag("wear-flow-card-$index").semantics { contentDescription = label }
                     .clickable(enabled = accepting && canOpen, role = Role.Button) {
                         if (index != pager.settledPage || pager.isScrollInProgress) moveTo(index)
-                        else if (latestQueue.getOrNull(index) == cover) pending = index to cover
+                        else if (latestQueue.getOrNull(index) == cover) {
+                            committed = true
+                            val display = cover.copy(artworkUri = reference)
+                            val flight = bitmap?.takeIf { bounds[0].width > 0f && bounds[0].height > 0f }
+                                ?.let { WearCoverFlight(it, bounds[0]) }
+                            if (!latestSelect(index, cover, display, flight)) committed = false
+                        }
                     },
             )
         }

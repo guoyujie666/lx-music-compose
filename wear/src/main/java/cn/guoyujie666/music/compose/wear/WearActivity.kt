@@ -49,6 +49,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
@@ -71,6 +72,7 @@ class WearActivity : ComponentActivity() {
 
     private lateinit var player: WearPlayerConnection
     private lateinit var fileRepository: WearFileRepository
+    private lateinit var coverFlowPlayback: WearCoverFlowPlayback
     private var library by mutableStateOf<WearLocalLibraryState>(WearLocalLibraryState.PermissionRequired)
     private var storageRoots by mutableStateOf<List<WearStorageRoot>>(emptyList())
     private var hasAllFilesAccess by mutableStateOf(false)
@@ -104,9 +106,11 @@ class WearActivity : ComponentActivity() {
         tileLaunchTarget = intent?.getStringExtra(LxWearTileService.EXTRA_TILE_TARGET)
         player = WearPlayerConnection(applicationContext)
         fileRepository = WearFileRepository(applicationContext)
+        coverFlowPlayback = WearCoverFlowPlayback(lifecycleScope, { getString(R.string.playback_failed) }, ::prepareCoverFlowSelection)
 
         setContent {
             val playback by player.state.collectAsStateWithLifecycle()
+            val coverFlowPending by coverFlowPlayback.pending.collectAsStateWithLifecycle()
             val playlistState by libraryController.uiState.collectAsStateWithLifecycle()
             val userApiState by userApiController.uiState.collectAsStateWithLifecycle()
             val searchState by discoverController.searchState.collectAsStateWithLifecycle()
@@ -163,6 +167,9 @@ class WearActivity : ComponentActivity() {
                     onSaveReorder = { listId, reordered -> libraryController.saveReorderedSongs(listId, reordered) },
                     onCleanDuplicates = { listId, indices -> libraryController.cleanDuplicates(listId, indices) },
                     onPlayPlaylistSongs = ::playMusicInfoList,
+                    onPlayCoverFlowSongs = ::playCoverFlowSongs,
+                    onRetryCoverFlow = coverFlowPlayback::retry,
+                    onCancelCoverFlow = ::cancelCoverFlowFromUi,
                     resolveArtwork = userApiController::resolveArtwork,
                     onAddMusicPlayNext = { song ->
                         song.toQueueItem()?.let(player::addPlayNext) ?: false
@@ -194,6 +201,7 @@ class WearActivity : ComponentActivity() {
                 knownOnlineSongs = knownOnlineSongs,
                 needsCustomSourcePrompt = needsCustomSourcePrompt,
                 openNowPlaying = openNowPlaying,
+                coverFlowPending = coverFlowPending,
             )
 
             val phase3Callbacks = remember(userApiController, discoverController, lyricsController, commentController, player) {
@@ -314,6 +322,7 @@ class WearActivity : ComponentActivity() {
                     onToggleCoverColors = settingsController::setCoverColorsEnabled,
                     onToggleShareBackground = settingsController::setShareBackground,
                     onToggleCoverFlow = settingsController::setCoverFlowEnabled,
+                    onSetPlayerCrownMode = settingsController::setPlayerCrownMode,
                     onSelectScreenType = settingsController::setScreenType,
                     onSelectAppearanceMode = settingsController::setAppearanceMode,
                     onSelectLanguage = settingsController::setLanguage,
@@ -326,7 +335,10 @@ class WearActivity : ComponentActivity() {
             val phase5State = WearPhase5State(sync = syncState)
             val phase5Callbacks = remember(syncController) {
                 WearPhase5Callbacks(
-                    onSelectTarget = syncController::setTarget,
+                    onSelectTarget = { target ->
+                        if (target == PlaybackTarget.Phone) coverFlowPlayback.cancel()
+                        syncController.setTarget(target)
+                    },
                     onCycleChannel = syncController::cycleChannel,
                     onToggleStrategy = syncController::toggleSyncStrategy,
                     onStartLanScan = syncController::startLanScan,
@@ -349,7 +361,10 @@ class WearActivity : ComponentActivity() {
                 onPlaybackAction = { action ->
                     if (action == WearPlaybackAction.Next || action == WearPlaybackAction.Previous ||
                         action is WearPlaybackAction.PlayQueueItem
-                    ) onlinePlayJob?.cancel()
+                    ) {
+                        coverFlowPlayback.cancel()
+                        onlinePlayJob?.cancel()
+                    }
                     player.dispatch(action)
                 },
                 localLibrary = library,
@@ -386,6 +401,7 @@ class WearActivity : ComponentActivity() {
     }
 
     private fun playOnWatch(items: List<MediaItem>, index: Int, shuffle: Boolean = false): Boolean {
+        coverFlowPlayback.cancel()
         onlinePlayJob?.cancel()
         if (!player.playItems(items, index, shuffle)) return false
         if (syncController.uiState.value.target == PlaybackTarget.Phone) syncController.setTarget(PlaybackTarget.Watch)
@@ -411,8 +427,81 @@ class WearActivity : ComponentActivity() {
         useTrialQueue: Boolean = false,
     ) {
         val target = songs.getOrNull(startIndex) ?: return
+        coverFlowPlayback.cancel()
         onlinePlayJob?.cancel()
         onlinePlayJob = submitSong(target, songs, startIndex, recordTrial, useTrialQueue)
+    }
+
+    private fun playCoverFlowSongs(songs: List<MusicInfo>, index: Int, track: WearTrack, recordTrial: Boolean) {
+        if (index !in songs.indices) return
+        onlinePlayJob?.cancel()
+        openNowPlaying = false
+        coverFlowPlayback.start(songs, index, track, recordTrial)
+    }
+
+    private fun cancelCoverFlowFromUi() {
+        if (coverFlowPlayback.pending.value?.loading == true) player.pauseForCoverFlow()
+        coverFlowPlayback.cancel()
+    }
+
+    private suspend fun prepareCoverFlowSelection(selection: WearCoverFlowSelection): Boolean {
+        // Do not keep the previous song playing underneath the selected cover and spinner.
+        player.pauseForCoverFlow()
+        val song = selection.song
+        val selected = if (song.isLocal) null else {
+            val resolved = withTimeoutOrNull(45_000L) { streams.resolveSong(song) }
+            if (resolved == WearResolveUrlResult.NoCustomSource) {
+                needsCustomSourcePrompt = true
+                return false
+            }
+            if (resolved !is WearResolveUrlResult.Resolved) return false
+            resolved.queueItemFor(song)
+        }
+        val queue = withContext(Dispatchers.Default) {
+            val target = selected ?: song.toQueueItem()
+            val coverUri = selection.track.artworkUri?.takeIf(String::isNotBlank)
+            val withArtwork = if (target != null && target.mediaMetadata.artworkUri == null && coverUri != null) {
+                target.buildUpon().setMediaMetadata(target.mediaMetadata.buildUpon()
+                    .setArtworkUri(Uri.parse(coverUri)).build()).build()
+            } else target
+            buildWearQueue(selection.songs, selection.index, withArtwork)
+        } ?: return false
+        if (withTimeoutOrNull(3_000L) { player.state.first { it.isReady } } == null) return false
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (syncController.uiState.value.target != PlaybackTarget.Watch) return false
+        val item = queue.items[queue.index]
+        if (!player.playItems(queue.items, queue.index)) return false
+        if (selection.recordTrial) recordTrialPlay(song)
+        if (selected != null) onlineSongs = onlineSongs + (item.mediaId to (item.onlineSong() ?: song))
+
+        // A MediaController connection is not a prepared audio stream. Keep loading visible
+        // until the selected item is actually ready; tolerate transient quality recovery.
+        val prepared = withTimeoutOrNull(45_000L) {
+            var observedSelected = false
+            fun WearPlaybackState.matchesSelection() =
+                currentMediaId == item.mediaId && currentQueueIndex == queue.index
+            while (true) {
+                val state = player.state.first { snapshot ->
+                    if (snapshot.matchesSelection()) observedSelected = true
+                    val matching = snapshot.matchesSelection()
+                    matching && (snapshot.isMediaReady || snapshot.isPlaying || snapshot.playbackErrorCode != null) ||
+                        observedSelected && !matching && (snapshot.isMediaReady || snapshot.isPlaying)
+                }
+                if (state.isMediaReady || state.isPlaying) return@withTimeoutOrNull true
+                // Service-owned fallback or auto-skip may immediately recover from this error.
+                delay(900L)
+                val latest = player.state.value
+                if (latest.matchesSelection() && latest.playbackErrorCode != null && !latest.isBuffering) {
+                    return@withTimeoutOrNull false
+                }
+            }
+            @Suppress("UNREACHABLE_CODE")
+            false
+        }
+        if (prepared == null &&
+            player.state.value.currentMediaId == item.mediaId && player.state.value.currentQueueIndex == queue.index
+        ) player.pauseForCoverFlow()
+        return prepared == true
     }
 
     private fun addOnlinePlayNextAsync(song: MusicInfo) {
@@ -510,6 +599,7 @@ class WearActivity : ComponentActivity() {
         libraryLoad?.cancel()
         storageLoad?.cancel()
         onlinePlayJob?.cancel()
+        coverFlowPlayback.cancel()
         sourceSwitchJob?.cancel()
         syncController.stopLanScan()
         syncController.stopRemotePolling()

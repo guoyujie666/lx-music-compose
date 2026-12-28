@@ -53,6 +53,9 @@ class WearCoverFlowTest {
     private val submitted = mutableListOf<Pair<List<MusicInfo>, Int>>()
     private val onlineSubmitted = mutableListOf<Pair<List<MusicInfo>, Int>>()
     private val tile = mutableStateOf<String?>(null)
+    private val pending = mutableStateOf<WearCoverFlowPending?>(null)
+    private var cancellations = 0
+    private var retries = 0
 
     private fun content(openLists: Boolean = true) {
         tile.value = if (openLists) LxWearTileService.TARGET_PLAYLISTS else null
@@ -70,12 +73,20 @@ class WearCoverFlowTest {
                     playback = state.value, onPlaybackAction = actions::add,
                     localLibrary = WearLocalLibraryState.PermissionRequired, onRefreshLibrary = {}, onRequestLibraryAccess = {},
                     onPlayLocalTracks = { _, _, _ -> false }, playlistState = library.value,
-                    playlistCallbacks = WearPlaylistCallbacks(onPlayPlaylistSongs = { rows, index, _ ->
-                        submitted.add(rows to index)
-                        state.value = state.value.copy(currentTrack = rows[index].toWearTrack(), currentMediaId = rows[index].id)
-                        true
-                    }),
-                    phase3Callbacks = WearPhase3Callbacks(onPlayOnlineSongs = { rows, index -> onlineSubmitted.add(rows to index) }),
+                    playlistCallbacks = WearPlaylistCallbacks(
+                        onPlayCoverFlowSongs = { rows, index, track, _ ->
+                            if (rows[index].isLocal) {
+                                submitted.add(rows to index)
+                                state.value = state.value.copy(currentTrack = track, currentMediaId = rows[index].id)
+                            } else {
+                                onlineSubmitted.add(rows to index)
+                                pending.value = WearCoverFlowPending(track, loading = true)
+                            }
+                        },
+                        onCancelCoverFlow = { cancellations++; pending.value = null },
+                        onRetryCoverFlow = { retries++; pending.value = pending.value?.copy(loading = true, error = null) },
+                    ),
+                    phase3State = WearPhase3State(coverFlowPending = pending.value),
                     phase4State = WearPhase4State(settings = WearSettingsUiState(coverFlowEnabled = enabled.value), tileLaunchTarget = tile.value),
                     phase4Callbacks = WearPhase4Callbacks(onConsumeTileLaunchTarget = { tile.value = null }),
                     phase5State = WearPhase5State(sync = WearSyncUiState(target = target.value)),
@@ -135,40 +146,36 @@ class WearCoverFlowTest {
         ui.runOnIdle { assertTrue(submitted.isEmpty()); assertTrue(actions.isEmpty()) }
     }
 
-    @Test fun fastBackDuringFlipDoesNotPlayAnUnconfirmedSong() {
-        content()
-        choose()
+    @Test fun onlineSelectionImmediatelyShowsChosenPlayerWhileLoadingAndBackCancels() {
+        val onlineSongs = songs.map { it.copy(source = KnownSources.WY, meta = MusicInfoMetaOnline(it.id, "", picUrl = "art:0")) }
+        library.value = library.value.copy(songsByListId = mapOf(ListIds.LOVE to onlineSongs))
+        content(); choose()
         ui.mainClock.autoAdvance = false
         ui.onNodeWithTag("wear-flow-card-0").performClick()
-        ui.mainClock.advanceTimeBy(32)
-        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
-        ui.mainClock.advanceTimeBy(600)
+        ui.mainClock.advanceTimeBy(48)
+        ui.onNodeWithTag("wear-cover-flight").assertExists()
+        ui.onNodeWithText("List song 0").assertExists()
+        ui.mainClock.advanceTimeBy(320)
         ui.mainClock.autoAdvance = true
-        ui.onNodeWithText("Test collection").assertIsDisplayed()
-        ui.runOnIdle { assertTrue(submitted.isEmpty()) }
+        gallery.assertDoesNotExist()
+        ui.onNodeWithText("List song 0").assertIsDisplayed()
+        ui.onNodeWithTag("wear-cover-flow-loading", useUnmergedTree = true).assertExists()
+        ui.onNodeWithTag("wear-cover-flight").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(listOf(onlineSongs to 0), onlineSubmitted); assertTrue(submitted.isEmpty()) }
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.runOnIdle { assertEquals(1, cancellations); assertNull(pending.value) }
     }
 
-    @Test fun playlistEditsDuringFlipCannotPlayAReplacementAtSameIndex() {
-        content()
-        choose()
+    @Test fun playlistEditsAfterTapCannotReplaceTheAlreadySubmittedQueue() {
+        content(); choose()
         ui.mainClock.autoAdvance = false
         ui.onNodeWithTag("wear-flow-card-0").performClick()
         ui.mainClock.advanceTimeBy(32)
         ui.runOnUiThread { library.value = library.value.copy(songsByListId = mapOf(ListIds.LOVE to songs.drop(1))) }
         ui.mainClock.advanceTimeBy(400)
         ui.mainClock.autoAdvance = true
-        gallery.assertIsDisplayed()
-        ui.runOnIdle { assertTrue(submitted.isEmpty()) }
-    }
-
-    @Test fun onlineSelectionUsesTheFullPlaylistNotTheAuditionQueue() {
-        val onlineSongs = songs.map { it.copy(source = KnownSources.WY, meta = MusicInfoMetaOnline(it.id, "")) }
-        library.value = library.value.copy(songsByListId = mapOf(ListIds.LOVE to onlineSongs))
-        content(); choose()
-        ui.onNodeWithTag("wear-flow-card-0").performClick()
-        ui.runOnIdle { assertEquals(listOf(onlineSongs to 0), onlineSubmitted); assertTrue(submitted.isEmpty()) }
-        // The activity opens the player only when online URL resolution succeeds.
-        gallery.assertIsDisplayed()
+        gallery.assertDoesNotExist()
+        ui.runOnIdle { assertEquals(listOf(songs to 0), submitted) }
     }
 
     @Test fun emptyPlaylistCanOpenOrdinarySongListAndReturn() {

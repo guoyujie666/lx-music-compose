@@ -201,6 +201,7 @@ internal fun WearPlaybackSettingsScreen(
     onToggleSavePlayTime: (Boolean) -> Unit,
     onToggleAutoSkipFailed: (Boolean) -> Unit,
     onSelectTrialPosition: (Boolean) -> Unit,
+    onSetPlayerCrownMode: (WearPlayerCrownMode) -> Unit = {},
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
@@ -302,6 +303,29 @@ internal fun WearPlaybackSettingsScreen(
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     label = { Text(stringResource(qualityLabelRes(quality)), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            item {
+                ListSubHeader(
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                ) { Text(stringResource(R.string.setting_player_crown_mode)) }
+            }
+            items(WearPlayerCrownMode.entries, key = { "player_crown_${it.key}" }) { mode ->
+                RadioButton(
+                    selected = uiState.playerCrownMode == mode,
+                    onSelect = { onSetPlayerCrownMode(mode) },
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec)
+                        .testTag("wear-player-crown-${mode.key}"),
+                    transformation = SurfaceTransformation(spec),
+                    label = {
+                        Text(stringResource(when (mode) {
+                            WearPlayerCrownMode.AudioVolume -> R.string.setting_player_crown_volume
+                            WearPlayerCrownMode.SeekProgress -> R.string.setting_player_crown_seek
+                        }))
+                    },
                 )
             }
         }

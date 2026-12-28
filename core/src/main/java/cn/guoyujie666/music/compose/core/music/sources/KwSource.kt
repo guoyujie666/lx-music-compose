@@ -17,6 +17,11 @@ import cn.guoyujie666.music.compose.core.music.SongListDetailResult
 import cn.guoyujie666.music.compose.core.music.SongListItem
 import cn.guoyujie666.music.compose.core.music.SongListTag
 import cn.guoyujie666.music.compose.core.music.TipSearchResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -94,6 +99,25 @@ class KwSource @Inject constructor() : MusicSource {
     private val objStrQuoteRegex = Regex("('(?=(,\\s*')))|('(?=:))|((?<=[:,]\\s{0,6})')|((?<=\\{)')|('(?=\\}))")
     private fun objStr2Json(str: String): String = str.replace(objStrQuoteRegex, "\"")
 
+    private fun String?.pictureUrl(): String? = searchCover()?.takeIf { url ->
+        !url.any(Char::isWhitespace) &&
+            url.substringBefore('?').substringBefore('#').substringAfterLast('.').lowercase() !in
+            setOf("mp3", "flac", "mflac", "mgg", "aac", "m4a", "ogg", "wav", "ape", "opus", "mp4", "m3u8")
+    }
+
+    internal fun pictureFromRow(row: JsonObject): String? {
+        // Some legacy responses include an empty/invalid pic with a valid album
+        // picture in a neighbouring field. Validate each before choosing.
+        for (field in listOf("pic", "albumpic", "picUrl", "albumPic", "PIC", "ALBUMPIC")) {
+            row.searchText(field).pictureUrl()?.let { return it }
+        }
+        val short = row.searchText("web_albumpic_short", "WEB_ALBUMPIC_SHORT") ?: return null
+        short.pictureUrl()?.let { return it }
+        val path = short.trimStart('/')
+        if (!path.matches(Regex("""[A-Za-z0-9_/-]+\.(?i:jpg|jpeg|png|webp|avif)"""))) return null
+        return "https://img1.kuwo.cn/star/albumcover/" + path.replaceFirst(Regex("^120/"), "500/")
+    }
+
     private fun parseMusic(item: JsonObject): MusicInfo? {
         val name = htmlDecode(item.searchText("NAME", "SONGNAME", "name") ?: return null)
         val singer = fmtSinger(htmlDecode(item.searchText("ARTIST", "artist").orEmpty()))
@@ -103,11 +127,7 @@ class KwSource @Inject constructor() : MusicSource {
             ?: item["duration"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0)
         val album = htmlDecode(item.searchText("ALBUM", "album").orEmpty())
         val albumId = item.searchText("ALBUMID", "albumid").orEmpty()
-        val pic = item.searchText("pic", "albumpic").searchCover()
-            ?: item.searchText("web_albumpic_short")?.let { path ->
-                path.searchCover() ?: "https://img1.kuwo.cn/star/albumcover/" +
-                    path.trimStart('/').replaceFirst(Regex("^120/"), "500/")
-            }
+        val pic = pictureFromRow(item)
         val minfo = item.searchText("N_MINFO", "MINFO", "n_minfo").orEmpty()
         // Filter to standard bitrates only (skip mgg/mflac proprietary formats)
         val qualitys = mutableListOf<MusicQualityType>()
@@ -226,7 +246,7 @@ class KwSource @Inject constructor() : MusicSource {
                 if (dur > 0) HttpUtils.formatPlayTime(dur) else null,
                 MusicInfoMetaOnline(songId = rid, albumName = htmlDecode(item["album"]?.jsonPrimitive?.content ?: ""),
                     albumId = item["albumid"]?.jsonPrimitive?.content ?: "",
-                    picUrl = item["pic"]?.jsonPrimitive?.content, qualitys = qs))
+                    picUrl = pictureFromRow(item), qualitys = qs))
         }
         SearchResult(list = songs, total = raw["num"]?.jsonPrimitive?.content?.toIntOrNull() ?: songs.size, page = page, limit = limit)
     }
@@ -372,13 +392,61 @@ class KwSource @Inject constructor() : MusicSource {
         }
     }
 
-    override suspend fun getPic(musicInfo: MusicInfo): Result<String> = runCatching {
-        musicInfo.meta.picUrl.searchCover()?.let { return@runCatching it }
-        val url = buildUrl("http://artistpicserver.kuwo.cn/pic.web", mapOf(
+    private fun String.kwRid(): String? = trim().removePrefix("kw_").removePrefix("MUSIC_")
+        .takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+
+    // Cover-only metadata requests have tighter timeouts than general searches:
+    // the wearable prefetches the current and neighbouring cards, not the audio.
+    private fun artworkMetadataGet(url: String): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 1800
+        conn.readTimeout = 2200
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36")
+        return try {
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    override suspend fun getPic(musicInfo: MusicInfo): Result<String> = withContext(Dispatchers.IO) {
+        runCatching { resolvePicture(musicInfo, ::artworkMetadataGet) }
+    }
+
+    internal suspend fun resolvePicture(musicInfo: MusicInfo, fetch: (String) -> String): String {
+        musicInfo.meta.picUrl.pictureUrl()?.let { return it }
+        val rid = musicInfo.meta.songId.kwRid() ?: musicInfo.id.kwRid() ?: return ""
+        suspend fun safely(block: () -> String?): String? {
+            currentCoroutineContext().ensureActive()
+            val value = try {
+                block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            currentCoroutineContext().ensureActive()
+            return value
+        }
+        // Use the same search endpoint that already provides correct album art
+        // in search results. Never use a loosely matching title: the numeric
+        // Kuwo RID must be identical, including when results are duplicate names.
+        val query = listOf(musicInfo.name, musicInfo.singer.replace("、", " ")).filter(String::isNotBlank)
+            .joinToString(" ")
+        if (query.isNotBlank()) {
+            safely {
+                parseSearch(fetch(searchUrl(query, 1, 20)), 1, 20).list
+                    .firstNotNullOfOrNull { candidate ->
+                        candidate.meta.picUrl.pictureUrl()?.takeIf { candidate.meta.songId.kwRid() == rid }
+                    }
+            }?.let { return it }
+        }
+        // Keep the upstream's legacy RID picture request as a fallback.
+        val legacy = buildUrl("http://artistpicserver.kuwo.cn/pic.web", mapOf(
             "corp" to "kuwo", "type" to "rid_pic", "pictype" to "500", "size" to "500",
-            "rid" to musicInfo.meta.songId
+            "rid" to rid,
         ))
-        val r = httpGet(url); if (r.startsWith("http")) r else ""
+        return safely { fetch(legacy).trim().removePrefix("\uFEFF").trim().pictureUrl() }.orEmpty()
     }
 
     // ── SongList ──────────────────────────────────────────────────
@@ -504,7 +572,8 @@ class KwSource @Inject constructor() : MusicSource {
                     fmtSinger(item["artist"]?.jsonPrimitive?.content ?: ""), "kw",
                     if (dur > 0) "${dur / 60}:${(dur % 60).toString().padStart(2, '0')}" else null,
                     MusicInfoMetaOnline(songId = rid, albumName = htmlDecode(item["album"]?.jsonPrimitive?.content ?: ""),
-                        albumId = item["albumid"]?.jsonPrimitive?.content ?: "", qualitys = qs))
+                        albumId = item["albumid"]?.jsonPrimitive?.content ?: "",
+                        picUrl = pictureFromRow(item) ?: obj.searchText("img", "hts_img").pictureUrl(), qualitys = qs))
             }
             return@runCatching SongListDetailResult(list = songs, total = obj["songnum"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0,
                 page = page, limit = limit,
@@ -530,7 +599,8 @@ class KwSource @Inject constructor() : MusicSource {
                 fmtSinger(item["artist"]?.jsonPrimitive?.content ?: ""), "kw",
                 if (dur > 0) "${dur / 60}:${(dur % 60).toString().padStart(2, '0')}" else null,
                 MusicInfoMetaOnline(songId = rid, albumName = htmlDecode(item["album"]?.jsonPrimitive?.content ?: ""),
-                    albumId = item["albumid"]?.jsonPrimitive?.content ?: "", qualitys = qs))
+                    albumId = item["albumid"]?.jsonPrimitive?.content ?: "",
+                    picUrl = pictureFromRow(item), qualitys = qs))
         }
         SongListDetailResult(list = songs, total = obj["total"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0,
             page = page, limit = limit,

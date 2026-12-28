@@ -50,6 +50,10 @@ import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.toBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.runtime.LaunchedEffect
 import coil3.request.crossfade
 
 internal fun Modifier.scrollLongTitle(): Modifier = basicMarquee(
@@ -148,8 +152,10 @@ internal fun WearTrackCover(
     isPlaying: Boolean = false,
     modifier: Modifier = Modifier,
     imageSizePx: Int = 96,
+    onArtworkReady: ((androidx.compose.ui.graphics.ImageBitmap) -> Unit)? = null,
 ) {
     val localThumb = rememberWearTrackThumbnail(artworkUri, imageSizePx)
+    LaunchedEffect(localThumb) { if (localThumb != null) onArtworkReady?.invoke(localThumb) }
     val isRemoteOrImageUri = remember(artworkUri) {
         if (artworkUri.isNullOrBlank()) return@remember false
         val scheme = Uri.parse(artworkUri).scheme?.lowercase()
@@ -199,11 +205,13 @@ internal fun WearTrackCover(
                         .data(onlineCoverUrl(artworkUri) ?: artworkUri)
                         .size(imageSizePx)
                         .crossfade(imageSizePx <= 96)
+                        .apply { if (onArtworkReady != null) allowHardware(false) }
                         .build()
                 },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
+                onSuccess = { state -> onArtworkReady?.invoke(state.result.image.toBitmap().asImageBitmap()) },
             )
         }
 

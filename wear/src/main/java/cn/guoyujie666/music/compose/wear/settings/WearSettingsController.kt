@@ -29,6 +29,15 @@ internal enum class WearScreenType(val key: String) {
     }
 }
 
+internal enum class WearPlayerCrownMode(val key: String) {
+    AudioVolume("volume"),
+    SeekProgress("seek");
+
+    companion object {
+        fun fromKey(key: String?): WearPlayerCrownMode = entries.firstOrNull { it.key == key } ?: AudioVolume
+    }
+}
+
 internal data class WearSettingsUiState(
     val screenType: WearScreenType = WearScreenType.Auto,
     val playQuality: Quality = KnownQualities._128K,
@@ -41,6 +50,7 @@ internal data class WearSettingsUiState(
     val coverColorsEnabled: Boolean = true,
     val shareBackground: Boolean = false,
     val coverFlowEnabled: Boolean = false,
+    val playerCrownMode: WearPlayerCrownMode = WearPlayerCrownMode.AudioVolume,
     val appearanceMode: AppearanceMode = AppearanceMode.Dark,
     val langId: String? = null,
     val cacheLimitMb: Int = WearPlaybackCacheManager.DEFAULT_LIMIT_MB,
@@ -62,6 +72,7 @@ internal class WearSettingsController @Inject constructor(
             screenType = WearScreenType.fromKey(prefs.getString(KEY_SCREEN_TYPE, null)),
             audioOffloadEnabled = isAudioOffloadEnabled(),
             coverFlowEnabled = prefs.getBoolean(KEY_COVER_FLOW, false),
+            playerCrownMode = WearPlayerCrownMode.fromKey(prefs.getString(KEY_PLAYER_CROWN_MODE, null)),
             autoSkipFailedTrack = prefs.getBoolean(KEY_AUTO_SKIP_FAILED, true),
             cacheLimitMb = cacheManager.cacheLimitMb(),
         ),
@@ -151,6 +162,11 @@ internal class WearSettingsController @Inject constructor(
         _uiState.update { it.copy(coverFlowEnabled = enabled) }
     }
 
+    fun setPlayerCrownMode(mode: WearPlayerCrownMode) {
+        prefs.edit().putString(KEY_PLAYER_CROWN_MODE, mode.key).apply()
+        _uiState.update { it.copy(playerCrownMode = mode) }
+    }
+
     fun setShareBackground(enabled: Boolean) {
         scope.launch {
             settingsManager.updateThemeColors { copy(shareBackground = enabled) }
@@ -196,6 +212,7 @@ internal class WearSettingsController @Inject constructor(
     companion object {
         internal const val PREFS_NAME = "wear_extra_settings"
         private const val KEY_COVER_FLOW = "cover_flow_enabled"
+        private const val KEY_PLAYER_CROWN_MODE = "player_crown_mode"
         private const val KEY_SCREEN_TYPE = "screen_type"
         internal const val KEY_AUTO_SKIP_FAILED = "auto_skip_failed"
         internal const val KEY_SAVE_PLAY_TIME = "save_play_time"

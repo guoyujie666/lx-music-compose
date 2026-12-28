@@ -417,4 +417,9 @@
     <string name="cover_flow_setting_hint">在我的歌单中横滑或转动表冠浏览歌曲</string>
     <string name="cover_flow_details">歌曲列表</string>
     <string name="cover_flow_open">打开%1$s</string>
+    <string name="volume_output">音频输出设备</string>
+    <string name="volume_output_unavailable">无法打开音频输出设置</string>
+    <string name="setting_player_crown_mode">播放页表冠</string>
+    <string name="setting_player_crown_volume">调节音量</string>
+    <string name="setting_player_crown_seek">调节播放进度</string>
 </resources>

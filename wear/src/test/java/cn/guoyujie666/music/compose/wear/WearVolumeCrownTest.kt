@@ -54,6 +54,7 @@ class WearVolumeCrownTest {
         val start = max / 2
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, start, 0)
         ui.setContent { WearMusicScaffold(isWatch = true) { PlayerVolumeScreen() } }
+        ui.onNodeWithTag("wear-volume-output").assertIsDisplayed()
         val crown = ui.onNodeWithTag("wear-volume-crown")
         crown.performRotaryScrollInput { rotateToScrollVertically(145f) }
         ui.mainClock.advanceTimeBy(700)
@@ -88,6 +89,34 @@ class WearVolumeCrownTest {
         crown.performRotaryScrollInput { rotateToScrollVertically(-145f) }
         ui.mainClock.advanceTimeBy(700)
         ui.runOnIdle { assertTrue(value.intValue in 85..95) }
+    }
+
+    @Test fun officialMediaVolumeButtonsStepPreciselyAndRemoteHasNoLocalOutputSwitcher() {
+        val value = mutableIntStateOf(40)
+        ui.setContent {
+            WearMusicScaffold(isWatch = true) {
+                RemotePhoneVolumeScreen(value.intValue) { value.intValue = it }
+            }
+        }
+        ui.onNodeWithTag("wear-volume-output").assertDoesNotExist()
+        val increase = ui.onNodeWithContentDescription("Increase Volume")
+        val decrease = ui.onNodeWithContentDescription("Decrease Volume")
+        increase.assertIsDisplayed().performClick()
+        ui.runOnIdle { assertEquals(45, value.intValue) }
+        decrease.assertIsDisplayed().performClick()
+        ui.runOnIdle { assertEquals(40, value.intValue) }
+        ui.onNodeWithTag("wear-volume-value").assertIsDisplayed()
+        repeat(3) { increase.performClick() }
+        ui.runOnIdle { assertEquals(55, value.intValue) }
+        repeat(2) { decrease.performClick() }
+        ui.runOnIdle { assertEquals(45, value.intValue) }
+        ui.runOnIdle { value.intValue = 100 }
+        increase.assertIsNotEnabled()
+        decrease.performClick()
+        ui.runOnIdle { assertEquals(95, value.intValue); value.intValue = 0 }
+        decrease.assertIsNotEnabled()
+        increase.performClick()
+        ui.runOnIdle { assertEquals(5, value.intValue) }
     }
 
     @Test fun oldPlaybackSnapshotCannotUndoPendingRemoteVolume() {

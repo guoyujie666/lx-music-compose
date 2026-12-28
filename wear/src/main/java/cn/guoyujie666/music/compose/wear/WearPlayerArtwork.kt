@@ -85,9 +85,10 @@ internal fun rememberWearPlayerAppearance(
     playback: WearPlaybackState,
     coverColorsEnabled: Boolean = true,
     darkTheme: Boolean = MaterialTheme.colorScheme.background.luminance() < 0.5f,
+    preview: ImageBitmap? = null,
 ): WearPlayerAppearance {
     val artwork = rememberWearPlayerArtwork(
-        playback.currentTrack?.artworkUri ?: playback.currentMediaId?.takeIf(::isLocalAudioReference),
+        playback.currentTrack?.artworkUri ?: playback.currentMediaId?.takeIf(::isLocalAudioReference), preview,
     )
     val seed = artwork?.seed?.takeIf { coverColorsEnabled }
     val colors = rememberWearPlayerColors(seed, darkTheme)
@@ -106,15 +107,39 @@ internal fun WearPlayerBackdrop(appearance: WearPlayerAppearance, modifier: Modi
     )
 }
 
+/** Reuses the already-decoded gallery card off the UI thread; no URL round trip. */
+internal suspend fun prewarmWearCoverBackdrop(reference: String?, bitmap: ImageBitmap) {
+    val key = onlineCoverUrl(reference) ?: reference?.takeIf(::isLocalAudioReference) ?: return
+    if (watchArtworkCache.get(key) != null) return
+    val appearance = withContext(Dispatchers.Default) {
+        val coroutine = currentCoroutineContext()
+        createPlayerArtwork(bitmap.asAndroidBitmap(), blurSigma = 4f) { coroutine.ensureActive() }
+    }
+    watchArtworkCache.put(key, appearance)
+}
+
 @Composable
-private fun rememberWearPlayerArtwork(artworkUri: String?): PlayerArtwork? {
+private fun rememberWearPlayerArtwork(artworkUri: String?, preview: ImageBitmap? = null): PlayerArtwork? {
     val override = LocalWearArtworkOverride.current(artworkUri)
     if (override != null) return remember(override) { createPlayerArtwork(override.asAndroidBitmap(), blurSigma = 4f) }
     val context = LocalContext.current
     val key = remember(artworkUri) { onlineCoverUrl(artworkUri) ?: artworkUri?.takeIf(::isLocalAudioReference) }
-    var artwork by remember(context, key) { mutableStateOf(key?.let(watchArtworkCache::get)) }
-    LaunchedEffect(context, key) {
-        if (key == null || artwork != null) return@LaunchedEffect
+    val cached = remember(context, key, preview) { key?.let(watchArtworkCache::get) }
+    var artwork by remember(context, key, preview) {
+        mutableStateOf(cached ?: preview?.let { PlayerArtwork(it, null) })
+    }
+    LaunchedEffect(context, key, preview) {
+        if (cached != null) return@LaunchedEffect
+        if (preview != null) {
+            val prepared = withContext(Dispatchers.Default) {
+                val coroutine = currentCoroutineContext()
+                createPlayerArtwork(preview.asAndroidBitmap(), blurSigma = 4f) { coroutine.ensureActive() }
+            }
+            key?.let { watchArtworkCache.put(it, prepared) }
+            artwork = prepared
+            return@LaunchedEffect
+        }
+        if (key == null) return@LaunchedEffect
         artwork = withContext(Dispatchers.IO) {
             val local = isLocalAudioReference(key)
             val original = loadWearCover(context, key, PLAYER_ARTWORK_SIZE) ?: return@withContext null

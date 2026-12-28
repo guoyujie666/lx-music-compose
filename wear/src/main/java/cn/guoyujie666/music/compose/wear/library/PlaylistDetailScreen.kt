@@ -22,6 +22,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +60,8 @@ import cn.guoyujie666.music.compose.wear.WearSwipeToReveal
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearEdgeButton
 import cn.guoyujie666.music.compose.wear.WearTrackRow
+import cn.guoyujie666.music.compose.wear.WearPlaylistArtworkLookup
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 @Composable
@@ -73,6 +77,7 @@ internal fun PlaylistDetailScreen(
     onOpenManage: () -> Unit,
     onOpenBackup: () -> Unit,
     initialFilter: String = "",
+    resolveArtwork: suspend (MusicInfo) -> String? = { null },
 ) {
     var filterQuery by remember(playlist.id, initialFilter) { mutableStateOf(initialFilter) }
     var showSearchDialog by remember { mutableStateOf(false) }
@@ -125,6 +130,19 @@ internal fun PlaylistDetailScreen(
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
     val scope = rememberCoroutineScope()
+    val artworkLookup = remember(playlist.id, resolveArtwork) { WearPlaylistArtworkLookup(resolveArtwork) }
+    // Inspect the actual rendered lazy row keys, not a full playlist scan. Stop
+    // pending requests on scroll, then resolve the newly visible rows in order.
+    LaunchedEffect(state, visibleSongs, artworkLookup) {
+        snapshotFlow {
+            if (state.isScrollInProgress) emptyList()
+            else state.layoutInfo.visibleItems.mapNotNull { info ->
+                val key = info.key as? String ?: return@mapNotNull null
+                val index = key.substringAfterLast('_').toIntOrNull() ?: return@mapNotNull null
+                visibleSongs.getOrNull(index)?.takeIf { key == "${it.id}_$index" }
+            }.take(8)
+        }.collectLatest { rows -> artworkLookup.resolveVisible(rows) }
+    }
 
     ScreenScaffold(
         modifier = Modifier.testTag("wear-playlist-detail"),
@@ -271,8 +289,9 @@ internal fun PlaylistDetailScreen(
                             .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
                             .transformedHeight(this, spec),
                     ) {
+                        val track = song.toWearTrack()
                         WearTrackRow(
-                            track = song.toWearTrack(),
+                            track = track.copy(artworkUri = artworkLookup.reference(song, track.artworkUri)),
                             onClick = {
                                 val ok = onPlaySongs(visibleSongs, index, true)
                                 unplayableHintVisible = !ok
