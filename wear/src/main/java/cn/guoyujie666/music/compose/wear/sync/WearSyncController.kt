@@ -362,8 +362,22 @@ internal class WearSyncController @Inject constructor(
             }
             else -> return
         }
+        // A progress gesture describes the sampled track, not whichever
+        // phone/track happens to be current when a queued handshake completes.
+        val expectedSeek = _uiState.value.takeIf { command.action == RemoteControlCommand.ACTION_SEEK_TO }
         scope.launch {
             val transport = resolveTransport() ?: return@launch
+            if (expectedSeek != null) {
+                val current = _uiState.value
+                val expectedTrack = expectedSeek.remotePlayback.currentTrack ?: return@launch
+                val currentTrack = current.remotePlayback.currentTrack ?: return@launch
+                val matchingTrack = if (expectedTrack.mediaId.isNotBlank())
+                    expectedTrack.mediaId == currentTrack.mediaId
+                else expectedTrack.title == currentTrack.title && expectedTrack.artist == currentTrack.artist
+                if (!matchingTrack || current.target != PlaybackTarget.Phone ||
+                    current.remoteVolumeEpoch != expectedSeek.remoteVolumeEpoch ||
+                    !current.samePeer(expectedSeek)) return@launch
+            }
             transport.sendCommand(command).onSuccess { remote ->
                 _uiState.update { if (it.activeChannel == transport.kind) it.withRemotePlayback(remote, SystemClock.elapsedRealtime()) else it }
             }

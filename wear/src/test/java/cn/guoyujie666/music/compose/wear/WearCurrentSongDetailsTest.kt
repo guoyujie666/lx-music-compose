@@ -39,6 +39,7 @@ class WearCurrentSongDetailsTest {
     private val pages get() = ui.onNodeWithTag("wear-current-song-pages")
     private val player get() = ui.onNodeWithContentDescription("More options")
     private val detail get() = ui.onNodeWithTag("wear-current-song-overview")
+    private val detailList get() = ui.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("wear-song-detail")))
     private fun mount() = ui.setContent {
         WearMusicApp(
             playback = now.value, onPlaybackAction = { actions.add(it) },
@@ -63,19 +64,35 @@ class WearCurrentSongDetailsTest {
         player.assertIsDisplayed()
         down()
         detail.assertIsDisplayed()
-        ui.onNodeWithText("Current song").assertIsDisplayed()
-        ui.onNodeWithText("Album: Real album").assertIsDisplayed()
-        ui.onNodeWithText("FLAC", substring = true).assertIsDisplayed()
-        ui.onNodeWithTag("wear-nowplaying-crown").assertDoesNotExist()
-        ui.onNodeWithContentDescription("Favorite").performClick()
-        ui.runOnIdle { assertEquals(listOf(song), favorites); assertTrue(actions.isEmpty()) }
-        ui.onNodeWithTag("wear-current-song-actions").performClick()
         ui.onNodeWithTag("wear-song-detail").assertIsDisplayed()
+        detailList.performScrollToIndex(1)
+        ui.onNodeWithText("Current song").assertExists()
+        ui.onNodeWithText("Album: Real album").assertExists()
+        ui.onNodeWithText("FLAC", substring = true).assertExists()
+        ui.onNodeWithTag("wear-nowplaying-crown").assertDoesNotExist()
+
+        // Ordinary upward scrolling must reveal actions rather than escape
+        // the detail while its own list still has more content.
+        up()
+        detail.assertIsDisplayed()
+        detailList.performScrollToNode(hasText("Favorite"))
+        ui.onNodeWithText("Favorite").performClick()
+        ui.runOnIdle { assertEquals(listOf(song), favorites); assertTrue(actions.isEmpty()) }
+        detailList.performScrollToNode(hasText("Add to playlist"))
+        ui.onNodeWithText("Add to playlist").performClick()
+        ui.onNodeWithTag("wear-pick-playlist").assertIsDisplayed()
         back()
         detail.assertIsDisplayed()
+        detailList.performScrollToNode(hasText("Switch quality"))
+        ui.onNodeWithText("Switch quality").assertIsDisplayed()
+        detailList.performScrollToIndex(8)
         up()
         player.assertIsDisplayed()
         ui.onNodeWithTag("wear-nowplaying-crown").assertExists()
+        down(); detail.assertIsDisplayed()
+        detailList.performScrollToIndex(0)
+        ui.onNodeWithTag("wear-detail-back-player").performClick()
+        player.assertIsDisplayed()
         down(); detail.assertIsDisplayed(); back(); player.assertIsDisplayed()
         // Original horizontal pager remains functional after vertical gestures.
         ui.onRoot().performTouchInput { swipeRight(startX = width*.3f, endX = width*.92f) }
@@ -86,8 +103,9 @@ class WearCurrentSongDetailsTest {
         mount(); down(); detail.assertIsDisplayed()
         ui.runOnIdle { now.value = playback(song.copy(id="song2",name="Changed track",
             meta=MusicInfoMetaOnline("2","Changed album"))) }
-        ui.onNodeWithText("Changed track").assertIsDisplayed()
-        ui.onNodeWithText("Album: Changed album").assertIsDisplayed()
+        detailList.performScrollToIndex(1)
+        ui.onNodeWithText("Changed track").assertExists()
+        ui.onNodeWithText("Album: Changed album").assertExists()
         ui.runOnIdle { now.value = WearPlaybackState(isReady=true) }
         player.assertIsDisplayed()
         down(); player.assertIsDisplayed()
@@ -98,21 +116,34 @@ class WearCurrentSongDetailsTest {
         down(); detail.assertIsDisplayed()
         ui.onNodeWithText("Phone song").assertIsDisplayed()
         ui.onNodeWithText("Phone remote", substring=true).assertIsDisplayed()
-        ui.onNodeWithTag("wear-current-song-actions").assertDoesNotExist()
+        ui.onNodeWithTag("wear-song-detail").assertDoesNotExist()
+        ui.onNodeWithText("Favorite").assertDoesNotExist()
     }
 
     @Test fun pendingDetailsUseSelectedSongAndBackReturnsWithoutCancelingPreparation() {
         val selected = song.copy(id="new-song",name="Selected song",meta=MusicInfoMetaOnline("new","Selected album"))
         pending.value = WearCoverFlowPending(selected.toWearTrack(),loading=true,song=selected)
         mount(); down(); detail.assertIsDisplayed()
-        ui.onNodeWithText("Selected song").assertIsDisplayed()
-        ui.onNodeWithText("Album: Selected album").assertIsDisplayed()
+        ui.onNodeWithTag("wear-song-detail").assertIsDisplayed()
+        detailList.performScrollToIndex(1)
+        ui.onNodeWithText("Selected song").assertExists()
+        ui.onNodeWithText("Album: Selected album").assertExists()
         ui.onNodeWithText("FLAC", substring=true).assertDoesNotExist()
-        ui.onNodeWithTag("wear-current-song-actions").assertDoesNotExist()
+        ui.onNodeWithText("Favorite").assertDoesNotExist()
+        ui.onNodeWithText("Add to playlist").assertDoesNotExist()
         back()
         ui.onNodeWithTag("wear-cover-flow-loading", useUnmergedTree=true).assertExists()
         ui.runOnIdle { assertEquals(0,cancelled); assertNotNull(pending.value) }
         back()
         ui.runOnIdle { assertEquals(1,cancelled); assertNull(pending.value) }
+    }
+    @Test fun playerMoreMenuNoLongerDuplicatesSongDetails() {
+        mount()
+        player.performClick()
+        val list = ui.onNode(hasScrollToIndexAction())
+        list.performScrollToIndex(6)
+        ui.onNodeWithText("Song details").assertDoesNotExist()
+        back(); down()
+        ui.onNodeWithTag("wear-song-detail").assertIsDisplayed()
     }
 }

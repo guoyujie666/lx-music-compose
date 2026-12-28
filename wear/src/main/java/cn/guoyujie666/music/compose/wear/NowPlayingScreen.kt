@@ -27,6 +27,10 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
@@ -84,14 +88,18 @@ internal fun NowPlayingScreen(
     remoteVolumePercent: Int = 70,
     onSetRemoteVolume: (Int) -> Unit = {},
 ) {
-    val trackPosition = remember(playback.currentTrack, playback.positionMs, playback.durationMs) {
-        val duration = playback.durationMs
-        val progress = playback.progress
+    // A seek can transiently return TIME_UNSET (reported as zero), especially
+    // while a remote phone prepares its new position. Keep only this item's
+    // previously known duration; never borrow from a different track or queue row.
+    val presentedPlayback = rememberSeekPlayback(playback, playbackTarget, coverFlowPending != null)
+    val trackPosition = remember(presentedPlayback.currentTrack, presentedPlayback.positionMs, presentedPlayback.durationMs) {
+        val duration = presentedPlayback.durationMs
+        val progress = presentedPlayback.progress
         if (playback.currentTrack != null && duration > 0L && progress != null) {
             TrackPositionUiModel.Actual(
                 percent = progress,
                 duration = duration.milliseconds,
-                position = playback.positionMs.coerceIn(0L, duration).milliseconds,
+                position = presentedPlayback.positionMs.coerceIn(0L, duration).milliseconds,
             )
         } else {
             TrackPositionUiModel.Hidden
@@ -107,7 +115,7 @@ internal fun NowPlayingScreen(
             remote = playbackTarget == PlaybackTarget.Phone,
             remoteVolumePercent = remoteVolumePercent,
             onSetRemoteVolume = onSetRemoteVolume,
-            playback = playback,
+            playback = presentedPlayback,
             onPlaybackAction = onPlaybackAction.takeUnless { coverFlowPending != null },
         ) {
         ScreenScaffold { _ ->
@@ -123,9 +131,12 @@ internal fun NowPlayingScreen(
                     when {
                         coverFlowPending != null -> PlayingTrackInfo(coverFlowPending.track)
                         errorMessage != null -> MessageMediaDisplay(message = errorMessage)
-                        playback.currentTrack == null -> NothingPlayingDisplay()
+                        // Buffering (including seek) changes the transport, not
+                        // the selected song. Don't replace its title/artist with
+                        // a separate loading display.
+                        playback.currentTrack != null -> PlayingTrackInfo(playback.currentTrack)
                         playback.isBuffering -> LoadingMediaDisplay()
-                        else -> PlayingTrackInfo(playback.currentTrack)
+                        else -> NothingPlayingDisplay()
                     }
                 },
                 controlButtons = {
@@ -179,6 +190,36 @@ internal fun NowPlayingScreen(
         }
         }
     }
+}
+
+internal data class WearSeekIdentity(val mediaId: String, val queueIndex: Int?)
+
+internal fun WearPlaybackState.seekIdentity(): WearSeekIdentity? =
+    currentTrack?.let { track ->
+        (currentMediaId ?: track.mediaId)?.takeIf(String::isNotBlank)
+            ?.let { WearSeekIdentity(it, currentQueueIndex) }
+    }
+
+@Composable
+private fun rememberSeekPlayback(
+    playback: WearPlaybackState,
+    target: PlaybackTarget,
+    pending: Boolean,
+): WearPlaybackState {
+    val identity = playback.seekIdentity()
+    var lastValidDuration by remember(target, identity, pending, playback.isReady, playback.error) {
+        mutableLongStateOf(0L)
+    }
+    val eligible = identity != null && playback.isReady && playback.error == null && !pending
+    SideEffect {
+        if (eligible && playback.durationMs > 0L) lastValidDuration = playback.durationMs
+    }
+    // Only the known song can retain its duration while a preparing controller
+    // reports unavailable timing. A true track change (even duplicate ID at
+    // another index), lost session, failed read, or pending selection resets it.
+    return if (eligible && playback.durationMs <= 0L && lastValidDuration > 0L)
+        playback.copy(durationMs = lastValidDuration)
+    else playback
 }
 
 /** Use the same Horologist slots/constraints as the regular media buttons.

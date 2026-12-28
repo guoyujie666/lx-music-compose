@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.wear.compose.material3.Text
 import cn.guoyujie666.music.compose.wear.settings.WearPlayerCrownMode
+import cn.guoyujie666.music.compose.wearsync.PlaybackTarget
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -85,6 +86,95 @@ class WearNowPlayingCrownTest {
         crown.assertDoesNotExist()
         ui.runOnIdle { mode.value = WearPlayerCrownMode.AudioVolume }
         crown.assertExists() // Pending blocks progress, not volume.
+    }
+
+    private fun showRealPlayer(target: PlaybackTarget) {
+        ui.setContent {
+            WearMusicScaffold(isWatch = true, playback = playback.value) {
+                NowPlayingScreen(
+                    playback = playback.value,
+                    onPlaybackAction = { action ->
+                        actions.add(action)
+                        if (action is WearPlaybackAction.SeekTo) {
+                            // Simulate temporary unknown duration from the controller
+                            // during a real seek. Keep paused unless already playing.
+                            playback.value = playback.value.copy(
+                                positionMs = action.positionMs,
+                                durationMs = 0L,
+                                isBuffering = true,
+                            )
+                        }
+                    },
+                    onOpenMore = {}, onOpenVolume = {}, onOpenLibrary = {},
+                    playerCrownMode = WearPlayerCrownMode.SeekProgress,
+                    playerCrownActive = true, playbackTarget = target,
+                )
+            }
+        }
+    }
+
+    @Test fun pausedLocalPlayerKeepsTitleArtistAndAllowsConsecutiveSeeksDuringBuffering() {
+        showRealPlayer(PlaybackTarget.Watch)
+        val crown = ui.onNodeWithTag("wear-nowplaying-crown")
+        crown.performRotaryScrollInput { rotateToScrollVertically(145f) }
+        ui.mainClock.advanceTimeBy(700L)
+        ui.onNodeWithText("Song").assertIsDisplayed()
+        ui.onNodeWithText("Artist").assertIsDisplayed()
+        var firstTarget = 0L
+        ui.runOnIdle {
+            assertTrue(playback.value.isBuffering)
+            assertEquals(0L, playback.value.durationMs)
+            assertFalse(playback.value.isPlaying)
+            firstTarget = (actions.last() as WearPlaybackAction.SeekTo).positionMs
+        }
+        crown.performRotaryScrollInput { rotateToScrollVertically(145f) }
+        ui.mainClock.advanceTimeBy(700L)
+        ui.onNodeWithText("Song").assertIsDisplayed()
+        ui.onNodeWithText("Artist").assertIsDisplayed()
+        ui.runOnIdle {
+            assertTrue(actions.all { it is WearPlaybackAction.SeekTo })
+            assertTrue((actions.last() as WearPlaybackAction.SeekTo).positionMs > firstTarget)
+            assertFalse(playback.value.isPlaying)
+            playback.value = playback.value.copy(currentQueueIndex = 2, durationMs = 0L)
+        }
+        // Same media ID in a different queue slot is not the same seek session.
+        crown.assertDoesNotExist()
+        ui.onNodeWithText("Song").assertIsDisplayed()
+    }
+
+    @Test fun remotePlayerKeepsMetadataWhileSeekingAndDoesNotInheritDurationOnTrackChange() {
+        playback.value = playback.value.copy(currentQueueIndex = 0, isPlaying = true)
+        showRealPlayer(PlaybackTarget.Phone)
+        val crown = ui.onNodeWithTag("wear-nowplaying-crown")
+        crown.performRotaryScrollInput { rotateToScrollVertically(145f) }
+        ui.mainClock.advanceTimeBy(700L)
+        ui.onNodeWithText("Song").assertIsDisplayed()
+        ui.onNodeWithText("Artist").assertIsDisplayed()
+        crown.assertExists()
+        ui.runOnIdle {
+            assertTrue(playback.value.isBuffering)
+            assertTrue(playback.value.isPlaying)
+            playback.value = playback.value.copy(
+                currentTrack = WearTrack("Next song", "Next artist", mediaId = "next"),
+                currentMediaId = "next", currentQueueIndex = 1,
+                positionMs = 0L, durationMs = 0L,
+            )
+        }
+        ui.onNodeWithText("Next song").assertIsDisplayed()
+        ui.onNodeWithText("Next artist").assertIsDisplayed()
+        ui.onNodeWithText("Song").assertDoesNotExist()
+        crown.assertDoesNotExist()
+        var count = 0
+        ui.runOnIdle { count = actions.size; playback.value = playback.value.copy(durationMs = 90_000L) }
+        ui.mainClock.advanceTimeBy(2_000L)
+        ui.runOnIdle { assertEquals(count, actions.size) }
+        crown.assertExists()
+        crown.performRotaryScrollInput { rotateToScrollVertically(145f) }
+        ui.mainClock.advanceTimeBy(700L)
+        ui.runOnIdle {
+            val next = (actions.last() as WearPlaybackAction.SeekTo).positionMs
+            assertTrue(next in 5_000L..15_000L)
+        }
     }
 
     @Test fun seekStepsClampAtFinalPartialSegment() {

@@ -3,7 +3,10 @@ package cn.guoyujie666.music.compose.wear
 import android.content.Context
 import android.media.AudioManager
 import androidx.activity.ComponentActivity
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -11,6 +14,7 @@ import cn.guoyujie666.music.compose.wear.sync.PendingWearVolume
 import cn.guoyujie666.music.compose.wear.sync.WearSyncUiState
 import cn.guoyujie666.music.compose.wear.sync.withRemotePlayback
 import cn.guoyujie666.music.compose.wearsync.RemotePlaybackState
+import com.google.android.horologist.audio.ui.material3.components.AudioOutputUi
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -54,7 +58,8 @@ class WearVolumeCrownTest {
         val start = max / 2
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, start, 0)
         ui.setContent { WearMusicScaffold(isWatch = true) { PlayerVolumeScreen() } }
-        ui.onNodeWithTag("wear-volume-output").assertIsDisplayed()
+        ui.onNodeWithTag("wear-volume-output").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Increase Volume").assertIsDisplayed()
         val crown = ui.onNodeWithTag("wear-volume-crown")
         crown.performRotaryScrollInput { rotateToScrollVertically(145f) }
         ui.mainClock.advanceTimeBy(700)
@@ -105,7 +110,8 @@ class WearVolumeCrownTest {
         ui.runOnIdle { assertEquals(45, value.intValue) }
         decrease.assertIsDisplayed().performClick()
         ui.runOnIdle { assertEquals(40, value.intValue) }
-        ui.onNodeWithTag("wear-volume-value").assertIsDisplayed()
+        ui.onNodeWithTag("wear-volume-value").assertDoesNotExist()
+        ui.onNodeWithText("Volume").assertIsDisplayed()
         repeat(3) { increase.performClick() }
         ui.runOnIdle { assertEquals(55, value.intValue) }
         repeat(2) { decrease.performClick() }
@@ -117,6 +123,54 @@ class WearVolumeCrownTest {
         decrease.assertIsNotEnabled()
         increase.performClick()
         ui.runOnIdle { assertEquals(5, value.intValue) }
+    }
+
+    @Test fun stockHorologistDeviceChipUsesActualRouteLabelAndDelegatesOutputSelection() {
+        var outputRequests = 0
+        val route = AudioOutputUi("Test headset", Icons.Rounded.BluetoothAudio, isConnected = true)
+        ui.setContent {
+            WearMusicScaffold(isWatch = true) {
+                MediaVolumeControls(
+                    current = 5, maximum = 10, onStep = {},
+                    audioOutputUi = route, onOutput = { outputRequests++ },
+                )
+            }
+        }
+        ui.onNodeWithTag("wear-volume-output").assertDoesNotExist()
+        ui.onNodeWithTag("wear-volume-value").assertDoesNotExist()
+        // This is the official Horologist center DeviceButton, not a custom icon row.
+        ui.onNodeWithText("Test headset").assertIsDisplayed().performClick()
+        ui.runOnIdle { assertEquals(1, outputRequests) }
+    }
+
+    @Test fun rotaryRetainsFocusWhenDefaultTemplateSwitchesToDeviceChipAndBack() {
+        val value = mutableIntStateOf(5)
+        val output = mutableStateOf<AudioOutputUi?>(null)
+        ui.setContent {
+            WearMusicScaffold(isWatch = true) {
+                MediaVolumeControls(
+                    current = value.intValue, maximum = 15,
+                    onStep = { value.intValue = it },
+                    audioOutputUi = output.value, onOutput = {},
+                )
+            }
+        }
+        val crown = ui.onNodeWithTag("wear-volume-crown")
+        crown.performRotaryScrollInput { rotateToScrollVertically(145f) }
+        ui.mainClock.advanceTimeBy(700)
+        val first = value.intValue
+        assertTrue("Fallback crown: $first", first in 6..8)
+        ui.runOnIdle { output.value = AudioOutputUi("Test headset", Icons.Rounded.BluetoothAudio, true) }
+        ui.onNodeWithText("Test headset").assertIsDisplayed()
+        crown.performRotaryScrollInput { rotateToScrollVertically(145f) }
+        ui.mainClock.advanceTimeBy(700)
+        val second = value.intValue
+        assertTrue("Route crown: $first -> $second", second in (first + 1)..(first + 3))
+        ui.runOnIdle { output.value = null }
+        ui.onNodeWithText("Volume").assertIsDisplayed()
+        crown.performRotaryScrollInput { rotateToScrollVertically(-145f) }
+        ui.mainClock.advanceTimeBy(700)
+        assertTrue("Restored fallback crown: ${value.intValue}", value.intValue < second)
     }
 
     @Test fun oldPlaybackSnapshotCannotUndoPendingRemoteVolume() {

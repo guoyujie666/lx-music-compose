@@ -2,6 +2,8 @@ package cn.guoyujie666.music.compose.wear.library
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -13,6 +15,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.runtime.Composable
@@ -29,10 +33,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
@@ -44,6 +50,9 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.core.model.ListIds
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.Quality
+import cn.guoyujie666.music.compose.wear.download.qualityLabelRes
+import android.text.format.DateUtils
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearTrackCover
@@ -55,14 +64,18 @@ internal fun SongDetailScreen(
     song: MusicInfo,
     isLoved: Boolean,
     canPlayNext: Boolean,
-    onToggleLove: () -> Unit,
+    onToggleLove: (() -> Unit)?,
     onPlayNext: () -> Unit,
-    onAddToPlaylist: () -> Unit,
+    onAddToPlaylist: (() -> Unit)?,
     onOpenComments: (() -> Unit)? = null,
     onOpenSourceSwitch: (() -> Unit)? = null,
     onDownloadSong: (() -> Unit)? = null,
+    onOpenQuality: (() -> Unit)? = null,
+    currentQuality: Quality? = null,
+    durationMs: Long? = null,
+    onReturnToPlayer: (() -> Unit)? = null,
+    state: TransformingLazyColumnState = rememberTransformingLazyColumnState(),
 ) {
-    val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
     val sourceText = wearSourceName(song.source)
     val unknown = stringResource(R.string.unknown_group)
@@ -85,7 +98,17 @@ internal fun SongDetailScreen(
                         .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding)
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
-                ) { Text(stringResource(R.string.song_detail_title)) }
+                ) {
+                    if (onReturnToPlayer == null) Text(stringResource(R.string.song_detail_title))
+                    else Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
+                        Text(stringResource(R.string.song_detail_title), maxLines = 1)
+                        FilledTonalIconButton(onClick = onReturnToPlayer,
+                            modifier = Modifier.size(36.dp).testTag("wear-detail-back-player")) {
+                            Icon(Icons.Rounded.KeyboardArrowUp, stringResource(R.string.now_playing))
+                        }
+                    }
+                }
             }
             item {
                 Column(
@@ -120,8 +143,10 @@ internal fun SongDetailScreen(
                         )
                     }
                     val metaLine = buildList {
-                        song.interval?.takeIf(String::isNotBlank)?.let(::add)
+                        (durationMs?.takeIf { it > 0 }?.let { DateUtils.formatElapsedTime(it / 1000) }
+                            ?: song.interval?.takeIf(String::isNotBlank))?.let(::add)
                         add(sourceText)
+                        currentQuality?.let { add(stringResource(qualityLabelRes(it))) }
                     }.joinToString(" · ")
                     Text(
                         text = metaLine,
@@ -133,7 +158,7 @@ internal fun SongDetailScreen(
                     )
                 }
             }
-            item {
+            if (onToggleLove != null) item {
                 FilledTonalButton(
                     onClick = onToggleLove,
                     modifier = Modifier.fillMaxWidth()
@@ -177,7 +202,7 @@ internal fun SongDetailScreen(
                     )
                 }
             }
-            item {
+            if (onAddToPlaylist != null) item {
                 FilledTonalButton(
                     onClick = onAddToPlaylist,
                     modifier = Modifier.fillMaxWidth()
@@ -187,6 +212,22 @@ internal fun SongDetailScreen(
                     icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null) },
                     label = { Text(stringResource(R.string.song_add_to_playlist), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
+            }
+            if (onOpenQuality != null && !song.isLocal) {
+                item {
+                    FilledTonalButton(
+                        onClick = onOpenQuality,
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        icon = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },
+                        label = { Text(stringResource(R.string.switch_quality), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = {
+                            Text(stringResource(currentQuality?.let(::qualityLabelRes) ?: R.string.quality_unknown))
+                        },
+                    )
+                }
             }
             if (onDownloadSong != null && !song.isLocal) {
                 item {

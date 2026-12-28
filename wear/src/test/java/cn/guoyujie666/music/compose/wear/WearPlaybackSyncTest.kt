@@ -57,10 +57,12 @@ class WearPlaybackSyncTest {
     }
 
     private fun showDetails() {
-        ui.onNodeWithContentDescription("More options").performClick()
-        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Song details"))
-        ui.onNodeWithText("Song details").performClick()
+        ui.onNodeWithTag("wear-current-song-pages").performTouchInput {
+            swipeDown(startY = height * .25f, endY = height * .86f)
+        }
         ui.onNodeWithTag("wear-song-detail").assertIsDisplayed()
+        ui.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("wear-song-detail")))
+            .performScrollToIndex(1)
     }
 
     @Test fun openPlaybackDetailsAndActionsFollowRapidChanges() {
@@ -73,7 +75,8 @@ class WearPlaybackSyncTest {
         playback.value = playing(2)
         ui.onNodeWithText("Third").assertExists()
         ui.onNodeWithText("Second").assertDoesNotExist()
-        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Favorite"))
+        ui.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("wear-song-detail")))
+            .performScrollToNode(hasText("Favorite"))
         ui.onNodeWithText("Favorite").performClick()
         ui.runOnIdle { assertEquals("wy_2", favorite?.id) }
     }

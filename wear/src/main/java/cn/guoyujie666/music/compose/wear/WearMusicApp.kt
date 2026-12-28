@@ -651,12 +651,28 @@ internal fun WearMusicApp(
                         currentSongDetails = knownDetails,
                         isCurrentSongLoved = playlistState.isLoved(knownDetails?.id),
                         onDetailPageVisible = { inlineDetailVisible = it },
-                        onToggleCurrentSongLove = if (pending == null && knownDetails != null) {
-                            { playlistCallbacks.onToggleLove(knownDetails) }
-                        } else null,
-                        onOpenCurrentSongActions = if (pending == null && knownDetails != null) {
-                            { open(SongDetailRoute(followPlayback = true)) }
-                        } else null,
+                        currentSongActions = if (pending == null && knownDetails != null) {
+                            WearCurrentSongDetailActions(
+                                toggleLove = { playlistCallbacks.onToggleLove(knownDetails) },
+                                playNext = if (!isPhoneRemote && playback.isReady) ({
+                                    if (knownDetails.isLocal) playlistCallbacks.onAddMusicPlayNext(knownDetails)
+                                    else phase3Callbacks.onAddOnlinePlayNext(knownDetails)
+                                }) else null,
+                                addToPlaylist = {
+                                    pendingPlaylistSongs = listOf(knownDetails)
+                                    open(PickPlaylistRoute(isMove = false, sourceListId = null))
+                                },
+                                comments = { openCommentsFor(knownDetails) },
+                                sourceSwitch = if (!isPhoneRemote && !knownDetails.isLocal) ({
+                                    openSourceSwitchFor(knownDetails)
+                                }) else null,
+                                download = {
+                                    phase4Callbacks.onDownloadSong(knownDetails)
+                                    open(DownloadsRoute)
+                                },
+                                quality = if (!isPhoneRemote && !knownDetails.isLocal) ({ open(SongQualityRoute) }) else null,
+                            )
+                        } else WearCurrentSongDetailActions(),
                         onPlaybackAction = displayAction,
                         coverFlowPending = pending,
                         onRetryCoverFlow = playlistCallbacks.onRetryCoverFlow,
@@ -712,11 +728,6 @@ internal fun WearMusicApp(
                             if (currentMusic != null) {
                                 pendingPlaylistSongs = listOf(currentMusic)
                                 open(PickPlaylistRoute(isMove = false, sourceListId = null))
-                            }
-                        },
-                        onOpenCurrentDetail = {
-                            if (currentMusic != null) {
-                                open(SongDetailRoute(followPlayback = true))
                             }
                         },
                         onOpenComments = { openCommentsFor(currentMusic) },
@@ -1474,8 +1485,7 @@ internal fun WearTopLevelPager(
     currentSongDetails: MusicInfo? = null,
     isCurrentSongLoved: Boolean = false,
     onDetailPageVisible: (Boolean) -> Unit = {},
-    onToggleCurrentSongLove: (() -> Unit)? = null,
-    onOpenCurrentSongActions: (() -> Unit)? = null,
+    currentSongActions: WearCurrentSongDetailActions = WearCurrentSongDetailActions(),
 ) {
     val appearance = LocalWearAppearance.current ?: rememberWearPlayerAppearance(playback, coverColorsEnabled)
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 3 })
@@ -1515,8 +1525,7 @@ internal fun WearTopLevelPager(
                 active = playerRouteVisible && pagerState.settledPage == 1 && !pagerState.isScrollInProgress,
                 resetToPlayer = showNowPlaying || pagerState.settledPage != 1,
                 onPageVisible = onDetailPageVisible,
-                onToggleFavorite = onToggleCurrentSongLove,
-                onOpenFullDetails = onOpenCurrentSongActions,
+                actions = currentSongActions,
             ) { crownActive ->
                 NowPlayingScreen(
                 appearance = appearance,

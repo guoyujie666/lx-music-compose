@@ -12,21 +12,15 @@ import android.widget.Toast
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.HighQuality
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -35,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +43,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.mediarouter.media.MediaRouter
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
@@ -55,7 +52,6 @@ import androidx.wear.compose.foundation.rotary.RotarySnapLayoutInfoProvider
 import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.FilledTonalButton
-import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
@@ -67,8 +63,12 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.wear.download.qualityLabelRes
 import com.google.android.horologist.audio.OutputSwitcher
+import com.google.android.horologist.audio.SystemAudioRepository
 import com.google.android.horologist.audio.ui.VolumeUiState
 import com.google.android.horologist.audio.ui.material3.VolumeScreen as HorologistVolumeScreen
+import com.google.android.horologist.audio.ui.material3.VolumeWithDefaultLabel
+import com.google.android.horologist.audio.ui.material3.components.AudioOutputUi
+import com.google.android.horologist.audio.ui.material3.components.toAudioOutputUi
 import kotlin.math.roundToInt
 
 @Composable
@@ -78,7 +78,6 @@ internal fun PlayerOptionsScreen(
     isCurrentLoved: Boolean = false,
     onToggleLoveCurrent: () -> Unit = {},
     onAddCurrentToPlaylist: () -> Unit = {},
-    onOpenCurrentDetail: () -> Unit = {},
     onOpenComments: () -> Unit = {},
     onOpenSourceSwitch: () -> Unit = {},
     onOpenQuality: (() -> Unit)? = null,
@@ -200,19 +199,7 @@ internal fun PlayerOptionsScreen(
                     secondaryLabel = { Text(stringResource(playModeLabelRes(playback.playMode)), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
             }
-            if (playback.currentTrack != null) {
-                item {
-                    FilledTonalButton(
-                        onClick = onOpenCurrentDetail,
-                        modifier = Modifier.fillMaxWidth()
-                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                            .transformedHeight(this, spec),
-                        transformation = SurfaceTransformation(spec),
-                        icon = { Icon(Icons.Rounded.Info, contentDescription = null) },
-                        label = { Text(stringResource(R.string.song_detail_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    )
-                }
-            }
+
         }
     }
 }
@@ -246,7 +233,7 @@ internal class VolumeCrownPosition(val maximum: Int, val stride: Float, initial:
 @Composable
 internal fun volumeCrownModifier(
     current: Int, maximum: Int, onStep: (Int) -> Unit,
-    onActivity: (() -> Unit)? = null, tag: String = "wear-volume-crown",
+    onActivity: (() -> Unit)? = null, tag: String = "wear-volume-crown", focusKey: Any? = Unit,
 ): Modifier {
     // 1 logical item = 1 system volume step, not one raw rotary callback.
     val stride = with(LocalDensity.current) { 56.dp.toPx() }
@@ -264,7 +251,7 @@ internal fun volumeCrownModifier(
     val rotary = RotaryScrollableDefaults.snapBehavior(scrollable, position, hapticFeedbackEnabled = true)
     val focus = remember { FocusRequester() }
     LaunchedEffect(current, position) { position.synchronize(current) }
-    LaunchedEffect(focus) { focus.requestFocus() }
+    LaunchedEffect(focus, focusKey) { focus.requestFocus() }
     return Modifier.onPreRotaryScrollEvent { event ->
         if (event.verticalScrollPixels.isFinite() && event.verticalScrollPixels != 0f) latestActivity?.invoke()
         false
@@ -303,12 +290,26 @@ internal fun PlayerVolumeScreen() {
         }
     }
 
+    // The exact stock VolumeScreen uses Horologist's own output chip. Only read
+    // the audio route from its repository; leave volume changes on the existing
+    // stream API and V11 rotary detents. Dispose its media route listener.
+    var audioRepository by remember(context) { mutableStateOf<SystemAudioRepository?>(null) }
+    DisposableEffect(context) {
+        val repository = runCatching {
+            SystemAudioRepository(context.applicationContext, MediaRouter.getInstance(context))
+        }.getOrNull()
+        audioRepository = repository
+        onDispose { repository?.close() }
+    }
+    val output = audioRepository?.let { repository ->
+        val audioOutput by repository.audioOutput.collectAsStateWithLifecycle()
+        audioOutput.toAudioOutputUi()
+    }
     MediaVolumeControls(
         current = currentVolume,
         maximum = maxVolume,
-        percent = ((currentVolume.toFloat() / maxVolume) * 100f).roundToInt(),
-        title = stringResource(R.string.volume),
         onStep = ::applyVolume,
+        audioOutputUi = output,
         onOutput = { launchAudioOutput(context) },
     )
 }
@@ -333,8 +334,6 @@ internal fun RemotePhoneVolumeScreen(
     MediaVolumeControls(
         current = remoteStep,
         maximum = 20,
-        percent = localPercent,
-        title = stringResource(R.string.mode_phone_remote),
         onStep = { applyPercent(it * 5) },
     )
 }
@@ -349,55 +348,42 @@ private fun launchAudioOutput(context: Context) {
         .onFailure { Toast.makeText(context, R.string.volume_output_unavailable, Toast.LENGTH_SHORT).show() }
 }
 
+/** The unmodified Horologist M3 template: its own stepper/indicator and its
+ * official output chip (watch) or plain default label (phone remote). */
 @Composable
-private fun MediaVolumeControls(
+internal fun MediaVolumeControls(
     current: Int,
     maximum: Int,
-    percent: Int,
-    title: String,
     onStep: (Int) -> Unit,
+    audioOutputUi: AudioOutputUi? = null,
     onOutput: (() -> Unit)? = null,
 ) {
     val latestCurrent by rememberUpdatedState(current)
     val latestSet by rememberUpdatedState(onStep)
+    val hasOutput = audioOutputUi != null && onOutput != null
     ScreenScaffold { padding ->
-        // Same Wear Material 3 Stepper and side-arc volume indicator as the
-        // Horologist media control template. Attach our stable V11 rotary
-        // behavior to the low-level API, not its view-model rotary wrapper.
-        HorologistVolumeScreen(
-            volume = { VolumeUiState(current = latestCurrent, max = maximum, min = 0) },
-            increaseVolume = { latestSet((latestCurrent + 1).coerceAtMost(maximum)) },
-            decreaseVolume = { latestSet((latestCurrent - 1).coerceAtLeast(0)) },
-            modifier = Modifier.fillMaxSize().padding(padding)
-                .then(volumeCrownModifier(current, maximum, onStep)),
-            showVolumeIndicator = true,
-            colorScheme = MaterialTheme.colorScheme,
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-            ) {
-                Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                // The middle region is height constrained by the native top/bottom
-                // Stepper buttons. Put the output switcher beside the readout, not
-                // below it. Native Stepper owns touch and accessibility steps.
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.heightIn(min = 44.dp).testTag("wear-volume-value"),
-                    ) {
-                        Text("$percent%", style = MaterialTheme.typography.displaySmall)
-                    }
-                    if (onOutput != null) {
-                        FilledTonalIconButton(
-                            onClick = onOutput,
-                            modifier = Modifier.size(44.dp).testTag("wear-volume-output"),
-                        ) { Icon(Icons.Rounded.BluetoothAudio, stringResource(R.string.volume_output)) }
-                    }
-                }
+        // Volume screen first mounts its default label while the media router
+        // initializes, then replaces that subtree with the stock device chip.
+        // Keep the actual rotary focus target above both layouts so that a
+        // route change cannot detach it. Reacquire once after either swap.
+        Box(Modifier.fillMaxSize().padding(padding)
+            .then(volumeCrownModifier(current, maximum, onStep, focusKey = hasOutput))) {
+            if (audioOutputUi != null && onOutput != null) {
+                HorologistVolumeScreen(
+                    volume = { VolumeUiState(current = latestCurrent, max = maximum, min = 0) },
+                    audioOutputUi = audioOutputUi,
+                    increaseVolume = { latestSet((latestCurrent + 1).coerceAtMost(maximum)) },
+                    decreaseVolume = { latestSet((latestCurrent - 1).coerceAtLeast(0)) },
+                    onAudioOutputClick = onOutput,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                VolumeWithDefaultLabel(
+                    volume = { VolumeUiState(current = latestCurrent, max = maximum, min = 0) },
+                    increaseVolume = { latestSet((latestCurrent + 1).coerceAtMost(maximum)) },
+                    decreaseVolume = { latestSet((latestCurrent - 1).coerceAtLeast(0)) },
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
         }
     }

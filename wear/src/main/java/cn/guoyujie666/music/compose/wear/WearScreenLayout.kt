@@ -113,9 +113,9 @@ internal fun <T : Any> WearDialog(target: T?, onDismissRequest: () -> Unit, cont
 
 @Composable
 internal fun WearTimeText(source: TimeSource, showBatteryPercent: Boolean = false) {
-    // The playback target can be a phone; this is always the local watch's status.
-    // Do not even register a receiver when disabled or in a phone-sized preview.
-    val percent = if (showBatteryPercent && LocalWatchWindow.current) rememberLocalWatchBatteryPercent() else null
+    // Read this Android device even when the Wear APK runs on a non-Wear OS phone.
+    // Never use remote playback state. Off means no active battery receiver.
+    val percent = if (showBatteryPercent) rememberLocalDeviceBatteryPercent() else null
     val locale = LocalConfiguration.current.locales[0]
     val battery = remember(percent, locale) { percent?.let { localizedWatchBatteryPercent(it, locale) } }
     val background = MaterialTheme.colorScheme.background.copy(alpha = 0.94f)

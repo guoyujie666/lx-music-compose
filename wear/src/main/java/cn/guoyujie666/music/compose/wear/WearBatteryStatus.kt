@@ -32,9 +32,16 @@ internal fun localizedWatchBatteryPercent(percent: Int, locale: Locale): String 
         maximumFractionDigits = 0
     }.format(percent.coerceIn(0, 100) / 100.0)
 
-/** System sticky broadcast + one receiver while visible, without polling or waking the watch. */
+/** Capacity is a one-shot fallback only when an OEM omits/malforms the sticky sample. */
+internal fun readLocalDeviceBatteryCapacity(context: Context): Int? = runCatching {
+    context.getSystemService(BatteryManager::class.java)
+        ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        ?.takeIf { it in 0..100 }
+}.getOrNull()
+
+/** Sticky broadcast and event updates on any local Android device, without polling. */
 @Composable
-internal fun rememberLocalWatchBatteryPercent(): Int? {
+internal fun rememberLocalDeviceBatteryPercent(): Int? {
     val context = LocalContext.current.applicationContext
     var percent by remember(context) { mutableStateOf<Int?>(null) }
     DisposableEffect(context) {
@@ -51,7 +58,9 @@ internal fun rememberLocalWatchBatteryPercent(): Int? {
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
         }
-        readWatchBatteryPercent(registration.getOrNull())?.let { percent = it }
+        val initial = readWatchBatteryPercent(registration.getOrNull())
+            ?: percent ?: readLocalDeviceBatteryCapacity(context)
+        if (initial != null) percent = initial
         onDispose {
             if (registration.isSuccess) runCatching { context.unregisterReceiver(receiver) }
         }

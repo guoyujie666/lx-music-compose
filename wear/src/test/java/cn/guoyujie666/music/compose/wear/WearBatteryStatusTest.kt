@@ -44,7 +44,7 @@ class WearBatteryStatusTest {
     }
 
     @Suppress("DEPRECATION")
-    @Test fun stickySampleAndBroadcastUpdatesAppearOnlyWhileOptedInOnWatch() {
+    @Test fun stickySampleAndBroadcastUpdatesAppearWhileEnabledOnWatchAndPhone() {
         val enabled = mutableStateOf(false)
         val watch = mutableStateOf(true)
         application.sendStickyBroadcast(battery(75))
@@ -67,9 +67,40 @@ class WearBatteryStatusTest {
         ui.onNodeWithTag("wear-time-battery").assertDoesNotExist()
         assertEquals(baseline, shadow.getReceiversForIntent(battery(0)).size)
         ui.runOnIdle { application.sendStickyBroadcast(battery(100)); watch.value = false; enabled.value = true }
-        ui.onNodeWithText("10:10").assertIsDisplayed()
+        ui.onNodeWithText("10:10 · 100%").assertIsDisplayed()
+        ui.onNodeWithTag("wear-time-battery").assertIsDisplayed()
+        assertEquals(baseline + 1, shadow.getReceiversForIntent(battery(0)).size)
+        ui.runOnIdle { application.sendStickyBroadcast(battery(48)) }
+        ui.onNodeWithText("10:10 · 48%").assertIsDisplayed()
+        ui.runOnIdle { enabled.value = false }
         ui.onNodeWithTag("wear-time-battery").assertDoesNotExist()
         assertEquals(baseline, shadow.getReceiversForIntent(battery(0)).size)
+    }
+
+    @Suppress("DEPRECATION")
+    @Test @Config(qualifiers = "en-rUS-w393dp-h852dp-notround-xhdpi")
+    fun ordinaryPhoneUsesLocalCapacityFallbackAndKeepsUpdatingWithNoWatchFeature() {
+        application.sendStickyBroadcast(battery(-1, 0))
+        val manager = application.getSystemService(BatteryManager::class.java)
+        shadowOf(manager).setIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY, 82)
+        ui.setContent {
+            WearMusicScaffold(isWatch = false, timeSource = clock, showBatteryPercent = true,
+                screenType = WearScreenType.Auto) {}
+        }
+        ui.onNodeWithText("10:10 · 82%").assertIsDisplayed()
+        ui.runOnIdle { application.sendStickyBroadcast(battery(76)) }
+        ui.onNodeWithText("10:10 · 76%").assertIsDisplayed()
+    }
+
+    @Suppress("DEPRECATION")
+    @Test @Config(qualifiers = "en-rUS-w393dp-h852dp-notround-xhdpi")
+    fun ordinaryPhoneForcingRoundWatchPreviewStillRendersLocalBattery() {
+        application.sendStickyBroadcast(battery(53))
+        ui.setContent {
+            WearMusicScaffold(isWatch = false, timeSource = clock,
+                showBatteryPercent = true, screenType = WearScreenType.Round) {}
+        }
+        ui.onNodeWithTag("wear-time-battery").assertIsDisplayed()
     }
 
     @Suppress("DEPRECATION")

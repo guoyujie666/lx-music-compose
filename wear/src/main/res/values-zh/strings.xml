@@ -423,5 +423,5 @@
     <string name="setting_player_crown_volume">调节音量</string>
     <string name="setting_player_crown_seek">调节播放进度</string>
     <string name="setting_battery_percent">显示电量百分比</string>
-    <string name="setting_battery_percent_hint">在时间旁显示本机手表电量</string>
+    <string name="setting_battery_percent_hint">在时间旁显示本机电量</string>
 </resources>

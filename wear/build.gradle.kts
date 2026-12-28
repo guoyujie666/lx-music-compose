@@ -153,6 +153,9 @@ dependencies {
     implementation("com.google.android.horologist:horologist-media-ui-material3:$horologist")
     implementation("com.google.android.horologist:horologist-media-ui-model:$horologist")
     implementation("com.google.android.horologist:horologist-audio-ui-material3:$horologist")
+    // SystemAudioRepository takes MediaRouter in its public constructor; Horologist's runtime dependency is not exposed to Kotlin compilation.
+    implementation("androidx.mediarouter:mediarouter:1.8.1")
+    implementation("androidx.media:media:1.8.0") // Align with the existing app/runtime media version.
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.test.ext:junit:1.3.0")

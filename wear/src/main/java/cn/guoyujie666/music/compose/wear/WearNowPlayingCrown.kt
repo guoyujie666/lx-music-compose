@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,7 +64,11 @@ internal fun NowPlayingCrownLayer(
         }
         mode == WearPlayerCrownMode.AudioVolume -> localVolumeCrownBinding()
         playback.currentTrack != null && onPlaybackAction != null && playback.durationMs > 0L &&
-            playback.error == null -> seekCrownBinding(playback, remote, onPlaybackAction)
+            playback.error == null -> key(remote, playback.seekIdentity(), playback.currentTrack.takeIf { playback.seekIdentity() == null }) {
+            // Also reset the rotary adapter's fractional position and cancel an
+            // uncommitted remote seek when a genuine song/queue-row change occurs.
+            seekCrownBinding(playback, remote, onPlaybackAction)
+        }
         else -> CrownBinding()
     }
     Box(Modifier.fillMaxSize().then(binding.modifier)) {
