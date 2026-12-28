@@ -4,6 +4,10 @@ import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -11,6 +15,11 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -41,8 +50,19 @@ internal data class WearCurrentSongDetailActions(
     val quality: (() -> Unit)? = null,
 )
 
+// Side lists may fling/overscroll vertically, but their unconsumed Y has no
+// page to go to. Keep X untouched for the Wear pager and swipe dismissal.
+private object LowerRowScrollBoundary : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
+        Offset(0f, available.y)
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity) = Velocity(0f, available.y)
+}
+
 /** Detail is above the player. Its list owns vertical scrolling; an upward
- * gesture returns to the player only after the list reaches the end. */
+ * gesture returns to the player only after the list reaches the end.
+ * Page 1 is the *whole* lower row (including its horizontal indicator).
+ * Each pager can be turned off by the perpendicular axis but never by its own
+ * moving offset, child fling, or currentPage crossing 0.5 during a snap. */
 @Composable
 internal fun WearCurrentSongPages(
     playback: WearPlaybackState,
@@ -51,10 +71,11 @@ internal fun WearCurrentSongPages(
     isPhoneRemote: Boolean,
     isLoved: Boolean,
     active: Boolean,
+    horizontalAtCenter: Boolean,
     resetToPlayer: Boolean,
     onPageVisible: (Boolean) -> Unit,
     actions: WearCurrentSongDetailActions = WearCurrentSongDetailActions(),
-    player: @Composable (Boolean) -> Unit,
+    lowerRow: @Composable (rowAtRest: Boolean) -> Unit,
 ) {
     val pages = rememberPagerState(initialPage = 1) { 2 }
     val scope = rememberCoroutineScope()
@@ -78,14 +99,48 @@ internal fun WearCurrentSongPages(
     val detailsLabel = stringResource(R.string.song_detail_title)
     val playerLabel = stringResource(R.string.now_playing)
     BackHandler(enabled = active && canOpen && (pages.currentPage == 0 || pages.targetPage == 0)) { returnPlayer() }
-    val canSwipeToPlayer = song == null || (!detailState.canScrollForward && !detailState.isScrollInProgress)
+    val rowAtRest by remember(pages) { derivedStateOf {
+        pages.settledPage == 1 && !pages.isScrollInProgress && pages.currentPageOffsetFraction == 0f
+    } }
+    val atCenter by rememberUpdatedState(horizontalAtCenter)
+    var touching by remember { mutableStateOf(false) }
+    fun idleBetweenPages() = !touching && !detailState.isScrollInProgress && !pages.isScrollInProgress &&
+        pages.currentPageOffsetFraction != 0f
+    LaunchedEffect(pages, detailState) {
+        // Nested focus/bring-into-view and interrupted flings can leave a few
+        // pixels even after scroll ends. Never correct while a finger or fling
+        // owns the pager; recheck on the next frame, then use its native anchor.
+        snapshotFlow { idleBetweenPages() }
+            .collect { betweenPages ->
+                if (betweenPages) {
+                    withFrameNanos { }
+                    if (idleBetweenPages())
+                        pages.scrollToPage(if (atCenter) pages.currentPage else 1)
+                }
+            }
+    }
     VerticalPager(
-        state = pages, userScrollEnabled = active && canOpen &&
-            (pages.settledPage == 1 || pages.isScrollInProgress || canSwipeToPlayer),
+        state = pages, userScrollEnabled = active && canOpen && horizontalAtCenter,
         modifier = Modifier.fillMaxSize().testTag("wear-current-song-pages")
+            .pointerInput(Unit) {
+                // Nested-list deltas may move the pager via dispatchRawDelta even
+                // while isScrollInProgress is false. Observe (never consume) the
+                // contact so the fallback cannot snap away a live boundary drag.
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    touching = true
+                    try {
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        touching = false
+                    }
+                }
+            }
             .semantics {
                 customActions = when {
-                    !active || !canOpen -> emptyList()
+                    !active || !canOpen || !horizontalAtCenter -> emptyList()
                     pages.settledPage == 1 -> listOf(CustomAccessibilityAction(detailsLabel) {
                         scope.launch { if (reduced) pages.scrollToPage(0) else pages.animateScrollToPage(0) }
                         true
@@ -95,7 +150,9 @@ internal fun WearCurrentSongPages(
             },
     ) { page ->
         if (page == 1) {
-            player(active && pages.settledPage == 1 && !pages.isScrollInProgress)
+            Box(Modifier.fillMaxSize().then(
+                if (horizontalAtCenter) Modifier else Modifier.nestedScroll(LowerRowScrollBoundary)
+            )) { lowerRow(rowAtRest) }
         } else if (track != null) {
             MaterialTheme(colorScheme = appearance.colors) {
                 Box(Modifier.fillMaxSize().testTag("wear-current-song-overview")) {

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -1495,63 +1496,67 @@ internal fun WearTopLevelPager(
             onNowPlayingShown()
         }
     }
-    WearHorizontalPager(pagerState) { page ->
-        when (page) {
-            0 -> WearHomeBrowseScreen(
-                playback = playback,
-                onOpenLocalLibrary = onOpenLocalLibrary,
-                onOpenQueue = onOpenQueue,
-                onOpenFilePicker = onOpenFilePicker,
-                onOpenSleepTimer = onOpenSleepTimer,
-                onOpenSeekSpeed = onOpenSeekSpeed,
-                onOpenPlaylists = onOpenPlaylists,
-                onOpenBackup = onOpenBackup,
-                onOpenDiscover = onOpenDiscover,
-                onOpenUserApi = onOpenUserApi,
-                onOpenDownloads = onOpenDownloads,
-                onOpenSettings = onOpenSettings,
-                onOpenSync = onOpenSync,
-                playbackTarget = playbackTarget,
-                playlistCount = playlistCount,
-                downloadedCount = downloadedCount,
-                activeUserApiName = activeUserApiName,
-            )
-            1 -> WearCurrentSongPages(
-                playback = playback,
-                appearance = appearance,
-                song = currentSongDetails,
-                isPhoneRemote = playbackTarget == PlaybackTarget.Phone,
-                isLoved = isCurrentSongLoved,
-                active = playerRouteVisible && pagerState.settledPage == 1 && !pagerState.isScrollInProgress,
-                resetToPlayer = showNowPlaying || pagerState.settledPage != 1,
-                onPageVisible = onDetailPageVisible,
-                actions = currentSongActions,
-            ) { crownActive ->
-                NowPlayingScreen(
-                appearance = appearance,
-                playback = playback,
-                onPlaybackAction = onPlaybackAction,
-                coverFlowPending = coverFlowPending,
-                onRetryCoverFlow = onRetryCoverFlow,
-                onCancelCoverFlow = onCancelCoverFlow,
-                playerCrownMode = playerCrownMode,
-                playerCrownActive = crownActive,
-                playbackTarget = playbackTarget,
-                remoteVolumePercent = remoteVolumePercent,
-                onSetRemoteVolume = onSetRemoteVolume,
-                onOpenMore = onOpenMore,
-                onOpenVolume = onOpenVolume,
-                onOpenLibrary = onOpenLocalLibrary,
+    val horizontalAtCenter by remember(pagerState) { derivedStateOf {
+        pagerState.settledPage == 1 && !pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction == 0f
+    } }
+    WearCurrentSongPages(
+        playback = playback,
+        appearance = appearance,
+        song = currentSongDetails,
+        isPhoneRemote = playbackTarget == PlaybackTarget.Phone,
+        isLoved = isCurrentSongLoved,
+        active = playerRouteVisible,
+        horizontalAtCenter = horizontalAtCenter,
+        resetToPlayer = showNowPlaying,
+        onPageVisible = onDetailPageVisible,
+        actions = currentSongActions,
+    ) { rowAtRest ->
+        WearHorizontalPager(pagerState, userScrollEnabled = playerRouteVisible && rowAtRest) { page ->
+            when (page) {
+                0 -> WearHomeBrowseScreen(
+                    playback = playback,
+                    onOpenLocalLibrary = onOpenLocalLibrary,
+                    onOpenQueue = onOpenQueue,
+                    onOpenFilePicker = onOpenFilePicker,
+                    onOpenSleepTimer = onOpenSleepTimer,
+                    onOpenSeekSpeed = onOpenSeekSpeed,
+                    onOpenPlaylists = onOpenPlaylists,
+                    onOpenBackup = onOpenBackup,
+                    onOpenDiscover = onOpenDiscover,
+                    onOpenUserApi = onOpenUserApi,
+                    onOpenDownloads = onOpenDownloads,
+                    onOpenSettings = onOpenSettings,
+                    onOpenSync = onOpenSync,
+                    playbackTarget = playbackTarget,
+                    playlistCount = playlistCount,
+                    downloadedCount = downloadedCount,
+                    activeUserApiName = activeUserApiName,
+                )
+                1 -> NowPlayingScreen(
+                    appearance = appearance,
+                    playback = playback,
+                    onPlaybackAction = onPlaybackAction,
+                    coverFlowPending = coverFlowPending,
+                    onRetryCoverFlow = onRetryCoverFlow,
+                    onCancelCoverFlow = onCancelCoverFlow,
+                    playerCrownMode = playerCrownMode,
+                    playerCrownActive = playerRouteVisible && horizontalAtCenter && rowAtRest,
+                    playbackTarget = playbackTarget,
+                    remoteVolumePercent = remoteVolumePercent,
+                    onSetRemoteVolume = onSetRemoteVolume,
+                    onOpenMore = onOpenMore,
+                    onOpenVolume = onOpenVolume,
+                    onOpenLibrary = onOpenLocalLibrary,
+                )
+                else -> WearLyricsScreen(
+                    appearance = appearance,
+                    playback = playback,
+                    lyricsState = lyricsState,
+                    positionProvider = positionProvider,
+                    isVisible = pagerState.currentPage == page,
+                    onPlaybackAction = onPlaybackAction.takeUnless { coverFlowPending != null },
                 )
             }
-            else -> WearLyricsScreen(
-                appearance = appearance,
-                playback = playback,
-                lyricsState = lyricsState,
-                positionProvider = positionProvider,
-                isVisible = pagerState.currentPage == page,
-                onPlaybackAction = onPlaybackAction.takeUnless { coverFlowPending != null },
-            )
         }
     }
 }

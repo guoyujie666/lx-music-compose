@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.wear.compose.material3.ScrollIndicatorColors
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
@@ -185,16 +186,17 @@ internal fun WearSwipeToReveal(
 internal fun WearHorizontalPager(
     state: PagerState,
     gestureInclusion: GestureInclusion = PagerDefaults.gestureInclusion(state),
+    userScrollEnabled: Boolean = true,
     content: @Composable (Int) -> Unit,
 ) {
     val round = LocalConfiguration.current.isScreenRound
     HorizontalPagerScaffold(
         pagerState = state,
         pageIndicator = {
-            if (round) HorizontalPageIndicator(state) else FlatPageIndicator(state)
+            if (round) HorizontalPageIndicator(state, Modifier.testTag("wear-horizontal-indicator")) else FlatPageIndicator(state)
         },
     ) {
-        HorizontalPager(state = state, gestureInclusion = gestureInclusion) { page ->
+        HorizontalPager(state = state, gestureInclusion = gestureInclusion, userScrollEnabled = userScrollEnabled) { page ->
             if (round) {
                 AnimatedPage(pageIndex = page, pagerState = state) { content(page) }
             } else {
@@ -213,7 +215,7 @@ private fun FlatPageIndicator(state: PagerState) {
     val selected = PageIndicatorDefaults.selectedColor
     val unselected = PageIndicatorDefaults.unselectedColor
     Canvas(
-        Modifier.padding(bottom = 3.dp)
+        Modifier.testTag("wear-horizontal-indicator").padding(bottom = 3.dp)
             .background(PageIndicatorDefaults.backgroundColor, RoundedCornerShape(50))
             .size(width = (visible * 7 + 2).dp, height = 8.dp),
     ) {
@@ -228,19 +230,22 @@ private fun FlatPageIndicator(state: PagerState) {
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun CaptureAwareScrollIndicator(state: TransformingLazyColumnState) {
+internal fun CaptureAwareScrollIndicator(
+    state: TransformingLazyColumnState,
+    colors: ScrollIndicatorColors = ScrollIndicatorDefaults.colors(),
+    modifier: Modifier = Modifier,
+) {
     if (LocalScrollCaptureInProgress.current) return
     if (LocalConfiguration.current.isScreenRound) {
-        ScrollIndicator(state = state)
+        ScrollIndicator(state = state, modifier = modifier, colors = colors)
     } else {
-        FlatScrollIndicator(state)
+        FlatScrollIndicator(state, colors, modifier)
     }
 }
 
 @Composable
-private fun FlatScrollIndicator(state: TransformingLazyColumnState) {
-    val colors = ScrollIndicatorDefaults.colors()
-    Canvas(Modifier.padding(end = 3.dp).size(width = 3.dp, height = 50.dp)) {
+private fun FlatScrollIndicator(state: TransformingLazyColumnState, colors: ScrollIndicatorColors, modifier: Modifier) {
+    Canvas(modifier.padding(end = 3.dp).size(width = 3.dp, height = 50.dp)) {
         if (!state.canScrollBackward && !state.canScrollForward) return@Canvas
         val layout = state.layoutInfo
         val first = layout.visibleItems.firstOrNull() ?: return@Canvas

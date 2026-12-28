@@ -3,6 +3,13 @@ package cn.guoyujie666.music.compose.wear
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.toArgb
+import androidx.wear.compose.material3.MaterialTheme
+import cn.guoyujie666.music.compose.wear.library.SongDetailScreen
+import cn.guoyujie666.music.compose.wear.settings.WearScreenType
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import cn.guoyujie666.music.compose.core.model.*
@@ -137,6 +144,119 @@ class WearCurrentSongDetailsTest {
         back()
         ui.runOnIdle { assertEquals(1,cancelled); assertNull(pending.value) }
     }
+    @Test fun detailsCannotSwipeHorizontallyEvenWithFastOrDiagonalDrags() {
+        mount(); down(); detail.assertIsDisplayed()
+        pages.performTouchInput { swipeLeft(startX = width * .84f, endX = width * .12f, durationMillis = 100) }
+        detail.assertIsDisplayed()
+        pages.performTouchInput { swipe(center.copy(x=width*.21f,y=height*.60f),
+            center.copy(x=width*.88f,y=height*.48f), 140) }
+        detail.assertIsDisplayed()
+        back(); player.assertIsDisplayed()
+        ui.onRoot().performTouchInput { swipeRight(startX = width*.3f, endX = width*.92f) }
+        ui.onNodeWithTag("wear-browse-home").assertIsDisplayed()
+        pages.performTouchInput { swipeDown() }
+        ui.onNodeWithTag("wear-browse-home").assertIsDisplayed()
+        detail.assertDoesNotExist()
+    }
+
+    private fun rootY(node: SemanticsNodeInteraction) =
+        node.fetchSemanticsNode().layoutInfo.coordinates.positionInRoot().y
+
+    @Test fun lowerRowAndItsRealPageIndicatorTravelTogetherAndCancelSnapsWithoutResidualOffset() {
+        mount()
+        val indicator = ui.onNodeWithTag("wear-horizontal-indicator", useUnmergedTree = true)
+        val y = rootY(player)
+        val dotY = rootY(indicator)
+        pages.performTouchInput {
+            down(center.copy(y=height*.24f))
+            moveTo(center.copy(y=height*.37f), 80)
+            moveTo(center.copy(y=height*.54f), 100)
+        }
+        val dy = rootY(player) - y
+        assertTrue("player follows the finger, dy=$dy", dy > 12f)
+        assertEquals("page indicator translates with the row", dy, rootY(indicator) - dotY, 1f)
+        pages.performTouchInput { cancel() }
+        ui.waitForIdle()
+        assertEquals("cancel snaps to the original player pixel", y, rootY(player), 1f)
+        assertEquals(dotY, rootY(indicator), 1f)
+        ui.onNodeWithTag("wear-nowplaying-crown").assertExists()
+        down()
+        detail.assertIsDisplayed()
+        indicator.assertIsNotDisplayed()
+        assertEquals("top page fills the viewport", rootY(pages), rootY(detail), 1f)
+    }
+
+    @Test fun interruptSettlingDragReverseAndChangeTrackStillLandsOnOnePage() {
+        mount()
+        val y = rootY(player)
+        ui.mainClock.autoAdvance = false
+        pages.performTouchInput { swipe(center.copy(y=height*.19f), center.copy(y=height*.78f), 110) }
+        ui.mainClock.advanceTimeByFrame()
+        pages.performTouchInput {
+            down(center.copy(y=height*.74f))
+            moveTo(center.copy(y=height*.55f), 32)
+            moveTo(center.copy(y=height*.13f), 64)
+            up()
+        }
+        ui.mainClock.autoAdvance = true
+        ui.waitForIdle()
+        // A second touch can catch the old animation at different points. Only
+        // canonical endpoints are legal, never an idle partial page.
+        val isOnPlayer = ui.onAllNodesWithTag("wear-nowplaying-crown").fetchSemanticsNodes().isNotEmpty()
+        if (isOnPlayer) assertEquals(y, rootY(player), 1f)
+        else {
+            assertEquals(rootY(pages), rootY(detail), 1f)
+            back(); assertEquals(y, rootY(player), 1f)
+        }
+        ui.runOnIdle { now.value = playback(song.copy(id="changed", name="Second song")) }
+        down(); detail.assertIsDisplayed()
+        detailList.performScrollToIndex(1)
+        ui.onNodeWithText("Second song").assertExists()
+        back(); assertEquals(y, rootY(player), 1f)
+        ui.onRoot().performTouchInput { swipeLeft(startX=width*.85f,endX=width*.16f) }
+        ui.onNodeWithTag("wear-lyrics-page").assertIsDisplayed()
+        val lyrics = ui.onNodeWithTag("wear-lyrics-page")
+        val lyricsY = rootY(lyrics)
+        pages.performTouchInput { swipeDown() }
+        detail.assertIsNotDisplayed()
+        assertEquals("side page cannot budge vertically", lyricsY, rootY(lyrics), 0f)
+        lyrics.assertIsDisplayed()
+    }
+
+    @Test fun detailScrollThumbAndTrackPaintDistinctPixelsOnRoundAndFlatDisplays() {
+        val shape = mutableStateOf(WearScreenType.Round)
+        ui.setContent {
+            WearMusicScaffold(isWatch = true, screenType = shape.value) {
+                MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(
+                    outlineVariant = Color.Magenta, onSurface = Color.Cyan,
+                )) {
+                    SongDetailScreen(song, false, true, {}, {}, {}, {}, {}, {}, onOpenQuality = {})
+                }
+            }
+        }
+        for (form in listOf(WearScreenType.Round, WearScreenType.Square)) {
+            ui.runOnIdle { shape.value = form }
+            ui.onNodeWithTag("wear-song-detail-scroll-indicator", useUnmergedTree = true).assertExists()
+            val list = ui.onNode(hasScrollToIndexAction())
+            list.performTouchInput {
+                down(center.copy(y=height*.72f))
+                moveTo(center, 100)
+            }
+            ui.mainClock.advanceTimeBy(120)
+            val image = ui.onRoot().captureToImage().toPixelMap()
+            fun count(color: Color): Int {
+                var n = 0
+                for (x in image.width*4/5 until image.width)
+                    for (y in image.height/5 until image.height*4/5)
+                        if (image[x,y].toArgb() == color.toArgb()) n++
+                return n
+            }
+            assertTrue("$form missing opaque track", count(Color.Magenta) > 3)
+            assertTrue("$form missing thumb", count(Color.Cyan) > 3)
+            list.performTouchInput { up() }
+        }
+    }
+
     @Test fun playerMoreMenuNoLongerDuplicatesSongDetails() {
         mount()
         player.performClick()

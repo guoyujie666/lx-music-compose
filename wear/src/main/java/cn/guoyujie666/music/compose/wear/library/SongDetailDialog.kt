@@ -53,6 +53,7 @@ import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.wear.download.qualityLabelRes
 import android.text.format.DateUtils
+import androidx.wear.compose.material3.ScrollIndicatorDefaults
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearTrackCover
@@ -83,7 +84,14 @@ internal fun SongDetailScreen(
     ScreenScaffold(
         modifier = Modifier.testTag("wear-song-detail"),
         scrollState = state,
-        scrollIndicator = { CaptureAwareScrollIndicator(state) },
+        scrollIndicator = {
+            // The default translucent track disappears over many album covers. Keep
+            // native arc / rectangular metrics but give this artwork page an opaque track.
+            CaptureAwareScrollIndicator(state, colors = ScrollIndicatorDefaults.colors(
+                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 1f),
+                indicatorColor = MaterialTheme.colorScheme.onSurface,
+            ), modifier = Modifier.testTag("wear-song-detail-scroll-indicator"))
+        },
     ) { padding ->
         TransformingLazyColumn(
             state = state,
