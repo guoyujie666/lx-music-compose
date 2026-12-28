@@ -106,7 +106,7 @@ private class CompletedHighlightMask(private val words: List<HighlightWord>) {
         for (i in words.indices) {
             val word = words[i]
             val isComplete = if (sweep) {
-                LyricHighlightTiming.fractionAt(elapsed, word.startTime, word.duration) >= 1f
+                LyricHighlightTiming.fractionAt(elapsed, word.sweepStartTime, word.duration) >= 1f
             } else {
                 LyricHighlightTiming.fractionAt(elapsed, word.startTime, word.fadeDuration) >= 1f
             }
@@ -142,7 +142,7 @@ private fun DrawScope.drawHighlights(
         if (completed.contains(i)) continue
         val word = highlights[i]
         val fraction = if (sweep) {
-            LyricHighlightTiming.fractionAt(elapsed, word.startTime, word.duration)
+            LyricHighlightTiming.fractionAt(elapsed, word.sweepStartTime, word.duration)
         } else {
             LyricHighlightTiming.fractionAt(elapsed, word.startTime, word.fadeDuration)
         }
@@ -167,15 +167,18 @@ private fun DrawScope.drawHighlights(
                 if (consumed >= bounds.width) {
                     drawText(layout, color = activeColor, shadow = Shadow.None)
                 } else {
-                    // Shrink the feather at fragment boundaries so the final frame
-                    // converges to solid color instead of snapping when a word ends.
+                    // Keep the sung area fully active all the way to the true
+                    // musical frontier. Only the leading edge softens into the
+                    // unsung glyphs; a trailing fade made short words look late.
+                    // Taper at fragment ends so 0% and 100% converge exactly.
                     val feather = minOf(featherPx, consumed, bounds.width - consumed)
-                    clipRect(minOf(start, edge), bounds.top, maxOf(start, edge), bounds.bottom) {
+                    val featherEnd = edge + feather * direction
+                    clipRect(minOf(start, featherEnd), bounds.top, maxOf(start, featherEnd), bounds.bottom) {
                         if (feather > 0.01f) {
                             val brush = Brush.linearGradient(
                                 colors = listOf(activeColor, activeColor.copy(alpha = 0f)),
-                                start = Offset(edge - feather * direction, 0f),
-                                end = Offset(edge, 0f),
+                                start = Offset(edge, 0f),
+                                end = Offset(featherEnd, 0f),
                             )
                             drawText(layout, brush = brush, shadow = Shadow.None)
                         } else {
@@ -193,6 +196,7 @@ private data class HighlightFragment(val path: Path, val bounds: Rect, val rtl: 
 
 private data class HighlightWord(
     val startTime: Long,
+    val sweepStartTime: Long,
     val duration: Long,
     val fadeDuration: Long,
     val path: Path,
@@ -230,7 +234,10 @@ private fun prepareHighlights(
             add(
                 HighlightWord(
                     startTime = word.startTime,
-                    duration = LyricHighlightTiming.wordDurationBeforeLineBoundary(
+                    sweepStartTime = LyricHighlightTiming.renderStartBeforeLineBoundary(
+                        word.startTime, lineStartMs, nextLineStartMs,
+                    ),
+                    duration = LyricHighlightTiming.sweepDurationBeforeLineBoundary(
                         word.startTime, word.duration, lineStartMs, nextLineStartMs,
                     ),
                     fadeDuration = LyricHighlightTiming.fadeDurationBeforeLineBoundary(

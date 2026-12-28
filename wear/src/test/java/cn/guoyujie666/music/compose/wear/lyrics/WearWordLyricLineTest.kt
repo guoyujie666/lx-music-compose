@@ -50,9 +50,21 @@ class WearWordLyricLineTest {
         val dim = pixels(0L)
         val soft = pixels(550L)
         val complete = pixels(1100L)
+        // At 50% the true front of the symmetric first word is its midpoint.
+        // Use the completed glyphs to locate it instead of assuming font metrics.
+        var left = complete.width
+        var right = -1
+        for (y in 0 until complete.height) for (x in 0 until complete.width) {
+            if (complete[x, y].green - complete[x, y].red > 0.9f) {
+                left = minOf(left, x)
+                right = maxOf(right, x)
+            }
+        }
+        val front = (left + right) / 2f
         var blendedPixels = 0
         var fullyLitPixels = 0
         var unsungPixels = 0
+        var dimBehindFront = 0
         for (y in 0 until dim.height) for (x in 0 until dim.width) {
             val h = complete[x, y].green - complete[x, y].red
             val s = soft[x, y].green - soft[x, y].red
@@ -61,11 +73,13 @@ class WearWordLyricLineTest {
                 if (s > 0.05f && s < 0.9f) blendedPixels++
                 if (s > 0.9f) fullyLitPixels++
                 if (soft[x, y] == dim[x, y]) unsungPixels++
+                if (x < front - 2f && s < 0.9f) dimBehindFront++
             }
         }
         assertTrue("The moving edge should blend into the dim text", blendedPixels > 0)
         assertTrue("Earlier characters remain fully highlighted", fullyLitPixels > 0)
         assertTrue("Later characters remain dim", unsungPixels > 0)
+        assertEquals("Fully lit text must reach the real playhead rather than trail its feather", 0, dimBehindFront)
         val rewound = pixels(0L)
         for (y in 0 until dim.height) for (x in 0 until dim.width) {
             assertEquals(dim[x, y], rewound[x, y])

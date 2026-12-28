@@ -99,25 +99,25 @@ internal fun WearWordLyricLine(
                             remaining -= bounds.width
                         } else if (sweep) {
                             if (remaining > 0f) {
-                                val half = sweepFeatherHalfWidth(remaining, bounds.width, featherWidth)
+                                val width = sweepFeatherWidth(remaining, bounds.width, featherWidth)
                                 val rtl = part.rtl
                                 val front = if (rtl) bounds.right - remaining else bounds.left + remaining
-                                // Keep the unspoken text underneath. Compositing a fading active
-                                // colour makes the edge transition into the adaptive dim colour,
-                                // rather than lowering the opacity of the whole lyric.
+                                // Keep the active colour solid through the true playhead.
+                                // Only the upcoming region blends toward the dim colour.
+                                // A centred feather would make full brightness trail playback.
                                 clipPath(part.path) {
                                     if (rtl) {
-                                        clipRect(front - half, bounds.top, bounds.right, bounds.bottom) {
-                                            if (half > 0f) drawText(layout, brush = Brush.horizontalGradient(
+                                        clipRect(front - width, bounds.top, bounds.right, bounds.bottom) {
+                                            if (width > 0f) drawText(layout, brush = Brush.horizontalGradient(
                                                 listOf(transparentActive, activeColor),
-                                                startX = front - half, endX = front + half,
+                                                startX = front - width, endX = front,
                                             )) else drawText(layout, color = activeColor)
                                         }
                                     } else {
-                                        clipRect(bounds.left, bounds.top, front + half, bounds.bottom) {
-                                            if (half > 0f) drawText(layout, brush = Brush.horizontalGradient(
+                                        clipRect(bounds.left, bounds.top, front + width, bounds.bottom) {
+                                            if (width > 0f) drawText(layout, brush = Brush.horizontalGradient(
                                                 listOf(activeColor, transparentActive),
-                                                startX = front - half, endX = front + half,
+                                                startX = front, endX = front + width,
                                             )) else drawText(layout, color = activeColor)
                                         }
                                     }

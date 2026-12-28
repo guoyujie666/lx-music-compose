@@ -39,10 +39,36 @@ object LyricHighlightTiming {
     }
 
     /**
-     * Keep each word's original onset, but cap its highlight end at the next
-     * main lyric row. Otherwise a long final word can never finish highlighting
-     * before lineIndexAt() selects the next row.
+     * A word ending exactly at the next row has no final *visible* active-row
+     * frame: lineIndexAt() switches on equality. Reserve up to one 20 Hz display
+     * interval before that boundary, shrinking the reserve for very short rows.
+     * This is render-only: the true lyric row boundaries are unchanged.
      */
+    private fun renderDeadline(lineStartMs: Long, nextLineStartMs: Long?): Long? {
+        if (nextLineStartMs == null) return null
+        val available = subtractSaturating(nextLineStartMs, lineStartMs).coerceAtLeast(0L)
+        return available - minOf(50L, available / 4L)
+    }
+
+    /** For an impossible onset at/after its row's rendering deadline, finish there. */
+    fun renderStartBeforeLineBoundary(wordStartMs: Long, lineStartMs: Long, nextLineStartMs: Long?): Long =
+        renderDeadline(lineStartMs, nextLineStartMs)?.let { minOf(wordStartMs, it) } ?: wordStartMs
+
+    /**
+     * Preserve the original word onset and duration unless a final visible
+     * fully-highlighted frame would otherwise be lost to the next row.
+     */
+    fun sweepDurationBeforeLineBoundary(
+        wordStartMs: Long, durationMs: Long, lineStartMs: Long, nextLineStartMs: Long?,
+    ): Long {
+        if (durationMs <= 0) return durationMs
+        val deadline = renderDeadline(lineStartMs, nextLineStartMs) ?: return durationMs
+        val onset = minOf(wordStartMs, deadline)
+        val available = subtractSaturating(deadline, onset).coerceAtLeast(0L)
+        return minOf(durationMs, available)
+    }
+
+    /** Original duration clamp used by the fade style and translation timing. */
     fun wordDurationBeforeLineBoundary(
         wordStartMs: Long, durationMs: Long, lineStartMs: Long, nextLineStartMs: Long?,
     ): Long {

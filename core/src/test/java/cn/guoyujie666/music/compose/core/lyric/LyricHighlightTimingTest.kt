@@ -6,6 +6,31 @@ import org.junit.Test
 
 class LyricHighlightTimingTest {
     @Test
+    fun finalHighlightCompletesOnAFrameBeforeLineSwitchAtVariousRates() {
+        val t = LyricHighlightTiming
+        val line = 10_000L
+        val next = 11_000L
+        // Sweep: last word has a nominal duration beyond the next line,
+        // including broken source data whose onset is itself after the next line.
+        for (rate in listOf(20, 30, 60, 120)) {
+            for (phase in 0L until 50L) {
+                val lastFrame = generateSequence(phase.toDouble()) { it + 1000.0 / rate }
+                    .takeWhile { it < 1000.0 }.last().toLong()
+                for (originalStart in listOf(800L, 970L, 1100L)) {
+                    val start = t.renderStartBeforeLineBoundary(originalStart, line, next)
+                    val sweep = t.sweepDurationBeforeLineBoundary(originalStart, 600, line, next)
+                    assertEquals(1f, t.fractionAt(lastFrame, start, sweep), 0f)
+                }
+            }
+        }
+        assertEquals(800L, t.renderStartBeforeLineBoundary(800L, line, next))
+        assertEquals(950L, t.renderStartBeforeLineBoundary(1100L, line, next))
+        assertEquals(800L, t.renderStartBeforeLineBoundary(800L, line, null))
+        // Very short rows reserve 1/4 of their duration rather than erasing them.
+        assertEquals(15L, t.renderStartBeforeLineBoundary(25, line, line + 20))
+    }
+
+    @Test
     fun highlightEndRespectsNextLineBoundaryWithoutMovingOnsets() {
         val t = LyricHighlightTiming
         for (offset in listOf(-2500L, 0L, 1800L)) {

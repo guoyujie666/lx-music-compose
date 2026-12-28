@@ -125,12 +125,15 @@ internal fun LyricWord.wearFadeAt(positionMs: Long, lineStartMs: Long): Float =
 internal fun LyricWord.highlightAt(
     positionMs: Long, lineStartMs: Long, style: String, nextLineStartMs: Long? = null,
 ): Float {
+    val sweep = style == LyricWordHighlightStyles.SWEEP
     val relativeBoundary = nextLineStartMs?.let { (it - lineStartMs).coerceAtLeast(0L) }
-    val onset = relativeBoundary?.let { startTime.coerceAtMost(it) } ?: startTime
-    // Preserve word onsets unless malformed source data puts the onset beyond
-    // its line. Clamp duration (including FADE's original minimum) at next row.
-    val effectiveDuration = if (style == LyricWordHighlightStyles.SWEEP) {
-        LyricHighlightTiming.wordDurationBeforeLineBoundary(startTime, duration, lineStartMs, nextLineStartMs)
+    // Keep the working FADE timing untouched. Only the spatial sweep needs a
+    // visible completion frame before lineIndexAt advances to the next row.
+    val onset = if (sweep) {
+        LyricHighlightTiming.renderStartBeforeLineBoundary(startTime, lineStartMs, nextLineStartMs)
+    } else relativeBoundary?.let { startTime.coerceAtMost(it) } ?: startTime
+    val effectiveDuration = if (sweep) {
+        LyricHighlightTiming.sweepDurationBeforeLineBoundary(startTime, duration, lineStartMs, nextLineStartMs)
     } else {
         LyricHighlightTiming.fadeDurationBeforeLineBoundary(startTime, duration, lineStartMs, nextLineStartMs)
     }
@@ -154,8 +157,9 @@ internal fun lyricFocus(index: Int, active: Int, enabled: Boolean, browsing: Boo
 internal fun lyricCenterDelta(top: Int, height: Int, viewport: Int): Float =
     top + (height - viewport) / 2f
 
-/** A feather centred on the sweep front, narrowing at fragment boundaries.
- * At 0% and 100% no blended pixels remain, preserving exact timing at wraps and seeks.
+/**
+ * The fully lit boundary must track the real sweep progress. Feather only into
+ * the unspoken side (not backward into sung glyphs), shrinking at both ends.
  */
-internal fun sweepFeatherHalfWidth(progressPx: Float, widthPx: Float, maxWidthPx: Float): Float =
-    minOf(maxWidthPx / 2f, progressPx, widthPx - progressPx).coerceAtLeast(0f)
+internal fun sweepFeatherWidth(progressPx: Float, widthPx: Float, maxWidthPx: Float): Float =
+    minOf(maxWidthPx, progressPx, widthPx - progressPx).coerceAtLeast(0f)

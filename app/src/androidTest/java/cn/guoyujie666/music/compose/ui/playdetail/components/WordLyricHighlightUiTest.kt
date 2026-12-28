@@ -79,10 +79,15 @@ class WordLyricHighlightUiTest {
         checkOverlappingWordCompletes(LyricWordHighlightStyles.SWEEP)
 
     private fun checkOverlappingWordCompletes(style: String) {
-        val time = mutableLongStateOf(1949L)
-        // Only 50 ms remain until the next lyric row, despite a malformed
-        // 900 ms word duration and the ordinary fade minimum of 100 ms.
-        val line = LyricLine(1000L, "MMMMMM", words = listOf(LyricWord("MMMMMM", 950L, 900L)))
+        val isSweep = style == LyricWordHighlightStyles.SWEEP
+        // Both styles have only 50ms available to render this overlong word.
+        // Sweep reserves the final 50ms of the row for a visible completed
+        // frame; Fade retains its original deadline at the next row.
+        val wordStartMs = if (isSweep) 900L else 950L
+        val completionMs = if (isSweep) 1950L else 2000L
+        val startMs = 1000L + wordStartMs
+        val time = mutableLongStateOf(startMs - 1)
+        val line = LyricLine(1000L, "MMMMMM", words = listOf(LyricWord("MMMMMM", wordStartMs, 900L)))
         compose.setContent {
             MaterialTheme {
                 Box(Modifier.width(284.dp).background(Color.Black).testTag("boundary").padding(12.dp)) {
@@ -103,14 +108,62 @@ class WordLyricHighlightUiTest {
             }
             return strength
         }
-        val before = strengthAt(1949L)
-        val halfway = strengthAt(1975L)
-        val nearBoundary = strengthAt(1999L)
-        val complete = strengthAt(2000L)
+        val before = strengthAt(startMs - 1)
+        val halfway = strengthAt(startMs + 25)
+        val nearBoundary = strengthAt(completionMs - 1)
+        val complete = strengthAt(completionMs)
         assertEquals(0f, before, 0f)
         assertTrue(halfway > 0f && halfway < nearBoundary)
         assertTrue(nearBoundary >= complete * 0.90f)
+        if (isSweep) assertEquals(complete, strengthAt(1999L), 0.01f)
         assertEquals(complete, strengthAt(3000L), 0.01f)
+    }
+
+    @Test fun sweepLeadingFeatherDoesNotDimTheMathematicalCoveredHalf() {
+        val time = mutableLongStateOf(500L)
+        // Full-width block glyphs provide a contiguous, high-contrast pixel
+        // footprint: the mathematical front at 50% falls exactly at its middle.
+        val text = "████████"
+        val line = LyricLine(0L, text, words = listOf(LyricWord(text, 0L, 1000L)))
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.width(300.dp).background(Color.Black).testTag("leading").padding(12.dp)) {
+                    WordLyricLine(
+                        line, { time.longValue }, true, false, LyricWordHighlightStyles.SWEEP,
+                        22.sp, FontWeight.Normal, Color.Gray, Color.Green, TextAlign.Left,
+                    )
+                }
+            }
+        }
+        val partial = compose.onNodeWithTag("leading").captureToImage().toPixelMap()
+        compose.runOnIdle { time.longValue = 1000L }
+        val complete = compose.onNodeWithTag("leading").captureToImage().toPixelMap()
+        val visibleColumns = (0 until complete.width).filter { x ->
+            (0 until complete.height).any { y -> complete[x, y].green - complete[x, y].red > 0.85f }
+        }
+        assertTrue(visibleColumns.isNotEmpty())
+        val middle = (visibleColumns.first() + visibleColumns.last()) / 2f
+        val tolerance = with(compose.density) { 2.dp.toPx() }
+        // Ignore glyph anti-aliasing and allow ±2dp for the bounding-box-to-pixel
+        // conversion. Every covered solid glyph column should stay bright through
+        // the true front; the blend must lie on its UNSUNG side.
+        var sungNearFront = 0
+        var dimmedBeforeFront = 0
+        var leadBlend = 0
+        val probeWidth = with(compose.density) { 9.dp.toPx() }
+        for (y in 0 until complete.height) for (x in visibleColumns) {
+            val full = complete[x, y].green - complete[x, y].red
+            if (full <= 0.85f) continue
+            val now = partial[x, y].green - partial[x, y].red
+            if (x >= middle - probeWidth && x <= middle - tolerance) {
+                sungNearFront++
+                if (now < full - 0.05f) dimmedBeforeFront++
+            }
+            if (x >= middle + tolerance && x <= middle + probeWidth && now > 0.04f && now < full - 0.05f) leadBlend++
+        }
+        assertTrue(sungNearFront > 0)
+        assertEquals(0, dimmedBeforeFront)
+        assertTrue("Expected blended pixels ahead of the true sweep frontier", leadBlend > 0)
     }
 
     private fun checkHighlight(style: String, partialTime: Long) {

@@ -59,9 +59,42 @@ class WearLyricTimingTest {
             val start = 5000L + offset
             val next = 6000L + offset
             assertEquals(0f, last.highlightAt(start + 799L, start, LyricWordHighlightStyles.SWEEP, next), 0f)
-            assertEquals(0.5f, last.highlightAt(start + 900L, start, LyricWordHighlightStyles.SWEEP, next), 0f)
+            assertEquals(2f / 3f, last.highlightAt(start + 900L, start, LyricWordHighlightStyles.SWEEP, next), 0.0001f)
+            assertEquals(1f, last.highlightAt(next - 50L, start, LyricWordHighlightStyles.SWEEP, next), 0f)
             assertEquals(1f, last.highlightAt(next, start, LyricWordHighlightStyles.SWEEP, next), 0f)
             assertEquals(1f / 3f, last.highlightAt(next, start, LyricWordHighlightStyles.SWEEP), 0.0001f)
+        }
+    }
+
+    @Test fun sweepCompletesOnAnActualActiveFrameAt20_60_120Hz() {
+        val row = 5_000L
+        val next = 6_000L
+        for (hz in listOf(20, 60, 120)) {
+            // Include all integer frame phases at each display cadence.
+            for (phase in 0 until (1000 + hz - 1) / hz) {
+                for (word in listOf(LyricWord("long", 800L, 600L),
+                    LyricWord("late", 970L, 300L), LyricWord("malformed", 1_100L, 300L))) {
+                    var completedFrame = false
+                    var frame = 0
+                    while (true) {
+                        val position = row + phase + frame * 1_000L / hz
+                        if (position >= next) break
+                        if (word.highlightAt(position, row, LyricWordHighlightStyles.SWEEP, next) == 1f) {
+                            completedFrame = true
+                        }
+                        frame++
+                    }
+                    assertTrue("No lit final frame for ${word.text}, ${hz}Hz, phase=${phase}ms", completedFrame)
+                }
+            }
+        }
+    }
+
+    @Test fun sweepWordsAlreadyFinishingEarlyKeepOriginalTiming() {
+        val word = LyricWord("first", 100L, 200L)
+        for (position in listOf(1090L, 1100L, 1200L, 1300L, 1900L)) {
+            assertEquals(word.highlightAt(position, 1000L, LyricWordHighlightStyles.SWEEP),
+                word.highlightAt(position, 1000L, LyricWordHighlightStyles.SWEEP, 2000L), 0f)
         }
     }
 
@@ -71,13 +104,13 @@ class WearLyricTimingTest {
         assertEquals(1f, word.highlightAt(2000L, 1000L, LyricWordHighlightStyles.FADE, 2000L), 0f)
     }
 
-    @Test fun featherIsCenteredAndNarrowsAtWrappedFragmentBoundaries() {
-        assertEquals(0f, sweepFeatherHalfWidth(0f, 40f, 8f), 0f)
-        assertEquals(1f, sweepFeatherHalfWidth(1f, 40f, 8f), 0f)
-        assertEquals(4f, sweepFeatherHalfWidth(20f, 40f, 8f), 0f)
-        assertEquals(1f, sweepFeatherHalfWidth(39f, 40f, 8f), 0f)
-        assertEquals(0f, sweepFeatherHalfWidth(40f, 40f, 8f), 0f)
-        assertEquals(1f, sweepFeatherHalfWidth(1f, 2f, 8f), 0f)
+    @Test fun featherLeadsTrueFrontAndNarrowsAtWrappedFragmentBoundaries() {
+        assertEquals(0f, sweepFeatherWidth(0f, 40f, 8f), 0f)
+        assertEquals(1f, sweepFeatherWidth(1f, 40f, 8f), 0f)
+        assertEquals(8f, sweepFeatherWidth(20f, 40f, 8f), 0f)
+        assertEquals(1f, sweepFeatherWidth(39f, 40f, 8f), 0f)
+        assertEquals(0f, sweepFeatherWidth(40f, 40f, 8f), 0f)
+        assertEquals(1f, sweepFeatherWidth(1f, 2f, 8f), 0f)
     }
 
     @Test fun sweepUsesWholeWordDurationWhileFadeMatchesPhoneCap() {
