@@ -172,6 +172,10 @@ fun AppNavigation(backGestures: BackGestureSettings) {
             backInfo = sceneState.previousScenes.map { SceneInfo(it) },
             canGoBack = canGoBack,
             predictiveBackEnabled = backGestures.predictiveBackEnabled,
+            // A swipe takes ownership from the previous push/pop. On cancellation
+            // the full page must draw its own cover, even while the pager or
+            // NavDisplay is still settling. A committed pop re-arms onBack.
+            onGestureStarted = { coverTransitionRequested.value = false },
             onGestureCommitted = motion::holdExit,
             onBack = onBack,
         )
@@ -188,6 +192,9 @@ fun AppNavigation(backGestures: BackGestureSettings) {
             flip = flipCover.value,
             backProgress = motion::backProgress,
             transitionEnabled = coverSettled.value && (coverTransitionRequested.value || gestureCoverReturn),
+            // A gesture may drive its own scene but must not authorize an
+            // unfinished NavDisplay fraction from a different transition.
+            sceneAnimationEnabled = coverTransitionRequested.value,
             modifier = Modifier.fillMaxSize().horizontalBackGesture(
                 dispatcher,
                 enabled = backGestures.horizontalBackEnabled && canGoBack,

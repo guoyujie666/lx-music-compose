@@ -62,9 +62,14 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
     private val mounted = mutableStateSetOf<Any>()
     private var previewKey by mutableStateOf<Any?>(null)
 
-    fun backProgress(): Float? {
-        if (departure != null) return 1f
-        return activeBackProgress()
+    // A retained exit belongs to one mounted scene, not to the next cover/gesture.
+    // The dispatcher may already have started the next drag before NavDisplay
+    // removes the previous outgoing scene.
+    fun backProgress(ownerKey: Any?): Float? {
+        val state = display ?: return null
+        val active = activeBackProgress()
+        if (active != null) return active.takeIf { state.currentInfo.scene.key == ownerKey }
+        return if (ownerKey != null && departure?.key == ownerKey) 1f else null
     }
 
     fun activeBackProgress(): Float? {
@@ -132,7 +137,7 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
                     }
                     slideDirection(event.swipeEdge) * size.width * offset
                 }
-            }) {
+            }, sceneKey = key) {
                 page.content()
             }
         }
@@ -145,6 +150,7 @@ internal fun <T : NavigationEventInfo> rememberBackGestureState(
     backInfo: List<T>,
     canGoBack: Boolean,
     predictiveBackEnabled: Boolean,
+    onGestureStarted: () -> Unit = {},
     onGestureCommitted: (Int) -> Unit = {},
     onBack: () -> Unit,
 ): NavigationEventState<T> {
@@ -162,6 +168,7 @@ internal fun <T : NavigationEventInfo> rememberBackGestureState(
     }
     val scope = rememberCoroutineScope()
     val enabled = rememberUpdatedState(predictiveBackEnabled)
+    val started = rememberUpdatedState(onGestureStarted)
     val complete = rememberUpdatedState(onBack)
     val holdExit = rememberUpdatedState(onGestureCommitted)
     val input = remember { HorizontalBackInput(owner.navigationEventDispatcher) }
@@ -169,7 +176,9 @@ internal fun <T : NavigationEventInfo> rememberBackGestureState(
         object : NavigationEventHandler<T>(currentInfo, canGoBack) {
             override fun onBackStarted(event: NavigationEvent) {
                 input.dispose()
-                if (enabled.value || event.swipeEdge == NavigationEvent.EDGE_NONE) input.start(event)
+                if ((enabled.value || event.swipeEdge == NavigationEvent.EDGE_NONE) && input.start(event)) {
+                    started.value()
+                }
             }
 
             override fun onBackProgressed(event: NavigationEvent) {

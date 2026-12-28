@@ -1,5 +1,4 @@
 name: Android CI
-run-name: ${{ github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish_release) && 'Android Release' || 'Android CI' }} · ${{ github.ref_name }}
 
 # 推送 dev 分支时自动构建双端（仅上传 CI artifacts）。
 # 推送 v* 标签时构建双端，签名校验通过后直接发布。

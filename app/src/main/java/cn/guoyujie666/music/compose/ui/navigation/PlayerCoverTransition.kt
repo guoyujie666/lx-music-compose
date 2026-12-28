@@ -82,11 +82,15 @@ internal fun playerCoverSceneTransform(opening: Boolean): ContentTransform = if 
 internal fun playerCoverCornerRadius(expanded: Boolean, visible: Boolean, miniRadius: Dp = 6.dp): Dp =
     if (expanded == visible) 16.dp else miniRadius
 
-private class CoverAnchor(val fraction: State<Float>?, val running: () -> Boolean = { false }) {
+private class CoverAnchor(val sceneKey: Any?, val fraction: State<Float>?, val running: () -> Boolean = { false }) {
     var bounds by mutableStateOf(Rect.Zero)
 }
 
-private class CoverPair(val enabled: State<Boolean>, val backProgress: State<() -> Float?>) {
+private class CoverPair(
+    val enabled: State<Boolean>,
+    val sceneAnimation: State<Boolean>,
+    val backProgress: State<(Any?) -> Float?>,
+) {
     var mini by mutableStateOf<CoverAnchor?>(null)
     var player by mutableStateOf<CoverAnchor?>(null)
 
@@ -94,17 +98,17 @@ private class CoverPair(val enabled: State<Boolean>, val backProgress: State<() 
     // the full cover with their page but must never reanimate the old mini anchor.
     val paired get() = enabled.value &&
         mini?.bounds?.isEmpty == false && player?.bounds?.isEmpty == false &&
-        (backProgress.value() != null || player?.running?.invoke() == true)
+        (backProgress.value(player?.sceneKey) != null || (sceneAnimation.value && player?.running?.invoke() == true))
 }
 
 private val LocalCoverPair = staticCompositionLocalOf<CoverPair?> { null }
-private class SceneOrigin { var coordinates: LayoutCoordinates? = null }
+private class SceneOrigin(val key: Any?) { var coordinates: LayoutCoordinates? = null }
 private val LocalSceneOrigin = staticCompositionLocalOf<SceneOrigin?> { null }
 
 // Measure relative to each page, so neither page's horizontal slide affects the cover path.
 @Composable
-internal fun PlayerCoverScene(modifier: Modifier, content: @Composable () -> Unit) {
-    val origin = remember { SceneOrigin() }
+internal fun PlayerCoverScene(modifier: Modifier, sceneKey: Any? = null, content: @Composable () -> Unit) {
+    val origin = remember(sceneKey) { SceneOrigin(sceneKey) }
     CompositionLocalProvider(LocalSceneOrigin provides origin) {
         Box(modifier.onPlaced { origin.coordinates = it }) { content() }
     }
@@ -114,14 +118,16 @@ internal fun PlayerCoverScene(modifier: Modifier, content: @Composable () -> Uni
 @Composable
 internal fun PlayerCoverHost(
     flip: Boolean,
-    backProgress: () -> Float?,
+    backProgress: (Any?) -> Float?,
     modifier: Modifier = Modifier,
     transitionEnabled: Boolean = true,
+    sceneAnimationEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val enabled = rememberUpdatedState(transitionEnabled)
     val progress = rememberUpdatedState(backProgress)
-    val pair = remember { CoverPair(enabled, progress) }
+    val sceneAnimation = rememberUpdatedState(sceneAnimationEnabled)
+    val pair = remember { CoverPair(enabled, sceneAnimation, progress) }
     val miniRadius = miniCoverRadius()
     Box(modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalCoverPair provides pair, content = content)
@@ -137,7 +143,7 @@ internal fun PlayerCoverHost(
                     alpha = 1f
                     // Prefer the live gesture, including its settle/rollback frames. A normal
                     // push or button pop follows the player's NavDisplay animation instead.
-                    val fraction = backProgress()?.let { 1f - it } ?: player.fraction?.value ?: 1f
+                    val fraction = backProgress(player.sceneKey)?.let { 1f - it } ?: player.fraction?.value ?: 1f
                     val bounds = lerp(mini.bounds, player.bounds, fraction)
                     translationX = bounds.center.x - size.width / 2
                     translationY = bounds.center.y - size.height / 2
@@ -177,8 +183,8 @@ internal fun Modifier.sharedPlayerCover(
             playerCoverFlipTarget(expanded, visible = state == EnterExitState.Visible)
         }
     } else null
-    val anchor = remember(fraction, transition) {
-        CoverAnchor(fraction) {
+    val anchor = remember(origin, fraction, transition) {
+        CoverAnchor(origin.key, fraction) {
             transition != null && (transition.isRunning || transition.currentState != transition.targetState)
         }
     }
@@ -193,6 +199,6 @@ internal fun Modifier.sharedPlayerCover(
         val page = origin.coordinates ?: return@onPlaced
         anchor.bounds = Rect(page.localPositionOf(coordinates), coordinates.size.toSize())
     }.drawWithContent {
-        if (!pair.paired) drawContent()
+        if ((pair.player !== anchor && pair.mini !== anchor) || !pair.paired) drawContent()
     }
 }
