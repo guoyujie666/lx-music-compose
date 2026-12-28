@@ -2,7 +2,6 @@ package cn.guoyujie666.music.compose.ui.playdetail
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -26,13 +25,14 @@ class SongQualityMenuTest {
     @Test fun longTitleLeavesBothActionsAccessibleAndMenuOnlyProbesOnOpen() {
         val title = "很长的歌名 ".repeat(10) + "Live"
         var quality by mutableStateOf("128k")
+        var addClicks = 0
         val probes = mutableListOf<String>()
         var selected: String? = null
         val url = "https://audio.test/lossless"
         ui.setContent {
             MaterialTheme {
                 Box(Modifier.width(320.dp)) {
-                    PlayDetailHeader(title, "Artist", rememberPagerState { 2 }, {}, {}) {
+                    PlayDetailHeader(title, "Artist", {}, { addClicks++ }) {
                         SongQualityMenu(quality, probe = {
                             probes += it
                             if (it == "flac") ProbedStream(url, AudioStreamInfo(bytes = 12500000, bits = 24, sampleRate = 96000)) else null
@@ -46,12 +46,13 @@ class SongQualityMenuTest {
             }
         }
         val button = ui.onNodeWithContentDescription(Strings.get("switch_quality"))
-        val lyrics = ui.onNodeWithContentDescription(Strings.get("show_lyrics"))
+        val add = ui.onNodeWithContentDescription(Strings.get("now_playing_add_to_playlist"))
         val titleBounds = ui.onNodeWithText(title).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val qualityBounds = button.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue(titleBounds.right <= qualityBounds.left)
-        assertTrue(qualityBounds.right <= lyrics.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left)
-        ui.runOnIdle { assertTrue(probes.isEmpty()) }
+        assertTrue(qualityBounds.right <= add.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left)
+        add.performClick()
+        ui.runOnIdle { assertTrue(probes.isEmpty()); assertEquals(1, addClicks) }
         button.performClick()
         ui.onNodeWithText("24 bit · 96 kHz · 12.5 MB").assertIsDisplayed()
         ui.onNodeWithText("FLAC", substring = true).assertIsDisplayed().performClick()

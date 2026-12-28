@@ -22,6 +22,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.AbsoluteAlignment
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.toSize
+import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import cn.guoyujie666.music.compose.ui.common.LocalPlayerCover
 import cn.guoyujie666.music.compose.ui.common.MaxPlayerCoverSize
@@ -51,6 +53,12 @@ internal fun usesPlayerCoverTransition(
     from == PlayerTransitionRoute.PLAYER && (to == PlayerTransitionRoute.HOME || to == PlayerTransitionRoute.MINI_DETAIL) -> coverSettled
     else -> false
 }
+
+internal fun isMiniCoverReturn(from: NavKey?, to: NavKey?, coverSettled: Boolean): Boolean =
+    from is PlayDetailRoute && from.fromMiniPlayer && to.hasMiniDock() && coverSettled
+
+internal fun shouldReturnToExistingPlayer(from: NavKey?, to: NavKey?): Boolean =
+    from is SettingsDetailRoute && to is PlayDetailRoute
 
 internal fun playerCoverFlipTarget(expanded: Boolean, visible: Boolean): Float =
     if (expanded == visible) 1f else 0f
@@ -74,15 +82,19 @@ internal fun playerCoverSceneTransform(opening: Boolean): ContentTransform = if 
 internal fun playerCoverCornerRadius(expanded: Boolean, visible: Boolean, miniRadius: Dp = 6.dp): Dp =
     if (expanded == visible) 16.dp else miniRadius
 
-private class CoverAnchor(val fraction: State<Float>?) {
+private class CoverAnchor(val fraction: State<Float>?, val running: () -> Boolean = { false }) {
     var bounds by mutableStateOf(Rect.Zero)
 }
 
-private class CoverPair {
+private class CoverPair(val enabled: State<Boolean>, val backProgress: State<() -> Float?>) {
     var mini by mutableStateOf<CoverAnchor?>(null)
     var player by mutableStateOf<CoverAnchor?>(null)
 
-    val paired get() = mini?.bounds?.isEmpty == false && player?.bounds?.isEmpty == false
+    // Once the cover settles, let its own page draw it. Other routes can slide
+    // the full cover with their page but must never reanimate the old mini anchor.
+    val paired get() = enabled.value &&
+        mini?.bounds?.isEmpty == false && player?.bounds?.isEmpty == false &&
+        (backProgress.value() != null || player?.running?.invoke() == true)
 }
 
 private val LocalCoverPair = staticCompositionLocalOf<CoverPair?> { null }
@@ -104,9 +116,12 @@ internal fun PlayerCoverHost(
     flip: Boolean,
     backProgress: () -> Float?,
     modifier: Modifier = Modifier,
+    transitionEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val pair = remember { CoverPair() }
+    val enabled = rememberUpdatedState(transitionEnabled)
+    val progress = rememberUpdatedState(backProgress)
+    val pair = remember { CoverPair(enabled, progress) }
     val miniRadius = miniCoverRadius()
     Box(modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalCoverPair provides pair, content = content)
@@ -119,6 +134,7 @@ internal fun PlayerCoverHost(
                         alpha = 0f
                         return@graphicsLayer
                     }
+                    alpha = 1f
                     // Prefer the live gesture, including its settle/rollback frames. A normal
                     // push or button pop follows the player's NavDisplay animation instead.
                     val fraction = backProgress()?.let { 1f - it } ?: player.fraction?.value ?: 1f
@@ -152,15 +168,20 @@ internal fun Modifier.sharedPlayerCover(
     val origin = LocalSceneOrigin.current
     val clipped = clip(RoundedCornerShape(playerCoverCornerRadius(expanded, visible = true, miniRadius = miniCoverRadius())))
     if (!enabled || pair == null || origin == null) return clipped
-    val fraction = if (expanded) {
-        LocalNavAnimatedContentScope.current.transition.animateFloat(
+    val transition = if (expanded) LocalNavAnimatedContentScope.current.transition else null
+    val fraction = if (transition != null) {
+        transition.animateFloat(
             transitionSpec = { playerCoverAnimationSpec() },
             label = "playerCoverExpansion"
         ) { state ->
             playerCoverFlipTarget(expanded, visible = state == EnterExitState.Visible)
         }
     } else null
-    val anchor = remember(fraction) { CoverAnchor(fraction) }
+    val anchor = remember(fraction, transition) {
+        CoverAnchor(fraction) {
+            transition != null && (transition.isRunning || transition.currentState != transition.targetState)
+        }
+    }
     DisposableEffect(pair, anchor) {
         if (expanded) pair.player = anchor else pair.mini = anchor
         onDispose {

@@ -85,12 +85,22 @@ fun AppNavigation(backGestures: BackGestureSettings) {
     // Keep the outgoing player's selection available until the pop transition finishes.
     val flipCover = rememberSaveable { mutableStateOf(false) }
     val coverSettled = rememberSaveable { mutableStateOf(true) }
+    // A fromMini route survives child screens; it is not proof that the
+    // current navigation animation is a mini↔player artwork transition.
+    val coverTransitionRequested = remember { mutableStateOf(false) }
+    val openingFromMini = remember { mutableStateOf(false) }
 
     CompositionLocalProvider(
         LocalNavigator provides navigator,
         LocalBackGestures provides backGestures,
     ) {
-        val onBack: () -> Unit = navigator::pop
+        val onBack: () -> Unit = {
+            coverTransitionRequested.value = isMiniCoverReturn(
+                navigator.current(), backStack.getOrNull(backStack.lastIndex - 1), coverSettled.value,
+            )
+            openingFromMini.value = false
+            navigator.pop()
+        }
 
         val entries = rememberDecoratedNavEntries(
             backStack = backStack,
@@ -114,8 +124,16 @@ fun AppNavigation(backGestures: BackGestureSettings) {
                 }) { key ->
                     PlayDetailScreen(
                         onBack = onBack,
-                        onShowComment = { navigator.push(CommentRoute) },
-                        onShowDesktopLyrics = { navigator.push(SettingsDetailRoute("desktopLyric")) },
+                        onShowComment = {
+                            coverTransitionRequested.value = false
+                            openingFromMini.value = false
+                            navigator.push(CommentRoute)
+                        },
+                        onShowDesktopLyrics = {
+                            coverTransitionRequested.value = false
+                            openingFromMini.value = false
+                            navigator.push(SettingsDetailRoute("desktopLyric"))
+                        },
                         shareCover = key.fromMiniPlayer,
                         onCoverSettledChange = { coverSettled.value = it }
                     )
@@ -133,11 +151,9 @@ fun AppNavigation(backGestures: BackGestureSettings) {
                     }
                 }
 
-                entry<SettingsDetailRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true)) { key ->
+                entry<SettingsDetailRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true, PLAYER_TRANSITION_ROLE to PlayerTransitionRoute.MINI_DETAIL)) { key ->
                     ArtworkPage {
-                        CompositionLocalProvider(LocalMiniPlayerBottomPadding provides 0.dp) {
-                            SettingsCategoryDetail(category = key.category, onBack = onBack)
-                        }
+                        SettingsCategoryDetail(category = key.category, onBack = onBack)
                     }
                 }
             }
@@ -164,9 +180,14 @@ fun AppNavigation(backGestures: BackGestureSettings) {
             motion.shared = sharedBackground
         }
         val dispatcher = checkNotNull(LocalNavigationEventDispatcherOwner.current).navigationEventDispatcher
+        val currentRoute = navigator.current()
+        val previousRoute = backStack.getOrNull(backStack.lastIndex - 1)
+        val gestureCoverReturn = motion.activeBackProgress() != null &&
+            isMiniCoverReturn(currentRoute, previousRoute, coverSettled.value)
         PlayerCoverHost(
             flip = flipCover.value,
             backProgress = motion::backProgress,
+            transitionEnabled = coverSettled.value && (coverTransitionRequested.value || gestureCoverReturn),
             modifier = Modifier.fillMaxSize().horizontalBackGesture(
                 dispatcher,
                 enabled = backGestures.horizontalBackEnabled && canGoBack,
@@ -211,17 +232,27 @@ fun AppNavigation(backGestures: BackGestureSettings) {
                     )
                 }
                 NavigationMiniDock(
-                    route = navigator.current(),
-                    previousRoute = backStack.getOrNull(backStack.lastIndex - 1),
+                    route = currentRoute,
+                    previousRoute = previousRoute,
                     measurements = dock,
                     player = player,
                     hidden = hideDock,
                     allowSeek = settings.allowProgressBarSeek,
-                    backProgress = motion::activeBackProgress,
+                    backProgress = motion::visibleBackProgress,
+                    backFromRight = motion::activeBackFromRight,
+                    sharedBackground = sharedBackground,
+                    openingFromMini = openingFromMini.value,
                     onOpen = {
-                        flipCover.value = settings.playerCoverAnimation.useFlip()
-                        coverSettled.value = true
-                        navigator.push(PlayDetailRoute(fromMiniPlayer = true))
+                        if (shouldReturnToExistingPlayer(navigator.current(), backStack.getOrNull(backStack.lastIndex - 1))) {
+                            // Desktop-lyrics settings already has a live full player underneath.
+                            onBack()
+                        } else {
+                            flipCover.value = settings.playerCoverAnimation.useFlip()
+                            coverSettled.value = true
+                            coverTransitionRequested.value = true
+                            openingFromMini.value = true
+                            navigator.push(PlayDetailRoute(fromMiniPlayer = true))
+                        }
                     },
                 )
             }

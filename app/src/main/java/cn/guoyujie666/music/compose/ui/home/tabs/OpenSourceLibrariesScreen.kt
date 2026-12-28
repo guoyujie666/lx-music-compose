@@ -60,6 +60,7 @@ import cn.guoyujie666.music.compose.R
 import cn.guoyujie666.music.compose.ui.common.AppBarBackButton
 import cn.guoyujie666.music.compose.ui.common.appBarSurfaceColors
 import cn.guoyujie666.music.compose.ui.common.withoutBottom
+import cn.guoyujie666.music.compose.ui.home.LocalMiniPlayerBottomPadding
 import cn.guoyujie666.music.compose.ui.playdetail.components.pageSurfaceColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -123,7 +124,7 @@ internal fun OpenSourceLibrariesScreen(onBack: () -> Unit, modifier: Modifier = 
                         }),
                     )
                     val state = key(query) { rememberLazyListState() }
-                    LazyColumn(state = state, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 24.dp),
+                    LazyColumn(state = state, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 24.dp + LocalMiniPlayerBottomPadding.current),
                         verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         if (filtered.isEmpty()) item {
                             Text("没有匹配的开源库", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

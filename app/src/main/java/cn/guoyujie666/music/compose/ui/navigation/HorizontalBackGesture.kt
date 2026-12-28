@@ -72,6 +72,19 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
         return gesture?.latestEvent?.progress?.coerceIn(0f, 1f)
     }
 
+    // The NavDisplay target mounts a frame after the gesture starts. The
+    // outgoing page remains full width until it is ready for translation.
+    fun visibleBackProgress(): Float? {
+        val gesture = display?.transitionState as? NavigationEventTransitionState.InProgress ?: return null
+        val target = display?.backInfo?.lastOrNull()?.scene?.key
+        return if (target != null && target in mounted) gesture.latestEvent.progress.coerceIn(0f, 1f) else 0f
+    }
+
+    fun activeBackFromRight(): Boolean {
+        val gesture = display?.transitionState as? NavigationEventTransitionState.InProgress
+        return gesture?.latestEvent?.swipeEdge == NavigationEvent.EDGE_RIGHT
+    }
+
     fun holdExit(edge: Int) {
         // The dispatcher goes idle before NavDisplay disposes the outgoing scene.
         previewKey = null

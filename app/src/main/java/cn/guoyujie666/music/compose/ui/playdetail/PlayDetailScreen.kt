@@ -1,6 +1,7 @@
 package cn.guoyujie666.music.compose.ui.playdetail
 
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,12 +24,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Settings
@@ -38,8 +37,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,7 +59,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -161,9 +162,8 @@ fun PlayDetailScreen(
                 PlayDetailHeader(
                     songName = song?.name ?: t("not_playing"),
                     singer = song?.singer ?: t("select_song_to_play"),
-                    pager = pager,
                     onBack = onBack,
-                    onSwitchPage = { scope.launch { pager.animateScrollToPage(1 - pager.targetPage) } },
+                    onAddToPlaylist = song?.let { snapshot -> { pendingPlaylistSong = snapshot } },
                     qualityAction = {
                         if (song != null && !song.isLocal) key(track) {
                             SongQualityMenu(
@@ -177,6 +177,7 @@ fun PlayDetailScreen(
                 val media: @Composable (Modifier) -> Unit = { modifier ->
                     PlayerMediaPager(
                         pager = pager,
+                        onPageSelected = { page -> scope.launch { pager.animateScrollToPage(page) } },
                         track = track,
                         albumName = song?.meta?.albumName,
                         shareCover = shareCover && coverSettled,
@@ -195,7 +196,6 @@ fun PlayDetailScreen(
                         // Discard in-progress scrubs when playback changes tracks.
                         track = track,
                         scrubFraction = scrubFraction,
-                        onAddToPlaylist = song?.let { snapshot -> { pendingPlaylistSong = snapshot } },
                         onShowComment = onShowComment,
                         onShowDesktopLyrics = onShowDesktopLyrics,
                         onShowSleepTimer = { showSleepTimer = true },
@@ -234,9 +234,8 @@ fun PlayDetailScreen(
 internal fun PlayDetailHeader(
     songName: String,
     singer: String,
-    pager: PagerState,
     onBack: () -> Unit,
-    onSwitchPage: () -> Unit,
+    onAddToPlaylist: (() -> Unit)?,
     qualityAction: @Composable () -> Unit,
 ) {
     TopAppBar(
@@ -257,26 +256,11 @@ internal fun PlayDetailHeader(
         navigationIcon = { AppBarBackButton(onBack) },
         actions = {
             qualityAction()
-            val showingLyrics = pager.currentPage == 1
-            val description = t(if (showingLyrics) "show_album_cover" else "show_lyrics")
-            FilledTonalIconToggleButton(
-                checked = showingLyrics,
-                onCheckedChange = { onSwitchPage() },
+            AddCurrentToPlaylistButton(
+                onClick = { onAddToPlaylist?.invoke() },
+                enabled = onAddToPlaylist != null,
                 modifier = Modifier.padding(end = 12.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Rounded.Lyrics,
-                        contentDescription = description.takeUnless { showingLyrics },
-                        modifier = Modifier.graphicsLayer { alpha = 1f - pager.lyricPageFraction() },
-                    )
-                    Icon(
-                        Icons.Rounded.Album,
-                        contentDescription = description.takeIf { showingLyrics },
-                        modifier = Modifier.graphicsLayer { alpha = pager.lyricPageFraction() },
-                    )
-                }
-            }
+            )
         },
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = Color.Transparent,
@@ -286,11 +270,10 @@ internal fun PlayDetailHeader(
     )
 }
 
-private fun PagerState.lyricPageFraction(): Float = (currentPage + currentPageOffsetFraction).coerceIn(0f, 1f)
-
 @Composable
 private fun PlayerMediaPager(
     pager: PagerState,
+    onPageSelected: (Int) -> Unit,
     track: Triple<String, String, String>?,
     albumName: String?,
     shareCover: Boolean,
@@ -300,12 +283,20 @@ private fun PlayerMediaPager(
     viewModel: PlayerViewModel,
     modifier: Modifier = Modifier,
 ) {
-    HorizontalPager(state = pager, modifier = modifier) { page ->
+    PlayerMediaSwitcher(pager, onPageSelected, modifier) { page ->
         if (page == 0) {
-            BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+            val lyricsLabel = t("show_lyrics")
+            BoxWithConstraints(
+                Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 val side = minOf(maxHeight, maxWidth, MaxPlayerCoverSize)
                 PlayerCover(
-                    modifier = Modifier.size(side),
+                    modifier = Modifier.size(side).clickable(
+                        onClickLabel = lyricsLabel,
+                        role = Role.Button,
+                        onClick = { onPageSelected(1) },
+                    ),
                     expanded = true,
                     shared = shareCover,
                     contentDescription = albumName?.takeIf(String::isNotBlank) ?: t("album_cover"),
@@ -317,6 +308,28 @@ private fun PlayerMediaPager(
             }
         }
     }
+}
+
+/** Native swiping remains the visual affordance; a semantic action also makes
+ * the alternate page reachable without an extra button or vertical row. */
+@Composable
+internal fun PlayerMediaSwitcher(
+    pager: PagerState,
+    onPageSelected: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable (Int) -> Unit,
+) {
+    val nextPage = 1 - pager.currentPage
+    val switchLabel = t(if (nextPage == 1) "show_lyrics" else "show_album_cover")
+    HorizontalPager(
+        state = pager,
+        modifier = modifier.semantics {
+            customActions = listOf(CustomAccessibilityAction(switchLabel) {
+                onPageSelected(nextPage)
+                true
+            })
+        },
+    ) { page -> content(page) }
 }
 
 @Composable
@@ -369,7 +382,6 @@ private fun PlayerControls(
     waveMotionEnabled: Boolean,
     track: Triple<String, String, String>?,
     scrubFraction: MutableState<Float?>,
-    onAddToPlaylist: (() -> Unit)?,
     onShowComment: () -> Unit,
     onShowDesktopLyrics: (() -> Unit)?,
     onShowSleepTimer: () -> Unit,
@@ -379,12 +391,6 @@ private fun PlayerControls(
     val progress by viewModel.progress.collectAsStateWithLifecycle()
     val mode by viewModel.playMode.collectAsStateWithLifecycle()
     Column(modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (onAddToPlaylist != null) {
-            AddCurrentToPlaylistButton(
-                onClick = onAddToPlaylist,
-                modifier = Modifier.align(Alignment.End).padding(end = 4.dp),
-            )
-        }
         key(track) {
             PlaybackSeekBar(
                 progress = progress,
@@ -442,10 +448,13 @@ private fun PlaybackModeIcon(mode: String) {
 
 /** Keep the saved-song action separate from the temporary queue and transport controls. */
 @Composable
-internal fun AddCurrentToPlaylistButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    FilledTonalButton(onClick = onClick, modifier = modifier) {
-        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null)
-        Text(t("now_playing_add_to_playlist"), modifier = Modifier.padding(start = 6.dp))
+internal fun AddCurrentToPlaylistButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    FilledTonalIconButton(onClick = onClick, modifier = modifier, enabled = enabled) {
+        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = t("now_playing_add_to_playlist"))
     }
 }
 

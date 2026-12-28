@@ -12,7 +12,7 @@ class NavigationMiniDockTest {
     @Test fun eligibleRoutesOnly() {
         assertTrue(HomeRoute.hasMiniDock())
         assertTrue(playlist.hasMiniDock())
-        assertFalse(SettingsDetailRoute("theme").hasMiniDock())
+        assertTrue(SettingsDetailRoute("theme").hasMiniDock())
         assertFalse(CommentRoute.hasMiniDock())
         assertFalse(PlayDetailRoute(true).hasMiniDock())
     }
@@ -35,5 +35,35 @@ class NavigationMiniDockTest {
         assertTrue(usesPlayerCoverTransition(PLAYER, MINI_DETAIL, true, true))
         assertFalse(usesPlayerCoverTransition(PLAYER, MINI_DETAIL, true, false))
         assertFalse(usesPlayerCoverTransition(MINI_DETAIL, PLAYER, false, true))
+    }
+
+    @Test fun settingsKeepDockAndReturnToHomePositionDuringBack() {
+        val settings = SettingsDetailRoute("theme")
+        assertEquals(1f, miniDockDetailFraction(settings, HomeRoute, null), 0f)
+        assertEquals(.6f, miniDockDetailFraction(settings, HomeRoute, .4f), .001f)
+        assertEquals(1f, miniDockDetailFraction(settings, PlayDetailRoute(true), .4f), 0f)
+        assertEquals(1f, miniDockDetailFraction(PlayDetailRoute(true), settings, null), 0f)
+    }
+
+    @Test fun coverTransitionRequiresActualPlayerReturnNotChildScreenReturn() {
+        val player = PlayDetailRoute(true)
+        val desktop = SettingsDetailRoute("desktopLyric")
+        assertTrue(isMiniCoverReturn(player, HomeRoute, true))
+        assertTrue(isMiniCoverReturn(player, desktop, true))
+        assertFalse(isMiniCoverReturn(player, HomeRoute, false))
+        assertFalse(isMiniCoverReturn(CommentRoute, player, true))
+        assertFalse(isMiniCoverReturn(desktop, player, true))
+        assertTrue(shouldReturnToExistingPlayer(desktop, player))
+        assertFalse(shouldReturnToExistingPlayer(desktop, HomeRoute))
+    }
+
+    @Test fun predictiveDockIsClippedToRevealedPageOrDepartingSettings() {
+        assertEquals(0f to 80f, miniDockBackBand(400f, .2f, fromRight = false, revealed = true))
+        assertEquals(320f to 400f, miniDockBackBand(400f, .2f, fromRight = true, revealed = true))
+        assertEquals(80f to 400f, miniDockBackBand(400f, .2f, fromRight = false, revealed = false))
+        assertEquals(0f to 320f, miniDockBackBand(400f, .2f, fromRight = true, revealed = false))
+        assertEquals(0f to 0f, miniDockBackBand(400f, 0f, fromRight = false, revealed = true))
+        assertEquals(400f to 400f, miniDockBackBand(400f, 0f, fromRight = true, revealed = true))
+        assertEquals(0f to 400f, miniDockBackBand(400f, 1f, fromRight = false, revealed = true))
     }
 }

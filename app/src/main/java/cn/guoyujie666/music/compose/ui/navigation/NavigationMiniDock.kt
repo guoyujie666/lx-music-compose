@@ -2,6 +2,7 @@ package cn.guoyujie666.music.compose.ui.navigation
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,6 +27,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -53,7 +56,7 @@ internal class MiniDockMeasurements {
 }
 
 internal fun NavKey?.hasMiniDock(): Boolean =
-    this == HomeRoute || this is SonglistDetailRoute
+    this == HomeRoute || this is SonglistDetailRoute || this is SettingsDetailRoute
 
 /**
  * Return the fraction of the trip from the home navigation bar down to the detail
@@ -61,11 +64,29 @@ internal fun NavKey?.hasMiniDock(): Boolean =
  */
 internal fun miniDockDetailFraction(route: NavKey?, previous: NavKey?, backProgress: Float?): Float {
     val anchor = if (route is PlayDetailRoute && route.fromMiniPlayer) previous else route
-    if (anchor !is SonglistDetailRoute) return 0f
-    return if (route is SonglistDetailRoute && previous == HomeRoute && backProgress != null)
+    if (anchor == HomeRoute || !anchor.hasMiniDock()) return 0f
+    return if (route.hasMiniDock() && previous == HomeRoute && backProgress != null)
         1f - backProgress.coerceIn(0f, 1f)
     else 1f
 }
+
+/** Horizontal band belonging to the revealed page (or to the departing
+ * page when a settings dock is returning to an existing full player). */
+internal fun miniDockBackBand(width: Float, progress: Float, fromRight: Boolean, revealed: Boolean): Pair<Float, Float> {
+    val exposed = width * progress.coerceIn(0f, 1f)
+    return when {
+        revealed && fromRight -> width - exposed to width
+        revealed -> 0f to exposed
+        fromRight -> 0f to width - exposed
+        else -> exposed to width
+    }
+}
+
+internal fun Modifier.clipMiniDockBand(progress: Float, fromRight: Boolean, revealed: Boolean): Modifier =
+    drawWithContent {
+        val (left, right) = miniDockBackBand(size.width, progress, fromRight, revealed)
+        clipRect(left = left, right = right) { this@drawWithContent.drawContent() }
+    }
 
 @Composable
 internal fun NavigationMiniDock(
@@ -76,12 +97,24 @@ internal fun NavigationMiniDock(
     hidden: Boolean,
     allowSeek: Boolean,
     backProgress: () -> Float?,
+    backFromRight: () -> Boolean,
+    sharedBackground: Boolean,
+    openingFromMini: Boolean,
     onOpen: () -> Unit,
 ) {
     val gesture = backProgress()
     val fromMini = route is PlayDetailRoute && route.fromMiniPlayer && previousRoute.hasMiniDock()
     val showDock = route.hasMiniDock()
     val miniPreview = fromMini && gesture != null
+    val departingDock = showDock && !previousRoute.hasMiniDock() && gesture != null
+    val opacity = remember { Animatable(if (showDock) 1f else 0f) }
+    LaunchedEffect(showDock) {
+        // Keep the same composited dock on the departing source until the
+        // ordinary player enter animation covers it, instead of hiding on push.
+        if (showDock) opacity.snapTo(1f)
+        else opacity.animateTo(0f, if (openingFromMini && sharedBackground)
+            tween(300, easing = LinearEasing) else tween(320, easing = FastOutSlowInEasing))
+    }
     val fractionTarget = miniDockDetailFraction(route, previousRoute, gesture)
     val fraction = remember { Animatable(fractionTarget) }
     LaunchedEffect(route, previousRoute, gesture) {
@@ -91,21 +124,47 @@ internal fun NavigationMiniDock(
     // Keep the artwork anchor mounted at the mini-player position when entering
     // the full player, even though its controls must not receive any touches.
     if (hidden || (!showDock && !fromMini)) return
-    val visible = showDock || miniPreview
+    val visible = showDock || miniPreview || opacity.value > 0f
     val density = LocalDensity.current
     val position = if (gesture != null || fromMini) fractionTarget else fraction.value
     val safeBottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
     val homeBottom = measurements.homeBottom?.coerceAtLeast(safeBottom) ?: safeBottom
     val homeWidth = with(density) { measurements.homeWidthPx.toDp() }
-    PlayerCoverScene(Modifier.fillMaxSize().zIndex(if (visible) 1f else -1f)) {
+    val fromRight = backFromRight()
+    val slidingOpen = !showDock && !miniPreview && openingFromMini && sharedBackground
+    PlayerCoverScene(
+        Modifier.fillMaxSize().zIndex(if (visible) 1f else -1f).then(
+            when {
+                gesture != null && (miniPreview || departingDock) ->
+                    Modifier.clipMiniDockBand(gesture, fromRight, miniPreview)
+                // The incoming transparent-background player slides over
+                // the source; draw only in its still-uncovered strip.
+                slidingOpen -> Modifier.clipMiniDockBand(opacity.value, false, true)
+                else -> Modifier
+            },
+        ),
+    ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
+            val viewportWidthPx = with(density) { maxWidth.toPx() }
             val width = lerp(homeWidth.takeIf { it > 0.dp }?.coerceAtMost(maxWidth) ?: maxWidth, maxWidth, position)
             val bottom = lerp(homeBottom, safeBottom, position)
             Box(
                 Modifier.align(Alignment.BottomEnd)
                     .width(width)
                     .padding(bottom = bottom)
-                    .graphicsLayer { alpha = if (showDock) 1f else (gesture ?: 0f).coerceIn(0f, 1f) }
+                    .graphicsLayer {
+                        alpha = if (showDock || miniPreview || slidingOpen) 1f else opacity.value
+                        // Only the target page's exposed strip is drawn during
+                        // back. In shared-background mode its content slides too.
+                        if (sharedBackground && miniPreview && gesture != null) {
+                            translationX = (if (fromRight) -1f else 1f) *
+                                (gesture - 1f) * viewportWidthPx
+                        } else if (departingDock && gesture != null) {
+                            translationX = (if (fromRight) -1f else 1f) * gesture * viewportWidthPx
+                        } else if (slidingOpen) {
+                            translationX = -(1f - opacity.value) * viewportWidthPx
+                        }
+                    }
                     .then(if (visible) Modifier else Modifier.clearAndSetSemantics {}),
                 contentAlignment = Alignment.Center,
             ) {

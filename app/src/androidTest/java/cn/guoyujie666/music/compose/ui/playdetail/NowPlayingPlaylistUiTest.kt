@@ -53,7 +53,7 @@ class NowPlayingPlaylistUiTest {
                 }
             }
         }
-        ui.onNodeWithText(Strings.get("now_playing_add_to_playlist")).assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription(Strings.get("now_playing_add_to_playlist")).assertIsDisplayed().performClick()
         ui.onNodeWithText("Song A").assertIsDisplayed()
         ui.onNodeWithText(Strings.get("playlist_already_added")).assertIsDisplayed()
         ui.onNodeWithText(Strings.get("my_favorites")).assertIsNotEnabled()
