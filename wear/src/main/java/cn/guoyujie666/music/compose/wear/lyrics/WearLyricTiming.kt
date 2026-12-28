@@ -45,3 +45,9 @@ internal fun lyricFocus(index: Int, active: Int, enabled: Boolean, browsing: Boo
 
 internal fun lyricCenterDelta(top: Int, height: Int, viewport: Int): Float =
     top + (height - viewport) / 2f
+
+/** A feather centred on the sweep front, narrowing at fragment boundaries.
+ * At 0% and 100% no blended pixels remain, preserving exact timing at wraps and seeks.
+ */
+internal fun sweepFeatherHalfWidth(progressPx: Float, widthPx: Float, maxWidthPx: Float): Float =
+    minOf(maxWidthPx / 2f, progressPx, widthPx - progressPx).coerceAtLeast(0f)

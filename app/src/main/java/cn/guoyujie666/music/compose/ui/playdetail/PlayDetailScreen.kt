@@ -77,11 +77,13 @@ import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
 import cn.guoyujie666.music.compose.ui.i18n.t
 import cn.guoyujie666.music.compose.ui.playdetail.components.LyricView
 import cn.guoyujie666.music.compose.ui.playdetail.components.LocalBackgroundArtwork
+import cn.guoyujie666.music.compose.ui.playdetail.components.AnimatedPlayerArtworkMesh
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlaybackActionGroup
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlaybackButtonGroup
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlaybackSeekBar
 import cn.guoyujie666.music.compose.ui.playdetail.components.seekPositionMs
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlayerArtworkBackdrop
+import cn.guoyujie666.music.compose.ui.playdetail.components.PLAYER_PAGE_SCRIM_STRENGTH
 import cn.guoyujie666.music.compose.ui.playdetail.components.playerButton
 import cn.guoyujie666.music.compose.ui.playdetail.components.rememberPlayerArtwork
 import cn.guoyujie666.music.compose.ui.theme.LocalThemeColors
@@ -126,8 +128,24 @@ fun PlayDetailScreen(
     MaterialTheme(colorScheme = playerColors) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 540.dp && maxWidth > maxHeight
-            if (!colorSettings.usesSharedBackground) {
-                PlayerArtworkBackdrop(artwork, modifier = Modifier.matchParentSize())
+            if (colorSettings.playerMeshGradientEnabled) {
+                // Explicit experimental player background takes precedence here only.
+                AnimatedPlayerArtworkMesh(
+                    artwork = artwork,
+                    coverKey = LocalPlayerCover.current?.url,
+                    playing = isPlaying,
+                    visible = unobscured,
+                    actuallyPlaying = viewModel::isActuallyPlaying,
+                    modifier = Modifier.matchParentSize(),
+                )
+            } else if (!colorSettings.usesSharedBackground) {
+                // One background behind the cover and lyric pages; never decode/blur
+                // again when switching the pager. Shared mode keeps the root layer.
+                PlayerArtworkBackdrop(
+                    artwork,
+                    modifier = Modifier.matchParentSize(),
+                    scrimStrength = PLAYER_PAGE_SCRIM_STRENGTH,
+                )
             }
             Column(
                 Modifier.fillMaxSize().windowInsetsPadding(

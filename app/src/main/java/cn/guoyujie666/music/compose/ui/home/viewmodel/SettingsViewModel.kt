@@ -13,6 +13,7 @@ import cn.guoyujie666.music.compose.core.model.AppSetting
 import cn.guoyujie666.music.compose.core.model.ThemeColorSettings
 import cn.guoyujie666.music.compose.core.backup.BackupManager
 import cn.guoyujie666.music.compose.core.player.PlayerController
+import cn.guoyujie666.music.compose.core.player.ExoPlayerManager
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import cn.guoyujie666.music.compose.core.userapi.UserApiManager
 import cn.guoyujie666.music.compose.ui.desktoplyric.DesktopLyricOverlay
@@ -37,12 +38,15 @@ class SettingsViewModel @Inject constructor(
     private val userApiManager: UserApiManager,
     val backupManager: BackupManager,
     private val playerController: PlayerController,
+    private val exoPlayerManager: ExoPlayerManager,
     private val desktopLyrics: DesktopLyricOverlay,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
     private var _cacheSizeStr = MutableStateFlow("计算中...")
     val cacheSizeStr: StateFlow<String> = _cacheSizeStr
+    private val _playbackCacheSizeStr = MutableStateFlow("…")
+    val playbackCacheSizeStr: StateFlow<String> = _playbackCacheSizeStr.asStateFlow()
 
     init {
         refreshCacheSize()
@@ -60,11 +64,14 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    suspend fun refreshPlaybackCacheUsage() {
+        _playbackCacheSizeStr.value = formatSize(exoPlayerManager.playbackCacheUsageBytes())
+    }
+
     fun clearCaches() {
         viewModelScope.launch(Dispatchers.IO) {
             // Clear media cache (ExoPlayer SimpleCache)
-            val mediaDir = java.io.File(context.cacheDir, "media_cache")
-            if (mediaDir.exists()) mediaDir.deleteRecursively()
+            exoPlayerManager.clearPlaybackCache()
             // Clear cover image cache
             val coversDir = java.io.File(context.cacheDir, "covers")
             if (coversDir.exists()) coversDir.deleteRecursively()
@@ -88,16 +95,17 @@ class SettingsViewModel @Inject constructor(
                 apply()
             }
             refreshCacheSize()
+            refreshPlaybackCacheUsage()
         }
     }
 
-    private fun computeCacheSize(): Long {
+    private suspend fun computeCacheSize(): Long {
         var total = 0L
         fun dirSize(dir: java.io.File): Long {
             if (!dir.exists()) return 0L
             return dir.walkTopDown().sumOf { if (it.isFile) it.length() else 0L }
         }
-        total += dirSize(java.io.File(context.cacheDir, "media_cache"))
+        total += exoPlayerManager.playbackCacheUsageBytes()
         total += dirSize(java.io.File(context.cacheDir, "covers"))
         return total
     }
@@ -144,6 +152,13 @@ class SettingsViewModel @Inject constructor(
         cn.guoyujie666.music.compose.ui.common.globalSourceNameType = updated.sourceNameType
         if (updated.isShowBluetoothLyric != settings.value.isShowBluetoothLyric) {
             playerController.bluetoothLyricEnabled = updated.isShowBluetoothLyric
+        }
+    }
+
+    fun updatePlaybackCacheSize(sizeMb: String) {
+        val size = sizeMb.toIntOrNull() ?: return
+        viewModelScope.launch {
+            settingsManager.updatePlaybackCacheSize(size)
         }
     }
 

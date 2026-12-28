@@ -10,6 +10,7 @@ import androidx.media3.datasource.ResolvingDataSource
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.core.player.ProbedStream
+import cn.guoyujie666.music.compose.core.player.playbackFallbackQualities
 import cn.guoyujie666.music.compose.core.player.probeAudioStream
 import cn.guoyujie666.music.compose.wear.library.toPlayableMediaItem
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
@@ -89,11 +90,19 @@ internal class WearStreamResolver @Inject constructor(
     suspend fun resolveSong(song: MusicInfo): WearResolveUrlResult {
         val quality = settingsController.uiState.value.playQuality
         if (song.isLocal) return userApiController.resolvePlayableItem(song, quality)
-        preferences.get(song.id)?.let { preferred ->
-            val result = withTimeoutOrNull(12_000L) { resolve(song, preferred, exact = true) }
-            if (result is WearResolveUrlResult.Resolved) return result
+        val preferred = preferences.get(song.id) ?: quality
+        return resolve(song, preferred, exact = false)
+    }
+
+    /** Preparation failed after obtaining a URL. Continue strictly below that tier, never
+     * reuse the failed URL or consult a higher global/per-song preference mid-track. */
+    suspend fun resolveLowerQuality(song: MusicInfo, failedQuality: Quality, failedUri: Uri): WearResolveUrlResult.Resolved? {
+        for (tier in playbackFallbackQualities(failedQuality).drop(1)) {
+            val result = resolve(song, tier, exact = true) as? WearResolveUrlResult.Resolved ?: continue
+            val uri = result.mediaItem.forWatchNetwork().localConfiguration?.uri ?: continue
+            if (uri != failedUri) return result
         }
-        return resolve(song, quality, exact = false)
+        return null
     }
 
     suspend fun probeQuality(song: MusicInfo, quality: Quality): ProbedStream? {
@@ -122,7 +131,9 @@ internal class WearStreamResolver @Inject constructor(
         val proxy = withTimeoutOrNull(8_000L) { syncController.tryProxyResolveUrl(song, quality, exact) }
         val url = proxy?.url
         // Older phones can silently fall back and cannot confirm an exact request.
-        if (proxy?.ok == true && (!exact || proxy.resolvedQuality == quality) &&
+        val permittedQuality = if (exact) proxy?.resolvedQuality == quality
+            else proxy?.resolvedQuality?.let { it in playbackFallbackQualities(quality) } ?: true
+        if (proxy?.ok == true && permittedQuality &&
             !url.isNullOrBlank() && Uri.parse(url).scheme in setOf("http", "https")
         ) {
             val actual = proxy.resolvedSong ?: song

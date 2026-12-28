@@ -15,6 +15,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     api(platform("androidx.compose:compose-bom:2026.12.00"))
     api("androidx.compose.ui:ui-graphics")
     api("androidx.compose.ui:ui")

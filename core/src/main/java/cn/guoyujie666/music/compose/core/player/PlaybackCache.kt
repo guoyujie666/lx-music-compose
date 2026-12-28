@@ -43,6 +43,11 @@ internal fun validatePlaybackCache(cache: Cache, key: String, clearIncomplete: B
     false
 }
 
+/** Non-mutating cache completeness check shared by both playback clients. */
+@OptIn(UnstableApi::class)
+fun isPlaybackCacheComplete(cache: Cache, key: String): Boolean =
+    validatePlaybackCache(cache, key, clearIncomplete = false)
+
 /** Prevents a short upstream read from being recorded as the resource's normal end by Media3. */
 @OptIn(UnstableApi::class)
 internal class LengthCheckedAudioDataSource(private val upstream: DataSource) : DataSource by upstream {

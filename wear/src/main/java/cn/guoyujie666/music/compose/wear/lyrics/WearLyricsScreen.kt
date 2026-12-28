@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -179,7 +180,9 @@ private fun WearLyricsContent(
             while (isActive) {
                 clock.longValue = anchor.positionAt(SystemClock.elapsedRealtime(), latestProvider?.invoke())
                 if (!advancing) break
-                delay(if (hasActiveWords) 34L else 100L)
+                // In word mode use the display's frame clock instead of an unsynchronised
+                // ~29 Hz timer. Only the current line's draw phase reads the changing value.
+                if (hasActiveWords) withFrameNanos { } else delay(100L)
             }
         }
     }

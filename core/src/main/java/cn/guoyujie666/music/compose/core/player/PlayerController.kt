@@ -192,6 +192,9 @@ class PlayerController @Inject constructor(
     private data class Stream(val url: String, val quality: Quality, val song: MusicInfo)
     private var activeStream: Stream? = null
     private var pendingStream: Stream? = null
+    private var initialStreamReady = false
+    private var qualityRecoveryJob: Job? = null
+    private val failedStreamUrls = mutableSetOf<String>()
     // A completion can already be queued when a pause/replay invalidates the same loaded request.
     private var playbackControlGeneration = 0L
     private var playWhenReady = false
@@ -299,6 +302,7 @@ class PlayerController @Inject constructor(
         }
         exoPlayerManager.onStreamReady = { requestId ->
             if (requestId == playbackRequestId) {
+                initialStreamReady = true
                 val song = _currentMusicInfo.value?.musicInfo
                 val change = pendingStream
                 if (change != null && song != null) {
@@ -306,9 +310,12 @@ class PlayerController @Inject constructor(
                     activeStream = change
                     _currentQuality.value = change.quality
                     qualityPrefs.edit().putString(song.id, change.quality).apply()
-                    saveCachedUrl(song.id, change.quality, change.url)
+                    saveCachedUrl(change.song.id, change.quality, change.url)
                 }
             }
+        }
+        exoPlayerManager.onStreamQualityFailure = { requestId, error ->
+            recoverLowerQuality(requestId, error)
         }
         exoPlayerManager.onPlayerError = { requestId, error ->
             if (requestId == playbackRequestId && pendingStream != null) {
@@ -322,15 +329,7 @@ class PlayerController @Inject constructor(
                     }
                 }
             } else if (requestId == playbackRequestId) {
-                _isPlaying.value = false
-                stopProgressTracking()
-                showError("播放出错: $error")
-                // There is no track left to finish; do not let error recovery start another one.
-                if (playWhenReady && sleepTimerEngine.shouldStopAtTrackEnd(requestId)) {
-                    pause()
-                } else {
-                    scheduleAutoSkip(requestId)
-                }
+                handleStreamFailure(requestId, error)
             }
         }
         exoPlayerManager.onSeekAdjusted = { requestId, position ->
@@ -686,6 +685,8 @@ class PlayerController @Inject constructor(
     private fun pausePlayback(pausePlayer: Boolean) {
         playbackControlGeneration++
         playWhenReady = false
+        qualityRecoveryJob?.cancel()
+        qualityRecoveryJob = null
         sleepTimerEngine.onPlaybackInterrupted()
         cancelAutoSkip()
         exoPlayerManager.cancelPreparingPlayback()
@@ -890,9 +891,69 @@ class PlayerController @Inject constructor(
     // === Private Helpers ===
 
     private fun resetStream() {
+        qualityRecoveryJob?.cancel()
+        qualityRecoveryJob = null
+        initialStreamReady = false
+        failedStreamUrls.clear()
         activeStream = null
         pendingStream = null
         _currentQuality.value = null
+    }
+
+    private fun handleStreamFailure(requestId: Long, error: String) {
+        if (requestId != playbackRequestId) return
+        _isPlaying.value = false
+        stopProgressTracking()
+        showError("播放出错: $error")
+        // Preserve sleep-timer and delayed-skip behavior after exhausting available streams.
+        if (playWhenReady && sleepTimerEngine.shouldStopAtTrackEnd(requestId)) pause()
+        else scheduleAutoSkip(requestId)
+    }
+
+    /** A URL can resolve successfully but still be unavailable or undecodable. Retry only
+     * during initial preparation, once per strictly lower tier, keeping the same track. */
+    private fun recoverLowerQuality(requestId: Long, error: String): Boolean {
+        val stream = activeStream ?: return false
+        val attempts = playbackFallbackQualities(stream.quality).drop(1)
+        if (requestId != playbackRequestId || initialStreamReady || pendingStream != null ||
+            stream.song.isLocal || !playWhenReady || attempts.isEmpty()) return false
+        if (qualityRecoveryJob?.isActive == true) return true
+        failedStreamUrls.add(stream.url)
+        qualityRecoveryJob = scope.launch {
+            try {
+                // A fully cached stream is independent of link expiration. Do not replace it.
+                if (exoPlayerManager.validateAudioCache(stream.url, clearIncomplete = false)) {
+                    handleStreamFailure(requestId, error)
+                    return@launch
+                }
+                if (requestId != playbackRequestId || !playWhenReady) return@launch
+                val apiId = settingsManager.getSettings().apiSource
+                cachePrefs.edit().remove(urlCacheKey(stream.song.id, stream.quality)).apply()
+                for (tier in attempts) {
+                    val url = resolveUrl(stream.song, tier, playbackSource(stream.song, apiId), apiId)
+                    currentCoroutineContext().ensureActive()
+                    if (requestId != playbackRequestId || !playWhenReady) return@launch
+                    if (url.isEmpty() || url in failedStreamUrls) continue
+                    saveCachedUrl(stream.song.id, tier, url)
+                    activeStream = Stream(url, tier, stream.song)
+                    _currentQuality.value = tier
+                    val position = _progress.value.nowPlayTime
+                    publishSeek(position)
+                    // Clear the resolver before loading so a second preparation failure
+                    // can continue below this tier, never restart the full ladder.
+                    qualityRecoveryJob = null
+                    loadReplacement(url, position)
+                    startProgressTracking()
+                    return@launch
+                }
+                handleStreamFailure(requestId, error)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (requestId == playbackRequestId && playWhenReady) handleStreamFailure(requestId, error)
+            }
+        }
+        return true
     }
 
     private fun playbackSource(song: MusicInfo, apiId: String): MusicSource? =
@@ -914,13 +975,19 @@ class PlayerController @Inject constructor(
         }
         suspend fun request(provider: MusicSource?): String {
             if (provider == null) return ""
-            if (probing && provider is UserApiSource) {
+            if (provider is UserApiSource) {
                 val supported = provider.apiInfo.sources?.get(song.source)?.qualitys
                 if (!supported.isNullOrEmpty() && quality !in supported) return ""
             }
-            val url = provider.getMusicUrl(song, quality).getOrNull().orEmpty()
+            val url = try {
+                provider.getMusicUrl(song, quality).getOrNull().orEmpty()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ""
+            }
             currentCoroutineContext().ensureActive()
-            return url
+            return url.takeIf { song.isLocal || it.startsWith("https://") || it.startsWith("http://") }.orEmpty()
         }
         var url = request(source)
         if (url.isEmpty() && source != null && !apiId.startsWith("user_api_")) {
@@ -932,7 +999,7 @@ class PlayerController @Inject constructor(
 
     suspend fun probeQuality(song: MusicInfo, quality: Quality): ProbedStream? {
         val stream = activeStream ?: return null
-        if (song.isLocal || _currentMusicInfo.value?.musicInfo != song || quality !in playbackQualityOptions) return null
+        if (qualityRecoveryJob?.isActive == true || song.isLocal || _currentMusicInfo.value?.musicInfo != song || quality !in playbackQualityOptions) return null
         val url = if (quality == stream.quality) stream.url else {
             val apiId = settingsManager.getSettings().apiSource
             val target = stream.song
@@ -949,7 +1016,7 @@ class PlayerController @Inject constructor(
     @MainThread
     fun selectQuality(song: MusicInfo, quality: Quality, url: String?): Boolean {
         val stream = activeStream ?: return false
-        if (_currentMusicInfo.value?.musicInfo != song || song.isLocal || pendingStream != null ||
+        if (_currentMusicInfo.value?.musicInfo != song || song.isLocal || pendingStream != null || qualityRecoveryJob?.isActive == true ||
             exoPlayerManager.currentRequestId != playbackRequestId || quality !in playbackQualityOptions
         ) return false
         if (quality == stream.quality) {
@@ -1056,19 +1123,25 @@ class PlayerController @Inject constructor(
                 val preferred = qualityPrefs.getString(musicInfo.id, null)
                     ?.takeIf { !musicInfo.isLocal && it in playbackQualityOptions }
                 var quality = preferred ?: s.playQuality
-                var url = resolveUrl(musicInfo, quality, selectedSource, apiSourceId)
-                if (url.isEmpty() && quality != s.playQuality) {
-                    quality = s.playQuality
-                    url = resolveUrl(musicInfo, quality, selectedSource, apiSourceId)
+                val attempts = if (musicInfo.isLocal) listOf(quality) else playbackFallbackQualities(quality)
+                var url = ""
+                for (tier in attempts) {
+                    currentCoroutineContext().ensureActive()
+                    quality = tier
+                    url = resolveUrl(musicInfo, tier, selectedSource, apiSourceId)
+                    if (url.isNotEmpty()) break
                 }
                 currentCoroutineContext().ensureActive()
-                val alternate = if (url.isEmpty()) tryToggleSource(musicInfo, quality, selectedSource?.sourceId) else null
-                if (alternate != null) url = alternate.url
+                val alternate = if (url.isEmpty() && !musicInfo.isLocal)
+                    tryToggleSource(musicInfo, attempts, musicInfo.source, apiSourceId) else null
+                if (alternate != null) {
+                    url = alternate.url
+                    quality = alternate.quality
+                }
                 currentCoroutineContext().ensureActive()
                 if (requestId != playbackRequestId) return@launch
                 if (url.isNotEmpty()) {
-                    if (alternate != null) exoPlayerManager.validateAudioCache(url)
-                    saveCachedUrl(musicInfo.id, quality, url)
+                    saveCachedUrl(alternate?.candidate?.id ?: musicInfo.id, quality, url)
                     val artworkBytes = cachedCover?.await() ?: preparedBytes
                     if (requestId != playbackRequestId) return@launch
                     val startPosition = pendingSeek?.takeIf { it.matches(musicInfo) }?.positionMs ?: 0L
@@ -1341,16 +1414,17 @@ class PlayerController @Inject constructor(
      * Ported from RN's getOnlineOtherSourceMusicUrl + getOtherSource + findMusic.
      */
     /** Result of auto source toggle: URL found and the candidate song info (for lyrics). */
-    private data class ToggleResult(val url: String, val candidate: MusicInfo)
+    private data class ToggleResult(val url: String, val candidate: MusicInfo, val quality: Quality)
 
     private suspend fun tryToggleSource(
         musicInfo: MusicInfo,
-        quality: String,
-        excludeSource: String?
+        qualities: List<Quality>,
+        excludeSource: String?,
+        apiId: String,
     ): ToggleResult? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         var result: ToggleResult? = null
         val keyword = "${musicInfo.name} ${musicInfo.singer}".trim()
-        android.util.Log.i("PlayerController", "toggle source start, keyword=$keyword, exclude=$excludeSource, quality=$quality")
+        android.util.Log.i("PlayerController", "toggle source start, keyword=$keyword, exclude=$excludeSource, qualities=$qualities")
         // Search all enabled sources (except the current one)
         val candidates = aggregateSearch.allSources
             .filter { it.isEnabled && it.sourceId != excludeSource }
@@ -1391,25 +1465,17 @@ class PlayerController @Inject constructor(
 
             android.util.Log.i("PlayerController", "toggle source scored candidates: ${scored.map { "${it.name}@${it.source}(${it.interval})" }.take(5)}")
 
-            // Use user API source for URL fetching (built-in sources return "Custom source required")
-            val userApiSource = sourceRegistry.getAllSources().firstOrNull { it is UserApiSource }
-            for (candidate in scored) {
-                android.util.Log.i("PlayerController", "try toggle to: ${candidate.source}, ${candidate.name}, ${candidate.singer}, ${candidate.interval}")
-                val url = if (userApiSource != null) {
-                    runCatching {
-                        userApiSource.getMusicUrl(candidate, quality).getOrNull()
-                    }.getOrNull() ?: ""
-                } else {
-                    // Fallback: try the built-in source (will fail without user API)
-                    val src = aggregateSearch.getSource(candidate.source) ?: continue
-                    runCatching { src.getMusicUrl(candidate, quality).getOrNull() }.getOrNull() ?: ""
-                }
-                if (url.isNotEmpty()) {
-                    android.util.Log.i("PlayerController", "toggle source success: ${candidate.source}")
-                    result = ToggleResult(url, candidate)
-                    break
-                } else {
-                    android.util.Log.w("PlayerController", "toggle source failed for: ${candidate.source}")
+            // Try the best permitted tier before moving down the ladder; use the same
+            // source selection/capability checks and per-tier cache lookup as the primary.
+            qualityLoop@ for (quality in qualities) {
+                for (candidate in scored) {
+                    currentCoroutineContext().ensureActive()
+                    val url = resolveUrl(candidate, quality, playbackSource(candidate, apiId), apiId)
+                    if (url.isNotEmpty()) {
+                        android.util.Log.i("PlayerController", "toggle source success: ${candidate.source}, $quality")
+                        result = ToggleResult(url, candidate, quality)
+                        break@qualityLoop
+                    }
                 }
             }
             if (result == null) {

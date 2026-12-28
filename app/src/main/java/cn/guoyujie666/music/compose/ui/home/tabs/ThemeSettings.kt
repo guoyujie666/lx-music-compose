@@ -121,6 +121,8 @@ internal fun ThemeSettings(viewModel: SettingsViewModel) {
     )
     val coverLabel = t("theme_cover_colors")
     val coverDescription = t("theme_cover_colors_desc")
+    val meshLabel = t("theme_player_mesh_gradient")
+    val meshDescription = t("theme_player_mesh_gradient_desc")
     val backgroundLabel = t("theme_dynamic_background")
     val backgroundDescription = t("theme_dynamic_background_desc")
     val dynamicColorsLabel = t("theme_dynamic_cover_colors")
@@ -142,6 +144,9 @@ internal fun ThemeSettings(viewModel: SettingsViewModel) {
                 onSelect = viewModel::updatePlayerCoverAnimation)
             toggle(coverLabel, coverDescription, themeColors.coverColorsEnabled) { enabled ->
                 viewModel.updateThemeColors { copy(coverColorsEnabled = enabled) }
+            }
+            toggle(meshLabel, meshDescription, themeColors.playerMeshGradientEnabled) { enabled ->
+                viewModel.updateThemeColors { copy(playerMeshGradientEnabled = enabled) }
             }
             toggle(backgroundLabel, backgroundDescription, themeColors.dynamicBackground) { enabled ->
                 viewModel.updateThemeColors { copy(dynamicBackground = enabled) }

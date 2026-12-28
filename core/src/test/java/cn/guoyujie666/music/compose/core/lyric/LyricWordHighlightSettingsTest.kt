@@ -15,7 +15,7 @@ class LyricWordHighlightSettingsTest {
     private val json = Json { encodeDefaults = true }
 
     @Test
-    fun legacyEmptySettingsJson_keepsFadeDefault() {
+    fun emptySettingsJson_keepsFadeDefault() {
         val restored = json.decodeFromString(AppSetting.serializer(), "{}")
 
         assertEquals(LyricWordHighlightStyles.FADE, restored.wordHighlightStyle)
@@ -40,6 +40,11 @@ class LyricWordHighlightSettingsTest {
         )
 
         assertEquals(LyricWordHighlightStyles.SWEEP, restored.wordHighlightStyle)
+    }
+
+    @Test
+    fun experimentalFeatheredStyle_normalizesToSweep() {
+        assertEquals(LyricWordHighlightStyles.SWEEP, LyricWordHighlightStyles.normalize("feathered_sweep"))
     }
 
     @Test

@@ -10,18 +10,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.core.lyric.LyricHighlightTiming
 import cn.guoyujie666.music.compose.core.lyric.LyricLine
 import cn.guoyujie666.music.compose.core.lyric.LyricWord
@@ -70,12 +75,13 @@ internal fun WordLyricLine(
         style = LocalTextStyle.current.copy(shadow = Shadow.None),
         textAlign = textAlign,
         onTextLayout = { textLayout = it },
-        modifier = Modifier.fillMaxWidth().drawWithCache {
+        modifier = Modifier.fillMaxWidth().graphicsLayer().drawWithCache {
             // Layout/selection paths are rebuilt only when text, font or width
             // changes. Neither the clock nor its value is read in this block.
             val layout = textLayout
             val highlights = layout?.let { prepareHighlights(it, words) }.orEmpty()
-            val completedMask = Path()
+            val completed = CompletedHighlightMask(highlights)
+            val featherPx = minOf(10.dp.toPx(), fontSize.toPx() * 0.5f)
             onDrawWithContent {
                 if (layout == null || highlights.isEmpty()) {
                     drawContent()
@@ -83,63 +89,106 @@ internal fun WordLyricLine(
                 }
                 val elapsed = currentTime() - line.timeMs
                 drawContent()
-                drawHighlights(highlights, completedMask, elapsed, highlightStyle) { alpha ->
-                    drawText(layout, color = activeColor.copy(alpha = activeColor.alpha * alpha), shadow = Shadow.None)
-                }
+                drawHighlights(layout, highlights, completed, elapsed, highlightStyle, activeColor, featherPx)
             }
         }
     )
 }
 
-private inline fun DrawScope.drawHighlights(
+/** The completed selection path changes only as words finish (or after a seek). */
+private class CompletedHighlightMask(private val words: List<HighlightWord>) {
+    private val complete = BooleanArray(words.size)
+    val path = Path()
+
+    fun update(elapsed: Long, sweep: Boolean) {
+        var changed = false
+        for (i in words.indices) {
+            val word = words[i]
+            val isComplete = if (sweep) {
+                LyricHighlightTiming.fractionAt(elapsed, word.startTime, word.duration) >= 1f
+            } else {
+                LyricHighlightTiming.fadeFractionAt(elapsed, word.startTime, word.duration) >= 1f
+            }
+            if (complete[i] != isComplete) {
+                complete[i] = isComplete
+                changed = true
+            }
+        }
+        if (changed) {
+            path.reset()
+            for (i in words.indices) if (complete[i]) path.addPath(words[i].path)
+        }
+    }
+
+    fun contains(index: Int): Boolean = complete[index]
+}
+
+private fun DrawScope.drawHighlights(
+    layout: TextLayoutResult,
     highlights: List<HighlightWord>,
-    completedMask: Path,
+    completed: CompletedHighlightMask,
     elapsed: Long,
     highlightStyle: String,
-    draw: DrawScope.(Float) -> Unit,
+    activeColor: Color,
+    featherPx: Float,
 ) {
     val sweep = highlightStyle == LyricWordHighlightStyles.SWEEP
-    completedMask.reset()
-    for (word in highlights) {
+    completed.update(elapsed, sweep)
+    if (!completed.path.isEmpty) clipPath(completed.path) {
+        drawText(layout, color = activeColor, shadow = Shadow.None)
+    }
+    for (i in highlights.indices) {
+        if (completed.contains(i)) continue
+        val word = highlights[i]
         val fraction = if (sweep) {
             LyricHighlightTiming.fractionAt(elapsed, word.startTime, word.duration)
         } else {
             LyricHighlightTiming.fadeFractionAt(elapsed, word.startTime, word.duration)
         }
-        when {
-            fraction >= 1f -> completedMask.addPath(word.path)
-            fraction <= 0f -> Unit
-            sweep -> {
-                // Consume wrapped fragments in reading order before revealing the next row.
-                var remainingWidth = word.width * fraction
-                for (fragment in word.fragments) {
-                    val bounds = fragment.bounds
-                    if (remainingWidth >= bounds.width) {
-                        completedMask.addPath(fragment.path)
-                        remainingWidth -= bounds.width
-                    } else {
-                        if (remainingWidth > 0f) {
-                            clipPath(fragment.path) {
-                                clipRect(bounds.left, bounds.top, bounds.left + remainingWidth, bounds.bottom) {
-                                    draw(1f)
-                                }
-                            }
+        if (fraction <= 0f) continue
+        if (!sweep) {
+            clipPath(word.path) {
+                drawText(layout, color = activeColor.copy(alpha = activeColor.alpha * fraction), shadow = Shadow.None)
+            }
+            continue
+        }
+        // Consume wrapped fragments in logical order. Fade only the advancing edge,
+        // compositing the adaptive active color over the already-drawn dim glyphs.
+        var remainingWidth = word.width * fraction
+        for (fragment in word.fragments) {
+            if (remainingWidth <= 0f) break
+            val bounds = fragment.bounds
+            val consumed = minOf(remainingWidth, bounds.width)
+            val start = if (fragment.rtl) bounds.right else bounds.left
+            val direction = if (fragment.rtl) -1f else 1f
+            val edge = start + consumed * direction
+            clipPath(fragment.path) {
+                if (consumed >= bounds.width) {
+                    drawText(layout, color = activeColor, shadow = Shadow.None)
+                } else {
+                    // Shrink the feather at fragment boundaries so the final frame
+                    // converges to solid color instead of snapping when a word ends.
+                    val feather = minOf(featherPx, consumed, bounds.width - consumed)
+                    clipRect(minOf(start, edge), bounds.top, maxOf(start, edge), bounds.bottom) {
+                        if (feather > 0.01f) {
+                            val brush = Brush.linearGradient(
+                                colors = listOf(activeColor, activeColor.copy(alpha = 0f)),
+                                start = Offset(edge - feather * direction, 0f),
+                                end = Offset(edge, 0f),
+                            )
+                            drawText(layout, brush = brush, shadow = Shadow.None)
+                        } else {
+                            drawText(layout, color = activeColor, shadow = Shadow.None)
                         }
-                        break
                     }
                 }
             }
-            else -> {
-                clipPath(word.path) {
-                    draw(fraction)
-                }
-            }
+            remainingWidth -= consumed
         }
     }
-    if (!completedMask.isEmpty) clipPath(completedMask) { draw(1f) }
 }
 
-private data class HighlightFragment(val path: Path, val bounds: Rect)
+private data class HighlightFragment(val path: Path, val bounds: Rect, val rtl: Boolean)
 
 private data class HighlightWord(
     val startTime: Long,
@@ -167,7 +216,7 @@ private fun prepareHighlights(layout: TextLayoutResult, words: List<LyricWord>):
                     val path = layout.getPathForRange(fragmentStart, fragmentEnd)
                     val bounds = path.getBounds()
                     if (bounds.width > 0f && bounds.height > 0f) {
-                        add(HighlightFragment(path, bounds))
+                        add(HighlightFragment(path, bounds, layout.getBidiRunDirection(fragmentStart) == ResolvedTextDirection.Rtl))
                     }
                 }
             }

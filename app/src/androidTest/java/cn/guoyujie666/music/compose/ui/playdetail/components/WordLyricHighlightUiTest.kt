@@ -34,6 +34,44 @@ class WordLyricHighlightUiTest {
 
     @Test fun sweepHighlightAdvancesAcrossTheFirstWordOnly() = checkHighlight(LyricWordHighlightStyles.SWEEP, 550L)
 
+    @Test fun sweepHasAColorTransitionAtTheMovingEdgeAndKeepsSungText() {
+        val time = mutableLongStateOf(550L)
+        val words = listOf(LyricWord("MMMMMM", 100L, 900L), LyricWord(" X", 2000L, 600L))
+        val line = LyricLine(0L, words.joinToString("") { it.text }, words = words)
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.width(284.dp).background(Color.Black).testTag("sweep").padding(12.dp)) {
+                    WordLyricLine(line, { time.longValue }, true, false, LyricWordHighlightStyles.SWEEP,
+                        22.sp, FontWeight.Bold, Color.Gray, Color.Green, TextAlign.Left)
+                }
+            }
+        }
+        fun pixels() = compose.onNodeWithTag("sweep").captureToImage().toPixelMap()
+        val partial = pixels()
+        compose.runOnIdle { time.longValue = 1100L }
+        val complete = pixels()
+        var intermediatePixels = 0
+        var unchangedHighlightPixels = 0
+        var futurePixels = 0
+        for (y in 0 until complete.height) for (x in 0 until complete.width) {
+            val full = complete[x, y].green - complete[x, y].red
+            val now = partial[x, y].green - partial[x, y].red
+            // Compare the same fully covered glyph pixels, avoiding anti-aliasing
+            // of glyph outlines being mistaken for the moving color transition.
+            if (full > 0.85f && now > 0.04f && full - now > 0.08f) intermediatePixels++
+            if (full > 0.85f && kotlin.math.abs(full - now) < 0.02f) unchangedHighlightPixels++
+            if (full > 0.85f && now < 0.02f) futurePixels++
+        }
+        assertTrue("Expected a gradual color change near the sweep edge", intermediatePixels > 0)
+        assertTrue("Fully sung text must stay bright", unchangedHighlightPixels > 0)
+        assertTrue("Future text must remain dim", futurePixels > 0)
+        compose.runOnIdle { time.longValue = 550L }
+        val repeated = pixels()
+        for (y in 0 until partial.height) for (x in 0 until partial.width) {
+            assertEquals(partial[x, y], repeated[x, y])
+        }
+    }
+
     private fun checkHighlight(style: String, partialTime: Long) {
         val time = mutableLongStateOf(0L)
         val words = listOf(LyricWord("MMMM ", 100L, 900L), LyricWord("MMMM", 2000L, 600L))
@@ -73,7 +111,7 @@ class WordLyricHighlightUiTest {
         val bothComplete = highlight(2700L)
         assertEquals(0f, before.first, 0f)
         assertTrue(partial.first > 0f && partial.first < firstComplete.first)
-        if (style == LyricWordHighlightStyles.SWEEP) assertTrue(partial.second < firstComplete.second)
+        if (style != LyricWordHighlightStyles.FADE) assertTrue(partial.second < firstComplete.second)
         assertTrue(firstComplete.second < bothComplete.second)
         assertEquals(partial, highlight(partialTime))
     }

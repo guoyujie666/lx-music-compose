@@ -68,9 +68,9 @@ internal class WearLyricsController @Inject constructor(
     private val prefs = context.getSharedPreferences("wear_lyrics", Context.MODE_PRIVATE)
     private val _uiState = MutableStateFlow(WearLyricsUiState(settings = WearLyricsSettings(
         wordHighlight = prefs.getBoolean("wordHighlight", false),
-        highlightStyle = if (prefs.getString("style", null) == LyricWordHighlightStyles.SWEEP) {
-            LyricWordHighlightStyles.SWEEP
-        } else LyricWordHighlightStyles.FADE,
+        highlightStyle = LyricWordHighlightStyles.normalize(
+            prefs.getString("style", null) ?: LyricWordHighlightStyles.FADE,
+        ),
         focusBlur = prefs.getBoolean("focusBlur", true),
         showTranslation = prefs.getBoolean("translation", true),
         showRomaji = prefs.getBoolean("romaji", false),

@@ -84,6 +84,12 @@ internal class WearSettingsController @Inject constructor(
                 }
             }
         }
+        scope.launch {
+            cacheManager.cacheLimitFlow.collect { limit ->
+                val usage = cacheManager.currentUsageBytes()
+                _uiState.update { it.copy(cacheLimitMb = limit, cacheUsageBytes = usage) }
+            }
+        }
         refreshCacheUsage()
     }
 
@@ -158,10 +164,7 @@ internal class WearSettingsController @Inject constructor(
     }
 
     fun setCacheLimitMb(limitMb: Int) {
-        cacheManager.setCacheLimitMb(limitMb)
-        _uiState.update { it.copy(cacheLimitMb = cacheManager.cacheLimitMb()) }
-        updateCoreSetting { it.copy(cacheSize = limitMb.toString()) }
-        refreshCacheUsage()
+        scope.launch { cacheManager.setCacheLimitMb(limitMb) }
     }
 
     fun clearPlaybackCache() {

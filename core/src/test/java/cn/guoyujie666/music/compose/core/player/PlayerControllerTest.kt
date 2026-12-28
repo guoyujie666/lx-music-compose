@@ -79,6 +79,7 @@ class PlayerControllerTest {
     private var completion: ((Long) -> Unit)? = null
     private var playbackPaused: ((Long) -> Unit)? = null
     private var playerError: ((Long, String) -> Unit)? = null
+    private var qualityFailure: ((Long, String) -> Boolean)? = null
     private var durationReady: ((Long, Long) -> Unit)? = null
 
     private val a = song("A", interval = "03:00")
@@ -143,6 +144,7 @@ class PlayerControllerTest {
         every { manager.onSeekAdjusted = any() } answers { seekAdjusted = firstArg() }
         every { manager.onPlaybackPaused = any() } answers { playbackPaused = firstArg() }
         every { manager.onPlayerError = any() } answers { playerError = firstArg() }
+        every { manager.onStreamQualityFailure = any() } answers { qualityFailure = firstArg() }
         every { manager.onDurationReady = any() } answers { durationReady = firstArg() }
         every { manager.resetPlayback(any()) } answers {
             loadedRequestId = null
@@ -240,6 +242,80 @@ class PlayerControllerTest {
         assertEquals("flac", qualities[a.id])
         assertNull(cachedState["@url__${a.id}_flac"])
         assertEquals(loads.single().url, cachedState["@url__${a.id}_320k"])
+    }
+
+    @Test
+    fun configuredQualityFallsThroughInDescendingOrderWithoutPollutingHigherTierCache() = regression {
+        val tried = mutableListOf<String>()
+        coEvery { source.getMusicUrl(a, any()) } answers {
+            val tier = secondArg<String>()
+            tried += tier
+            if (tier == "192k") Result.success("https://audio.test/A/192k")
+            else Result.failure(IllegalStateException("unavailable"))
+        }
+        createController(AppSetting(playQuality = "flac24bit"))
+        controller.playInList("main", listOf(a), 0)
+        runCurrent()
+        assertEquals(listOf("flac24bit", "flac", "320k", "192k"), tried)
+        assertEquals("192k", controller.currentQuality.value)
+        assertEquals("https://audio.test/A/192k", cachedState["@url__${a.id}_192k"])
+        assertNull(cachedState["@url__${a.id}_flac24bit"])
+        assertNull(cachedState["@url__${a.id}_flac"])
+        assertNull(cachedState["@url__${a.id}_320k"])
+        assertNull(qualities[a.id])
+    }
+
+    @Test
+    fun lowerTierCachedUrlDoesNotOverrideConfiguredQuality() = regression {
+        cachedState["@url__${a.id}_128k"] = "https://audio.test/old-low"
+        coEvery { source.getMusicUrl(a, "320k") } returns Result.success("https://audio.test/new-high")
+        createController(AppSetting(playQuality = "320k"))
+        controller.playInList("main", listOf(a), 0)
+        runCurrent()
+        assertEquals("https://audio.test/new-high", loads.single().url)
+        assertEquals("320k", controller.currentQuality.value)
+    }
+
+    @Test
+    fun initiallyUnplayableUrlFallsBackInTheSameTrackUntilReady() = regression {
+        coEvery { source.getMusicUrl(a, any()) } answers {
+            Result.success("https://audio.test/A/${secondArg<String>()}")
+        }
+        coEvery { manager.validateAudioCache(any(), any()) } returns false
+        createController(AppSetting(playQuality = "flac"))
+        controller.playInList("main", listOf(a, b), 0)
+        runCurrent()
+        val request = loads.single().requestId
+        controller.seekTo(3_500L)
+        assertTrue(qualityFailure!!.invoke(request, "HTTP 403"))
+        runCurrent()
+        assertEquals("320k", controller.currentQuality.value)
+        assertEquals(request, loads.last().requestId)
+        assertEquals(3_500L, loads.last().startPositionMs)
+        assertNull(cachedState["@url__${a.id}_flac"])
+        assertTrue(qualityFailure!!.invoke(request, "unsupported decoder"))
+        runCurrent()
+        assertEquals("192k", controller.currentQuality.value)
+        assertEquals(listOf("https://audio.test/A/flac", "https://audio.test/A/320k", "https://audio.test/A/192k"), loads.map { it.url })
+        assertNull(qualities[a.id])
+        assertCurrent(a)
+        streamReady!!.invoke(request)
+        assertFalse(qualityFailure!!.invoke(request, "HTTP 404"))
+    }
+
+    @Test
+    fun completeCacheAndUserPauseDoNotTriggerAutomaticLowerQualityPlayback() = regression {
+        coEvery { manager.validateAudioCache(any(), any()) } returns true
+        createController(AppSetting(playQuality = "flac"))
+        controller.playInList("main", listOf(a), 0)
+        runCurrent()
+        val request = loads.single().requestId
+        assertTrue(qualityFailure!!.invoke(request, "unsupported decoder"))
+        runCurrent()
+        assertEquals(1, loads.size)
+        assertEquals("flac", controller.currentQuality.value)
+        controller.pause()
+        assertFalse(qualityFailure!!.invoke(request, "HTTP 404"))
     }
 
     @Test

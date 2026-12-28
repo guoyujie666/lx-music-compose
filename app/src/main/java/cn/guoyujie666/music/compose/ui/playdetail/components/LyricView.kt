@@ -135,7 +135,9 @@ fun LyricView(
     val focusIndex = if (previewVisible) previewFocusIndex ?: activeLineIndex else activeLineIndex
     val hasActiveWords = showWordHighlight && !lyrics.getOrNull(activeLineIndex)?.words.isNullOrEmpty()
     LaunchedEffect(clock, currentTime, isPlaying, isVisible, previewVisible, scrubbing) {
-        if (!previewVisible && !scrubbing) clock.longValue = latestPositionProvider.value?.invoke() ?: currentTime
+        if (!previewVisible && !scrubbing && (!isPlaying || !isVisible || latestPositionProvider.value == null)) {
+            clock.longValue = latestPositionProvider.value?.invoke() ?: currentTime
+        }
     }
     LaunchedEffect(clock, lifecycleOwner, isPlaying, isVisible, previewVisible, hasActiveWords, scrubbing) {
         if (!scrubbing && isPlaying && isVisible && !previewVisible && lyrics.isNotEmpty()) {
@@ -233,11 +235,11 @@ fun LyricView(
                 // In line mode, highlight with the main lyric line.
                 val lastWord = line.words?.lastOrNull()
                 val lastWordEnd = lastWord?.let { line.timeMs + it.startTime + it.duration } ?: Long.MAX_VALUE
-                val translationHighlighted by remember(line, highlighted, isSung, showWordHighlight, lyricTime) {
+                val translationHighlighted by remember(line, highlighted, isSung, isPlaybackLine, showWordHighlight, showTranslation, lyricTime) {
                     derivedStateOf {
                         when {
                             isSung -> true
-                            showWordHighlight && lastWord != null -> lyricTime() >= lastWordEnd - 500
+                            showWordHighlight && lastWord != null -> isPlaybackLine && showTranslation && lyricTime() >= lastWordEnd - 500
                             else -> highlighted
                         }
                     }

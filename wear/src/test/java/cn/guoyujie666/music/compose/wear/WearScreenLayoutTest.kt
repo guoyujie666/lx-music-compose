@@ -135,7 +135,7 @@ class WearScreenLayoutTest {
     fun screenTypeDefaultsToAutoAndSurvivesRecreation() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = SettingsManager(context)
-        val cache = WearPlaybackCacheManager(context)
+        val cache = WearPlaybackCacheManager(context, settings)
         fun controller() = WearSettingsController(context, settings, cache)
         val initial = controller()
         assertEquals(WearScreenType.Auto, initial.uiState.value.screenType)
@@ -189,7 +189,7 @@ class WearScreenLayoutTest {
     fun sharedCoverIsIndependentFromTintAndRestoresWithoutReloadingTheTrack() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = SettingsManager(context)
-        val controller = WearSettingsController(context, settings, WearPlaybackCacheManager(context))
+        val controller = WearSettingsController(context, settings, WearPlaybackCacheManager(context, settings))
         val share = mutableStateOf(false)
         val enabled = mutableStateOf(false)
         val cover = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {

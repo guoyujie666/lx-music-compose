@@ -27,6 +27,8 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.core.player.SleepTimerState
+import cn.guoyujie666.music.compose.core.player.isPlaybackQualityFailure
+import cn.guoyujie666.music.compose.core.player.playbackFallbackQualities
 import cn.guoyujie666.music.compose.wear.download.WearPlaybackCacheManager
 import cn.guoyujie666.music.compose.wear.download.wearDownloadQualityOptions
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
@@ -46,6 +48,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
+import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(UnstableApi::class)
 @AndroidEntryPoint
@@ -73,6 +76,8 @@ class WearPlaybackService : MediaSessionService() {
     private var audioOffloadEnabled: Boolean = false
     private var trackToken: Long = 1L
     private val failedIndices = mutableSetOf<Int>()
+    private var readyTrackToken: Long? = null
+    private var qualityRecoveryJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -126,6 +131,8 @@ class WearPlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val previousToken = trackToken
                 trackToken++
+                qualityRecoveryJob?.cancel()
+                qualityRecoveryJob = null
                 qualityChange = qualityChange?.takeIf {
                     mediaItem?.mediaId == it.original.mediaId && mediaItem.streamQuality == it.quality
                 }
@@ -154,6 +161,7 @@ class WearPlaybackService : MediaSessionService() {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState != Player.STATE_READY) return
+                readyTrackToken = trackToken
                 val change = qualityChange ?: return
                 val item = player.currentMediaItem ?: return
                 if (item.mediaId == change.original.mediaId && item.streamQuality == change.quality) {
@@ -176,22 +184,8 @@ class WearPlaybackService : MediaSessionService() {
                     }
                     return
                 }
-                failedIndices.add(player.currentMediaItemIndex)
-                val next = player.nextMediaItemIndex
-                if (!player.playWhenReady || !settingsController.isAutoSkipFailedEnabled() ||
-                    next !in 0 until player.mediaItemCount || next in failedIndices
-                ) {
-                    player.pause()
-                    return
-                }
-                // Do not restart a failed single-track loop or undo a user's pause.
-                val token = trackToken
-                serviceScope.launch {
-                    yield()
-                    if (token != trackToken || !player.playWhenReady || player.playerError == null) return@launch
-                    player.seekToDefaultPosition(next)
-                    player.prepare()
-                }
+                if (isPlaybackQualityFailure(error) && recoverLowerQuality()) return
+                skipFailedPlayback()
             }
 
             override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
@@ -313,9 +307,65 @@ class WearPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun recoverLowerQuality(): Boolean {
+        val item = player.currentMediaItem ?: return false
+        val song = item.onlineSong() ?: return false
+        val quality = item.streamQuality ?: songQualities.resolvedQuality(item.mediaId) ?: return false
+        val uri = songQualities.streamUri(item.mediaId, quality)
+            ?: item.localConfiguration?.uri?.takeIf { it.scheme in setOf("http", "https") }
+            ?: return false
+        if (readyTrackToken == trackToken || !player.playWhenReady ||
+            playbackFallbackQualities(quality).size <= 1) return false
+        if (qualityRecoveryJob?.isActive == true) return true
+        val token = trackToken
+        val index = player.currentMediaItemIndex
+        val position = player.currentPosition
+        qualityRecoveryJob = serviceScope.launch {
+            yield()
+            try {
+                val replacement = if (cacheManager.isFullyCached(uri.toString())) null else
+                    withTimeoutOrNull(45_000L) { streams.resolveLowerQuality(song, quality, uri) }
+                if (token != trackToken || !player.playWhenReady || player.playerError == null ||
+                    index != player.currentMediaItemIndex) return@launch
+                if (replacement == null) {
+                    skipFailedPlayback()
+                    return@launch
+                }
+                qualityRecoveryJob = null
+                // This is automatic recovery, not a user selection: do not write the
+                // per-song quality preference. Keep queue identity and playback position.
+                player.replaceCurrentStream(replacement.queueItemFor(song).forWatchNetwork(), position)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (token == trackToken && player.playWhenReady && player.playerError != null) skipFailedPlayback()
+            }
+        }
+        return true
+    }
+
+    private fun skipFailedPlayback() {
+        failedIndices.add(player.currentMediaItemIndex)
+        val next = player.nextMediaItemIndex
+        if (!player.playWhenReady || !settingsController.isAutoSkipFailedEnabled() ||
+            next !in 0 until player.mediaItemCount || next in failedIndices
+        ) {
+            player.pause()
+            return
+        }
+        // Do not restart a failed single-track loop or undo a user's pause.
+        val token = trackToken
+        serviceScope.launch {
+            yield()
+            if (token != trackToken || !player.playWhenReady || player.playerError == null) return@launch
+            player.seekToDefaultPosition(next)
+            player.prepare()
+        }
+    }
+
     private fun changeQuality(args: Bundle) {
         val item = player.currentMediaItem ?: return
-        if (item.mediaId != args.getString(ARG_MEDIA_ID) || item.onlineSong() == null || qualityChange != null) return
+        if (item.mediaId != args.getString(ARG_MEDIA_ID) || item.onlineSong() == null || qualityChange != null || qualityRecoveryJob?.isActive == true) return
         val quality = args.getString(ARG_QUALITY)?.takeIf { it in wearDownloadQualityOptions } ?: return
         if (quality == (item.streamQuality ?: songQualities.resolvedQuality(item.mediaId))) {
             songQualities.save(item.mediaId, quality)

@@ -3,7 +3,7 @@ package cn.guoyujie666.music.compose.wearsync
 import android.content.Context
 import android.os.Build
 import androidx.lifecycle.ViewModel
-import cn.guoyujie666.music.compose.core.model.KnownQualities
+import cn.guoyujie666.music.compose.core.player.playbackFallbackQualities
 import cn.guoyujie666.music.compose.core.model.ListIds
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
@@ -19,6 +19,7 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.roundToInt
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -288,12 +289,19 @@ class PhoneWearSyncManager @Inject constructor(
         // Strictly resolve exclusively via user-imported custom JS source bridge (no built-in sources).
         val bridge = sourceRegistry.getAllSources().filterIsInstance<UserApiSourceBridge>().firstOrNull()
             ?: return ProxyUrlResponse(ok = false, reason = "Phone has no active custom JS source")
+        val supported = bridge.apiInfo.sources?.get(request.song.source)?.qualitys
         val candidates = if (request.exactQuality) {
-            val supported = bridge.apiInfo.sources?.get(request.song.source)?.qualitys
             listOf(request.quality).filter { supported.isNullOrEmpty() || it in supported }
-        } else listOf(request.quality, KnownQualities._128K, KnownQualities._320K).distinct()
+        } else playbackFallbackQualities(request.quality, supported)
         for (q in candidates) {
-            val url = runCatching { bridge.getMusicUrl(request.song, q).getOrNull() }.getOrNull()
+            val url = try {
+                bridge.getMusicUrl(request.song, q).getOrNull()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
                 _uiState.update { it.copy(lastEvent = "已为手表代理解析：${request.song.name}") }
                 return ProxyUrlResponse(ok = true, url = url, resolvedSong = request.song, resolvedQuality = q)

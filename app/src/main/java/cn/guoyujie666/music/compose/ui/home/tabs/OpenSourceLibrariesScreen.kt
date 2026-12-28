@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.R
 import cn.guoyujie666.music.compose.ui.common.AppBarBackButton
 import cn.guoyujie666.music.compose.ui.common.appBarSurfaceColors
+import cn.guoyujie666.music.compose.ui.common.withoutBottom
 import cn.guoyujie666.music.compose.ui.playdetail.components.pageSurfaceColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -100,10 +102,10 @@ internal fun OpenSourceLibrariesScreen(onBack: () -> Unit, modifier: Modifier = 
             )
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().padding(padding.withoutBottom()).consumeWindowInsets(padding), contentAlignment = Alignment.Center) {
             when {
-                result == null -> CircularProgressIndicator()
-                libraries.isEmpty() -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                result == null -> CircularProgressIndicator(Modifier.offset(y = -padding.calculateBottomPadding() / 2))
+                libraries.isEmpty() -> Column(Modifier.offset(y = -padding.calculateBottomPadding() / 2), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("未能加载开源库清单")
                     FilledTonalButton(onClick = { retry++ }) { Text("重试") }
                 }
@@ -121,7 +123,7 @@ internal fun OpenSourceLibrariesScreen(onBack: () -> Unit, modifier: Modifier = 
                         }),
                     )
                     val state = key(query) { rememberLazyListState() }
-                    LazyColumn(state = state, contentPadding = PaddingValues(bottom = 24.dp),
+                    LazyColumn(state = state, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 24.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         if (filtered.isEmpty()) item {
                             Text("没有匹配的开源库", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

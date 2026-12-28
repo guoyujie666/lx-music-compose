@@ -3,6 +3,7 @@ package cn.guoyujie666.music.compose.wear.userapi
 import android.net.Uri
 import androidx.media3.common.MediaItem
 import cn.guoyujie666.music.compose.core.model.KnownQualities
+import cn.guoyujie666.music.compose.core.player.playbackFallbackQualities
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.core.model.UserApiInfo
@@ -278,14 +279,16 @@ internal class WearUserApiController @Inject constructor(
             return@withContext WearResolveUrlResult.Failed("Unsupported quality")
         }
         val candidates = if (exactQuality) listOf(quality)
-            else listOf(quality, KnownQualities._128K, KnownQualities._320K).distinct()
+            else playbackFallbackQualities(quality)
         tryResolveWithBridge(bridge, song, candidates)?.let { return@withContext it }
         if (exactQuality) return@withContext WearResolveUrlResult.Failed("Quality unavailable")
 
         // Silent cross-source fallback via AggregateSearch metadata + active custom JS source.
         val alternatives = findAlternativeSources(song, limitPerSource = 4).take(4)
-        for (alt in alternatives) {
-            tryResolveWithBridge(bridge, alt, candidates)?.let { return@withContext it.copy(switchedSource = true) }
+        for (tier in candidates) {
+            for (alt in alternatives) {
+                tryResolveWithBridge(bridge, alt, listOf(tier))?.let { return@withContext it.copy(switchedSource = true) }
+            }
         }
 
         WearResolveUrlResult.Failed("Unable to resolve playable URL")
@@ -367,7 +370,9 @@ internal class WearUserApiController @Inject constructor(
         song: MusicInfo,
         candidates: List<Quality>,
     ): WearResolveUrlResult.Resolved? {
+        val supported = bridge.apiInfo.sources?.get(song.source)?.qualitys
         for (q in candidates) {
+            if (!supported.isNullOrEmpty() && q !in supported) continue
             val url = try {
                 bridge.getMusicUrl(song, q).getOrNull()
             } catch (e: CancellationException) {

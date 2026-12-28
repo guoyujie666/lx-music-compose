@@ -173,7 +173,7 @@ data class AppSetting(
     val showWordHighlight: Boolean = true,
 
     @SerialName("playDetail.wordHighlightStyle")
-    val wordHighlightStyle: String = LyricWordHighlightStyles.FADE,
+    val wordHighlightStyle: String = LyricWordHighlightStyles.DEFAULT,
 
     // === Desktop Lyric ===
     @SerialName("desktopLyric.enable")

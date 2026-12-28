@@ -39,6 +39,7 @@ data class ThemeColorSettings(
     val dynamicBackground: Boolean = false,
     val shareBackground: Boolean = false,
     val dynamicCoverColors: Boolean = false,
+    val playerMeshGradientEnabled: Boolean = false,
 ) {
     val usesSharedBackground: Boolean get() = dynamicBackground && shareBackground
     val usesDynamicCoverColors: Boolean get() = dynamicBackground && dynamicCoverColors

@@ -58,6 +58,7 @@ class SettingsManager @Inject constructor(
         private val KEY_COVER_COLORS = booleanPreferencesKey("appearance.colors.cover")
         private val KEY_DYNAMIC_BACKGROUND = booleanPreferencesKey("appearance.colors.dynamicBackground")
         private val KEY_DYNAMIC_COVER_COLORS = booleanPreferencesKey("appearance.colors.dynamicCoverColors")
+        private val KEY_PLAYER_MESH_GRADIENT = booleanPreferencesKey("appearance.colors.playerMeshGradientEnabled")
         private val KEY_SHARE_BACKGROUND = booleanPreferencesKey("appearance.colors.shareBackground")
         private val KEY_PLAYER_COVER_ANIMATION = stringPreferencesKey("appearance.playerCoverAnimation")
         private val KEY_PREDICTIVE_BACK = booleanPreferencesKey("common.backGestures.predictiveBackEnabled")
@@ -183,6 +184,7 @@ class SettingsManager @Inject constructor(
         coverColorsEnabled = prefs[KEY_COVER_COLORS] ?: true,
         dynamicBackground = prefs[KEY_DYNAMIC_BACKGROUND] ?: false,
         dynamicCoverColors = prefs[KEY_DYNAMIC_COVER_COLORS] ?: false,
+        playerMeshGradientEnabled = prefs[KEY_PLAYER_MESH_GRADIENT] ?: false,
         shareBackground = prefs[KEY_SHARE_BACKGROUND] ?: false,
     )
 
@@ -245,7 +247,7 @@ class SettingsManager @Inject constructor(
             showDuetLyric = prefs[KEY_PLAYDETAIL_DUET_LYRIC] ?: true,
             showWordHighlight = prefs[KEY_PLAYDETAIL_WORD_HIGHLIGHT] ?: true,
             wordHighlightStyle = LyricWordHighlightStyles.normalize(
-                prefs[KEY_PLAYDETAIL_WORD_HIGHLIGHT_STYLE] ?: LyricWordHighlightStyles.FADE
+                prefs[KEY_PLAYDETAIL_WORD_HIGHLIGHT_STYLE] ?: LyricWordHighlightStyles.DEFAULT
             ),
 
             desktopLyricEnable = prefs[KEY_DESKTOP_LYRIC_ENABLE] ?: false,
@@ -307,6 +309,7 @@ class SettingsManager @Inject constructor(
         prefs[KEY_COVER_COLORS] = settings.coverColorsEnabled
         prefs[KEY_DYNAMIC_BACKGROUND] = settings.dynamicBackground
         prefs[KEY_DYNAMIC_COVER_COLORS] = settings.dynamicCoverColors
+        prefs[KEY_PLAYER_MESH_GRADIENT] = settings.playerMeshGradientEnabled
         prefs[KEY_SHARE_BACKGROUND] = settings.shareBackground
     }
 
@@ -330,6 +333,12 @@ class SettingsManager @Inject constructor(
     suspend fun updateSearchHistory(transform: (String) -> String) {
         context.dataStore.edit { prefs ->
             prefs[KEY_SEARCH_HISTORY_LIST] = transform(prefs[KEY_SEARCH_HISTORY_LIST].orEmpty())
+        }
+    }
+
+    suspend fun updatePlaybackCacheSize(sizeMb: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_CACHE_SIZE] = sizeMb.coerceIn(0, 2048).toString()
         }
     }
 

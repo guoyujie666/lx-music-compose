@@ -1,6 +1,7 @@
 package cn.guoyujie666.music.compose.wear
 
 import android.content.Context
+import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.wear.protolayout.DeviceParametersBuilders
@@ -36,6 +37,8 @@ import cn.guoyujie666.music.compose.wear.userapi.WearUserApiController
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -125,14 +128,23 @@ class Phase4FeaturesTest {
     @Test
     fun playbackCacheManagerPersistsLimitAndClearsSafely(): Unit = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val cacheManager = WearPlaybackCacheManager(context)
+        val settings = SettingsManager(context)
+        val cacheManager = WearPlaybackCacheManager(context, settings)
+        // The service creates its factory only once. New data sources must
+        // honour the setting on this same factory after every change.
+        val factory = cacheManager.buildDataSourceFactory()
         cacheManager.setCacheLimitMb(500)
-        assertEquals(500, cacheManager.cacheLimitMb())
+        withTimeout(5_000) { cacheManager.cacheLimitFlow.first { it == 500 } }
+        assertEquals("500", settings.getSettings().cacheSize)
+        assertTrue(factory.createDataSource() is androidx.media3.datasource.cache.CacheDataSource)
         cacheManager.setCacheLimitMb(0)
-        assertEquals(0, cacheManager.cacheLimitMb())
+        withTimeout(5_000) { cacheManager.cacheLimitFlow.first { it == 0 } }
+        assertEquals("0", settings.getSettings().cacheSize)
+        assertTrue(factory.createDataSource() !is androidx.media3.datasource.cache.CacheDataSource)
         cacheManager.setCacheLimitMb(WearPlaybackCacheManager.DEFAULT_LIMIT_MB)
+        withTimeout(5_000) { cacheManager.cacheLimitFlow.first { it == WearPlaybackCacheManager.DEFAULT_LIMIT_MB } }
         assertEquals(0L, cacheManager.clearCache())
-        assertNotNull(cacheManager.buildDataSourceFactory())
+        assertTrue(factory.createDataSource() is androidx.media3.datasource.cache.CacheDataSource)
     }
 
     @Test

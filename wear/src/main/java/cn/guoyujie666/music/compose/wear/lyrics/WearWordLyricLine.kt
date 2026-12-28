@@ -10,20 +10,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material3.Text
 import cn.guoyujie666.music.compose.core.lyric.LyricLine
 import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
 
-private data class WordFragment(val path: Path, val bounds: Rect)
+private data class WordFragment(val path: Path, val bounds: Rect, val rtl: Boolean)
 
 /** Keep geometry cached across ticks. Only the active line observes the playback clock. */
 @Composable
@@ -46,7 +50,7 @@ internal fun WearWordLyricLine(
         color = dimColor,
         textAlign = TextAlign.Center,
         onTextLayout = { textLayout = it },
-        modifier = Modifier.fillMaxWidth().drawWithCache {
+        modifier = Modifier.fillMaxWidth().graphicsLayer { }.drawWithCache {
             val layout = textLayout
             var end = 0
             val sweep = style == LyricWordHighlightStyles.SWEEP
@@ -63,38 +67,74 @@ internal fun WearWordLyricLine(
                             if (from >= to) continue
                             val path = result.getPathForRange(from, to)
                             val bounds = path.getBounds()
-                            if (bounds.width > 0f) add(WordFragment(path, bounds))
+                            if (bounds.width > 0f) add(WordFragment(path, bounds, result.getBidiRunDirection(from) == ResolvedTextDirection.Rtl))
                         }
                     }
                 }
             }.orEmpty()
             val widths = FloatArray(masks.size) { i -> masks[i].sumOf { it.bounds.width.toDouble() }.toFloat() }
+            // Most frames advance within one word. Retain the union of completed
+            // fragments until it actually changes (including when seeking backwards).
             val completed = Path()
+            val completedFragments = Array(masks.size) { BooleanArray(masks[it].size) }
+            val featherWidth = 8.dp.toPx()
+            val transparentActive = activeColor.copy(alpha = 0f)
             onDrawWithContent {
                 drawContent()
                 if (layout == null) return@onDrawWithContent
                 val position = clock.longValue
-                completed.reset()
+                var completedDirty = false
                 for (i in masks.indices) {
                     val fraction = words[i].highlightAt(position, line.timeMs, style)
-                    if (fraction <= 0f) continue
                     var remaining = widths[i] * fraction
-                    for (part in masks[i]) {
+                    for ((partIndex, part) in masks[i].withIndex()) {
                         val bounds = part.bounds
-                        if (fraction >= 1f || (sweep && remaining >= bounds.width)) {
-                            completed.addPath(part.path)
+                        val full = fraction >= 1f || (sweep && remaining >= bounds.width)
+                        if (completedFragments[i][partIndex] != full) {
+                            completedFragments[i][partIndex] = full
+                            completedDirty = true
+                        }
+                        if (full) {
                             remaining -= bounds.width
                         } else if (sweep) {
-                            if (remaining > 0f) clipPath(part.path) {
-                                clipRect(bounds.left, bounds.top, bounds.left + remaining, bounds.bottom) {
-                                    drawText(layout, color = activeColor)
+                            if (remaining > 0f) {
+                                val half = sweepFeatherHalfWidth(remaining, bounds.width, featherWidth)
+                                val rtl = part.rtl
+                                val front = if (rtl) bounds.right - remaining else bounds.left + remaining
+                                // Keep the unspoken text underneath. Compositing a fading active
+                                // colour makes the edge transition into the adaptive dim colour,
+                                // rather than lowering the opacity of the whole lyric.
+                                clipPath(part.path) {
+                                    if (rtl) {
+                                        clipRect(front - half, bounds.top, bounds.right, bounds.bottom) {
+                                            if (half > 0f) drawText(layout, brush = Brush.horizontalGradient(
+                                                listOf(transparentActive, activeColor),
+                                                startX = front - half, endX = front + half,
+                                            )) else drawText(layout, color = activeColor)
+                                        }
+                                    } else {
+                                        clipRect(bounds.left, bounds.top, front + half, bounds.bottom) {
+                                            if (half > 0f) drawText(layout, brush = Brush.horizontalGradient(
+                                                listOf(activeColor, transparentActive),
+                                                startX = front - half, endX = front + half,
+                                            )) else drawText(layout, color = activeColor)
+                                        }
+                                    }
                                 }
                             }
-                            break
-                        } else {
+                            remaining = 0f
+                        } else if (fraction > 0f) {
                             clipPath(part.path) {
                                 drawText(layout, color = activeColor, alpha = fraction)
                             }
+                        }
+                    }
+                }
+                if (completedDirty) {
+                    completed.reset()
+                    for (i in masks.indices) {
+                        for ((partIndex, part) in masks[i].withIndex()) {
+                            if (completedFragments[i][partIndex]) completed.addPath(part.path)
                         }
                     }
                 }

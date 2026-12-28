@@ -14,7 +14,7 @@ import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -28,7 +28,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
@@ -38,17 +44,34 @@ class ExoPlayerManager @Inject constructor(
     private val settingsManager: SettingsManager
 ) {
     private val cacheDir = File(context.cacheDir, "media_cache").also { it.mkdirs() }
+    private val cacheEvictor = AdjustablePlaybackCacheEvictor(
+        playbackCacheLimitBytes(runCatching { runBlocking { settingsManager.getSettings().cacheSize } }.getOrDefault("500"))
+    )
     private val cache by lazy {
-        val sizeMB = runCatching { runBlocking { settingsManager.getSettings().cacheSize } }.getOrNull()?.toLongOrNull() ?: 500L
-        SimpleCache(cacheDir, LeastRecentlyUsedCacheEvictor(sizeMB * 1024 * 1024), StandaloneDatabaseProvider(context))
+        SimpleCache(cacheDir, cacheEvictor, StandaloneDatabaseProvider(context))
+    }
+    private val cacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val cacheDataSourceFactory: DataSource.Factory by lazy {
+        val httpFactory = streamHttpFactory(timeoutMs = 20_000)
+        val upstream = DataSource.Factory { LengthCheckedAudioDataSource(httpFactory.createDataSource()) }
+        val cached = CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(upstream)
+        DataSource.Factory {
+            if (cacheEvictor.limitBytes == 0L) upstream.createDataSource()
+            else cached.createDataSource()
+        }
     }
 
-    // Eagerly initialize cache factory (needed by ExoPlayer Builder below)
-    private val cacheDataSourceFactory: CacheDataSource.Factory by lazy {
-        val httpFactory = streamHttpFactory(timeoutMs = 20_000)
-        CacheDataSource.Factory()
-            .setCache(cache)
-            .setUpstreamDataSourceFactory { LengthCheckedAudioDataSource(httpFactory.createDataSource()) }
+    /** Read committed audio spans, rather than recursively counting unrelated resources. */
+    suspend fun playbackCacheUsageBytes(): Long = withContext(Dispatchers.IO) { cache.cacheSpace }
+
+    /** Never delete the directory of a live SimpleCache: its in-memory index stays active. */
+    suspend fun clearPlaybackCache() = withContext(Dispatchers.IO) {
+        synchronized(cache) {
+            cache.keys.toList().forEach { cache.removeResource(it) }
+        }
     }
 
     /** ProgressiveMediaSource uses the URI string as its cache key; no custom key is set. */
@@ -93,6 +116,7 @@ class ExoPlayerManager @Inject constructor(
 
     var onPlayerError: ((Long, String) -> Unit)? = null
     internal var onStreamReady: ((Long) -> Unit)? = null
+    internal var onStreamQualityFailure: ((Long, String) -> Boolean)? = null
     var onDurationReady: ((Long, Long) -> Unit)? = null
     var onCompletion: ((Long) -> Unit)? = null
     internal var onSeekAdjusted: ((Long, Long) -> Unit)? = null
@@ -114,6 +138,12 @@ class ExoPlayerManager @Inject constructor(
 
     init {
         installOffloadTimerWakeLockListener()
+        cacheScope.launch {
+            settingsManager.settingsFlow
+                .map { playbackCacheLimitBytes(it.cacheSize) }
+                .distinctUntilChanged()
+                .collect { limit -> cacheEvictor.resize(cache, limit) }
+        }
     }
 
     @androidx.annotation.OptIn(UnstableApi::class)
@@ -405,11 +435,13 @@ class ExoPlayerManager @Inject constructor(
                 if (!isCurrent()) return
                 val detail = "${error.localizedMessage ?: "Playback error"} (code=${error.errorCode})"
                 Log.e("ExoPlayer", "Playback error: $detail", error)
+                if (isPlaybackQualityFailure(error) && onStreamQualityFailure?.invoke(requestId, detail) == true) return
                 onPlayerError?.invoke(requestId, detail)
             }
         }
 
     fun release() {
+        cacheScope.cancel()
         setSleepTimerCountingDown(false)
         cancelPreparingPlayback()
         stopPlaybackService()

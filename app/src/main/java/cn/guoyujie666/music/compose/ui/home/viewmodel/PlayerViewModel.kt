@@ -147,6 +147,7 @@ class PlayerViewModel @Inject constructor(
     fun playPrev() = playerController.playPrev(isAuto = false)
     fun seekTo(positionMs: Long) = playerController.seekTo(positionMs)
     fun lyricPlaybackPosition(): Long = playerController.lyricPlaybackPosition()
+    fun isActuallyPlaying(): Boolean = playerController.lyricPlaybackSpeed() > 0f
     fun setVolume(vol: Float) = playerController.setVolume(vol)
     fun setPlaybackRate(rate: Float) = playerController.setPlaybackRate(rate)
 

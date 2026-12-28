@@ -6,6 +6,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class WearLyricTimingTest {
+    @Test fun featherIsCenteredAndNarrowsAtWrappedFragmentBoundaries() {
+        assertEquals(0f, sweepFeatherHalfWidth(0f, 40f, 8f), 0f)
+        assertEquals(1f, sweepFeatherHalfWidth(1f, 40f, 8f), 0f)
+        assertEquals(4f, sweepFeatherHalfWidth(20f, 40f, 8f), 0f)
+        assertEquals(1f, sweepFeatherHalfWidth(39f, 40f, 8f), 0f)
+        assertEquals(0f, sweepFeatherHalfWidth(40f, 40f, 8f), 0f)
+        assertEquals(1f, sweepFeatherHalfWidth(1f, 2f, 8f), 0f)
+    }
+
     @Test fun sweepUsesWholeWordDurationWhileFadeMatchesPhoneCap() {
         val word = LyricWord("long", startTime = 200L, duration = 2_000L)
         assertEquals(1f, word.highlightAt(1700, 1000, LyricWordHighlightStyles.FADE), 0f)

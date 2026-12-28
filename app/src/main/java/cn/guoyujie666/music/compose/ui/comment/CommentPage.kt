@@ -21,6 +21,7 @@ import cn.guoyujie666.music.compose.core.music.CommentSort
 import cn.guoyujie666.music.compose.core.music.SongCommentsState
 import cn.guoyujie666.music.compose.ui.common.AppBarBackButton
 import cn.guoyujie666.music.compose.ui.common.appBarSurfaceColors
+import cn.guoyujie666.music.compose.ui.common.withoutBottom
 import cn.guoyujie666.music.compose.ui.i18n.t
 import cn.guoyujie666.music.compose.ui.playdetail.components.pageSurfaceColor
 import kotlinx.coroutines.launch
@@ -75,7 +76,7 @@ internal fun CommentPage(
                 )
             },
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.fillMaxSize().padding(padding.withoutBottom()).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = CommentMaxWidth).fillMaxSize()) {
                     PrimaryTabRow(selectedTabIndex = pager.currentPage) {
                         CommentSort.entries.forEachIndexed { index, sort ->
@@ -89,13 +90,14 @@ internal fun CommentPage(
                         }
                     }
                     if (song == null) {
-                        CommentStatus(t("comment_no_song"), Icons.Rounded.MusicNote, Modifier.fillMaxSize().padding(gutter))
+                        CommentStatus(t("comment_no_song"), Icons.Rounded.MusicNote, Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding()).padding(gutter))
                     } else {
                         HorizontalPager(pager, modifier = Modifier.fillMaxSize(), userScrollEnabled = interactive) { page ->
                             val sort = CommentSort.entries[page]
                             key(song.source, song.id, song.meta.songId) {
                                 CommentList(
                                     state = comments.page(sort), gutter = gutter,
+                                    bottomInset = padding.calculateBottomPadding(),
                                     prefetch = interactive && page == pager.settledPage,
                                     onLoadMore = { onLoadMore(sort) }, onRetry = { onRetry(sort) },
                                     activeImage = activeImage, onImageOpen = { activeImage = it }, onImageSave = onImageSave,

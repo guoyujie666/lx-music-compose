@@ -8,14 +8,25 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import cn.guoyujie666.music.compose.core.player.AdjustablePlaybackCacheEvictor
+import cn.guoyujie666.music.compose.core.player.playbackCacheLimitBytes
+import cn.guoyujie666.music.compose.core.player.isPlaybackCacheComplete
+import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import androidx.media3.datasource.cache.SimpleCache
 import cn.guoyujie666.music.compose.core.player.streamHttpFactory
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 internal fun formatStorageBytes(bytes: Long): String {
@@ -43,31 +54,74 @@ internal fun directorySizeBytes(dir: File): Long {
 @Singleton
 internal class WearPlaybackCacheManager @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val settingsManager: SettingsManager,
 ) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val cacheDir = File(context.cacheDir, CACHE_DIR_NAME).apply { mkdirs() }
     private val lock = Any()
-    @Volatile private var simpleCache: SimpleCache? = null
-
-    fun cacheLimitMb(): Int = prefs.getInt(KEY_LIMIT_MB, DEFAULT_LIMIT_MB).coerceAtLeast(0)
-
-    fun setCacheLimitMb(limitMb: Int) {
-        val clamped = limitMb.coerceIn(0, 2048)
-        prefs.edit().putInt(KEY_LIMIT_MB, clamped).apply()
-        synchronized(lock) {
-            releaseCacheLocked()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val initialLimitBytes = runBlocking(Dispatchers.IO) {
+        // Before this version the wearable-specific preference controlled the
+        // real cache, while the core setting was only a secondary copy.
+        if (!prefs.getBoolean(KEY_MIGRATED, false)) {
+            settingsManager.updatePlaybackCacheSize(prefs.getInt(KEY_LIMIT_MB, DEFAULT_LIMIT_MB))
+            prefs.edit().putBoolean(KEY_MIGRATED, true).commit()
         }
+        playbackCacheLimitBytes(settingsManager.getSettings().cacheSize, DEFAULT_LIMIT_MB)
+    }
+    private val evictor = AdjustablePlaybackCacheEvictor(initialLimitBytes)
+    private var simpleCache: SimpleCache? = null
+    private val _cacheLimitMb = MutableStateFlow((initialLimitBytes / MEBIBYTE).toInt())
+    val cacheLimitFlow = _cacheLimitMb.asStateFlow()
+
+    init {
+        scope.launch {
+            settingsManager.settingsFlow
+                .map { playbackCacheLimitBytes(it.cacheSize, DEFAULT_LIMIT_MB) }
+                .distinctUntilChanged()
+                .collect { limit ->
+                    synchronized(lock) {
+                        // Initialize existing on-disk entries even when caching
+                        // is disabled, to enforce a newly selected zero limit.
+                        getOrCreateCache((limit / MEBIBYTE).toInt())?.let { evictor.resize(it, limit) }
+                        _cacheLimitMb.value = (limit / MEBIBYTE).toInt()
+                    }
+                }
+        }
+    }
+
+    fun cacheLimitMb(): Int = _cacheLimitMb.value
+
+    suspend fun setCacheLimitMb(limitMb: Int) {
+        settingsManager.updatePlaybackCacheSize(limitMb)
     }
 
     fun buildDataSourceFactory(): DataSource.Factory {
         val defaultUpstream = DefaultDataSource.Factory(context, streamHttpFactory(timeoutMs = 15_000))
-        val limitMb = cacheLimitMb()
-        if (limitMb <= 0) return defaultUpstream
-        val cache = getOrCreateCache(limitMb) ?: return defaultUpstream
-        return CacheDataSource.Factory()
-            .setCache(cache)
-            .setUpstreamDataSourceFactory(defaultUpstream)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        // The service holds this factory for its entire lifetime. Decide on
+        // caching for each new data source, not just when the service starts.
+        return DataSource.Factory {
+            synchronized(lock) {
+                val limitMb = cacheLimitMb()
+                val cache = if (limitMb == 0) null else getOrCreateCache(limitMb)
+                if (cache == null) {
+                    defaultUpstream.createDataSource()
+                } else {
+                    CacheDataSource.Factory()
+                        .setCache(cache)
+                        .setUpstreamDataSourceFactory(defaultUpstream)
+                        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                        .createDataSource()
+                }
+            }
+        }
+    }
+
+    suspend fun isFullyCached(url: String): Boolean = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            val cache = simpleCache ?: return@synchronized false
+            isPlaybackCacheComplete(cache, url)
+        }
     }
 
     suspend fun currentUsageBytes(): Long = withContext(Dispatchers.IO) {
@@ -96,24 +150,21 @@ internal class WearPlaybackCacheManager @Inject constructor(
         simpleCache?.let { return it }
         runCatching {
             cacheDir.mkdirs()
-            val evictor = LeastRecentlyUsedCacheEvictor(limitMb.toLong() * 1024L * 1024L)
             SimpleCache(cacheDir, evictor, StandaloneDatabaseProvider(context)).also {
                 simpleCache = it
+                evictor.resize(it, limitMb.toLong() * MEBIBYTE)
             }
         }.onFailure {
             Log.w(TAG, "Unable to initialize SimpleCache; falling back to uncached playback", it)
         }.getOrNull()
     }
 
-    private fun releaseCacheLocked() {
-        runCatching { simpleCache?.release() }
-        simpleCache = null
-    }
-
     companion object {
         private const val TAG = "WearPlaybackCache"
         private const val PREFS_NAME = "wear_playback_cache_prefs"
         private const val KEY_LIMIT_MB = "cache_limit_mb"
+        private const val KEY_MIGRATED = "cache_limit_migrated"
+        private const val MEBIBYTE = 1024L * 1024L
         private const val CACHE_DIR_NAME = "wear_media_cache"
         internal const val DEFAULT_LIMIT_MB = 250
         internal val LIMIT_PRESETS_MB = listOf(0, 100, 250, 500, 1024)

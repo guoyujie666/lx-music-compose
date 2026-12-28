@@ -27,7 +27,11 @@ import kotlin.math.roundToInt
 const val PLAYER_ARTWORK_SIZE = 128
 private const val BACKDROP_SIGMA = 9f
 
-data class PlayerArtwork(val backdrop: ImageBitmap, val seed: Int?)
+data class PlayerArtwork(
+    val backdrop: ImageBitmap,
+    val seed: Int?,
+    val meshColors: List<Int>? = null,
+)
 
 /** Sample colors before blurring, so changing blur strength does not change the palette. */
 fun createPlayerArtwork(input: Bitmap, blurSigma: Float = BACKDROP_SIGMA, checkCancelled: () -> Unit = {}): PlayerArtwork {
@@ -43,9 +47,10 @@ fun createPlayerArtwork(input: Bitmap, blurSigma: Float = BACKDROP_SIGMA, checkC
     bitmap.getPixels(pixels, 0, size, 0, 0, size, size)
     checkCancelled()
     val seed = artworkSeed(pixels)
+    val meshColors = sampleMeshColors(pixels, size, size)
     val blurred = gaussianBlurArgb(pixels, size, size, blurSigma, checkCancelled)
     bitmap.setPixels(blurred, 0, size, 0, 0, size, size)
-    return PlayerArtwork(bitmap.asImageBitmap(), seed)
+    return PlayerArtwork(bitmap.asImageBitmap(), seed, meshColors)
 }
 
 @Composable

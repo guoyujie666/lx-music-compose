@@ -41,6 +41,7 @@ internal fun CommentList(
     activeImage: CommentImageOrigin?,
     onImageOpen: (CommentImageOrigin) -> Unit,
     onImageSave: (String) -> Unit,
+    bottomInset: Dp = 0.dp,
 ) {
     val listState = rememberLazyListState()
     val loadMore by rememberUpdatedState(onLoadMore)
@@ -55,7 +56,7 @@ internal fun CommentList(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = gutter, vertical = 12.dp),
+        contentPadding = PaddingValues(start = gutter, end = gutter, top = 12.dp, bottom = 12.dp + bottomInset),
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         userScrollEnabled = activeImage == null,
     ) {

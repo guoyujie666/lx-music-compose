@@ -47,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.mutableStateOf
 import cn.guoyujie666.music.compose.core.update.REPOSITORY
 import cn.guoyujie666.music.compose.core.update.ReleaseUpdate
@@ -205,11 +206,18 @@ private fun BasicSettings(viewModel: SettingsViewModel) {
 }
 
 private val qualityChoices = listOf("128k", "192k", "320k", "flac", "flac24bit").map { it to it }
-private val cacheChoices = listOf("100", "200", "500", "1000", "2000").map { it to "$it MB" }
+private val cacheChoices = listOf("0" to "关闭") + listOf("100", "200", "500", "1000", "2000").map { it to "$it MB" }
 
 @Composable
 private fun PlayerSettings(viewModel: SettingsViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val playbackCacheUsage by viewModel.playbackCacheSizeStr.collectAsStateWithLifecycle()
+    LaunchedEffect(viewModel) {
+        while (true) {
+            viewModel.refreshPlaybackCacheUsage()
+            delay(1_500L)
+        }
+    }
     val audioOffloadTitle = t("setting_audio_offload")
     val audioOffloadDescription = t("setting_audio_offload_desc")
     SettingsGroup("播放") {
@@ -218,8 +226,9 @@ private fun PlayerSettings(viewModel: SettingsViewModel) {
         }
         toggle("启动后自动播放", checked = settings.startupAutoPlay) { viewModel.update { copy(startupAutoPlay = it) } }
         toggle("保存播放时长", "从上次位置继续播放", settings.isSavePlayTime) { viewModel.update { copy(isSavePlayTime = it) } }
-        choice("缓存大小", cacheChoices, settings.cacheSize, valueLabel = "${settings.cacheSize} MB") {
-            viewModel.update { copy(cacheSize = it) }
+        val cacheLimitLabel = if (settings.cacheSize == "0") "关闭" else "${settings.cacheSize} MB"
+        choice("播放缓存上限", cacheChoices, settings.cacheSize, valueLabel = "$cacheLimitLabel\n已用 $playbackCacheUsage") {
+            viewModel.updatePlaybackCacheSize(it)
         }
     }
     SettingsGroup("功能") {

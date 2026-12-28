@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.ui.common.AppBarBackButton
 import cn.guoyujie666.music.compose.ui.common.appBarSurfaceColors
+import cn.guoyujie666.music.compose.ui.common.withoutBottom
 import cn.guoyujie666.music.compose.ui.playdetail.components.pageSurfaceColor
 import cn.guoyujie666.music.compose.ui.home.LocalMiniPlayerBottomPadding
 
@@ -42,6 +43,7 @@ internal fun SettingsPage(
     title: String,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
+    contentWindowInsets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -58,7 +60,7 @@ internal fun SettingsPage(
             modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
             containerColor = pageSurfaceColor(),
             contentColor = MaterialTheme.colorScheme.onSurface,
-            contentWindowInsets = ScaffoldDefaults.contentWindowInsets,
+            contentWindowInsets = contentWindowInsets,
             topBar = {
                 val insets = barInsets.add(WindowInsets(left = sideInset, right = sideInset))
                 val heading: @Composable () -> Unit = { Text(title, modifier = Modifier.semantics { heading() }) }
@@ -74,7 +76,7 @@ internal fun SettingsPage(
         ) { padding ->
             Box(
                 Modifier.fillMaxSize()
-                    .padding(padding)
+                    .padding(padding.withoutBottom())
                     .consumeWindowInsets(padding)
                     .then(if (onBack == null) Modifier else Modifier.imePadding())
                     .verticalScroll(rememberScrollState()),
@@ -84,7 +86,7 @@ internal fun SettingsPage(
                         .widthIn(max = SettingsMaxWidth)
                         .fillMaxWidth()
                         .padding(horizontal = gutters)
-                         .padding(bottom = 32.dp + LocalMiniPlayerBottomPadding.current),
+                        .padding(bottom = padding.calculateBottomPadding() + 32.dp + LocalMiniPlayerBottomPadding.current),
                     content = content,
                 )
             }

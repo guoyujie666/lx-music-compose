@@ -108,6 +108,23 @@ class AppearanceModeTest {
     }
 
     @Test
+    fun experimentalMeshDefaultsOffAndRoundTripsIndependentlyOfOtherAppearanceSettings() {
+        val preset = ThemeColorSettings(source = ThemeColorSource.Coral, coverColorsEnabled = false,
+            dynamicBackground = true, shareBackground = true, dynamicCoverColors = true)
+        assertFalse(ThemeColorSettings().playerMeshGradientEnabled)
+        val legacy = json.encodeToJsonElement(AppSetting.serializer(), AppSetting(themeColors = preset)).jsonObject
+        assertEquals(preset, json.decodeAppSettings(legacy).themeColors)
+        val enabled = preset.copy(playerMeshGradientEnabled = true)
+        val encoded = json.encodeToJsonElement(AppSetting.serializer(), AppSetting(themeColors = enabled)).jsonObject
+        val restored = json.decodeAppSettings(encoded).themeColors
+        assertEquals(enabled, restored)
+        assertTrue(restored.playerMeshGradientEnabled)
+        assertEquals(preset, restored.copy(playerMeshGradientEnabled = false))
+        assertTrue(restored.copy(dynamicBackground = false).playerMeshGradientEnabled)
+        assertFalse(json.decodeAppSettings(json.parseToJsonElement("{}").jsonObject).themeColors.playerMeshGradientEnabled)
+    }
+
+    @Test
     fun backupReadsLegacyAppearanceAndFallsBackForUnknownMode() {
         fun decode(value: String) = json.decodeAppSettings(json.parseToJsonElement(value).jsonObject)
         assertEquals(AppearanceMode.System, decode("{}").appearanceMode)

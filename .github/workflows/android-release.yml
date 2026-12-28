@@ -1,6 +1,7 @@
 name: Android CI
 run-name: ${{ github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish_release) && 'Android Release' || 'Android CI' }} · ${{ github.ref_name }}
 
+# 推送 dev 分支时自动构建双端（仅上传 CI artifacts）。
 # 推送 v* 标签时构建双端，签名校验通过后直接发布。
 # 手动运行默认仅构建。需要补发时，选择标签并勾选发布开关。
 on:
@@ -21,13 +22,15 @@ on:
         default: false
         type: boolean
   push:
+    branches:
+      - dev
     tags:
       - 'v*'
 
 concurrency:
   # 发布与手动构建互不取消，同一标签的发布串行执行。
-  group: android-ci-${{ github.ref }}-${{ (github.event_name == 'push' || inputs.publish_release) && 'release' || 'build' }}
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish_release }}
+  group: android-ci-${{ github.ref }}-${{ (github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish_release)) && 'release' || 'build' }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' && (github.event_name == 'push' || !inputs.publish_release) }}
 
 permissions:
   contents: write

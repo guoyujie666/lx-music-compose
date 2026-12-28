@@ -34,7 +34,7 @@ class WearSourceNamesTest {
     fun switchPersistsBothValuesInTheExistingSetting() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = SettingsManager(context)
-        val controller = WearSettingsController(context, settings, WearPlaybackCacheManager(context))
+        val controller = WearSettingsController(context, settings, WearPlaybackCacheManager(context, settings))
         compose.setContent {
             val state by controller.uiState.collectAsState()
             WearMusicScaffold(isWatch = true, sourceNameType = state.sourceNameType) {

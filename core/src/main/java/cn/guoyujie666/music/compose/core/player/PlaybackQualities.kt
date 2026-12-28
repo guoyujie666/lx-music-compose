@@ -9,7 +9,6 @@ import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.DefaultHttpDataSource
-import cn.guoyujie666.music.compose.core.model.KnownQualities
 import cn.guoyujie666.music.compose.core.model.Quality
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -19,11 +18,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-
-val playbackQualityOptions = listOf(
-    KnownQualities._128K, KnownQualities._192K, KnownQualities._320K,
-    KnownQualities.FLAC, KnownQualities.FLAC_24BIT,
-)
 
 // Probe one tier at a time. Never let a late response outlive its song or menu.
 fun probePlaybackQualities(current: Quality?, resolve: suspend (Quality) -> ProbedStream?) = flow {
