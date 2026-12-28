@@ -444,6 +444,7 @@ internal data class WearPhase4Callbacks(
     val onToggleShareBackground: (Boolean) -> Unit = {},
     val onToggleCoverFlow: (Boolean) -> Unit = {},
     val onSetPlayerCrownMode: (WearPlayerCrownMode) -> Unit = {},
+    val onToggleBatteryPercent: (Boolean) -> Unit = {},
     val onSelectScreenType: (WearScreenType) -> Unit = {},
     val onSelectAppearanceMode: (AppearanceMode) -> Unit = {},
     val onSelectLanguage: (String?) -> Unit = {},
@@ -530,6 +531,7 @@ internal fun WearMusicApp(
     WearMusicScaffold(
         playback = renderedPlayback,
         artworkPreview = reusableCover?.second,
+        showBatteryPercent = phase4State.settings.showBatteryPercent,
         coverColorsEnabled = phase4State.settings.coverColorsEnabled,
         shareBackground = phase4State.settings.shareBackground,
         appearanceMode = phase4State.settings.appearanceMode,
@@ -540,6 +542,7 @@ internal fun WearMusicApp(
         val backStack = rememberNavBackStack(PlayerRoute)
         var openPlaylistPlayer by rememberSaveable { mutableStateOf(false) }
         var coverFlight by remember { mutableStateOf<WearCoverFlight?>(null) }
+        var inlineDetailVisible by remember { mutableStateOf(false) }
         var inspectedSong by remember { mutableStateOf<MusicInfo?>(null) }
         var pendingPlaylistSongs by remember { mutableStateOf<List<MusicInfo>>(emptyList()) }
         var pendingImportFile by remember { mutableStateOf<File?>(null) }
@@ -640,8 +643,20 @@ internal fun WearMusicApp(
             sceneStrategies = listOf(rememberSwipeDismissableSceneStrategy()),
             entryProvider = entryProvider {
                 entry<PlayerRoute> {
+                    val knownDetails = if (pending != null) pending.song
+                        else if (isPhoneRemote) displayPlayback.currentOnlineSong
+                        else currentTrackAsMusicInfo()
                     WearTopLevelPager(
                         playback = renderedPlayback,
+                        currentSongDetails = knownDetails,
+                        isCurrentSongLoved = playlistState.isLoved(knownDetails?.id),
+                        onDetailPageVisible = { inlineDetailVisible = it },
+                        onToggleCurrentSongLove = if (pending == null && knownDetails != null) {
+                            { playlistCallbacks.onToggleLove(knownDetails) }
+                        } else null,
+                        onOpenCurrentSongActions = if (pending == null && knownDetails != null) {
+                            { open(SongDetailRoute(followPlayback = true)) }
+                        } else null,
                         onPlaybackAction = displayAction,
                         coverFlowPending = pending,
                         onRetryCoverFlow = playlistCallbacks.onRetryCoverFlow,
@@ -767,6 +782,8 @@ internal fun WearMusicApp(
                     if (phase4State.settings.coverFlowEnabled && !isPhoneRemote) {
                         WearPlaylistFlowPages(
                             library = playlistState, currentMediaId = displayedId, canPlay = true,
+                            playbackQueue = displayPlayback.queue, currentQueueIndex = displayPlayback.currentQueueIndex,
+                            currentOnlineSong = displayPlayback.currentOnlineSong, isPlaying = displayPlayback.isPlaying,
                             routeVisible = backStack.lastOrNull() == PlaylistListRoute,
                             onDetails = { open(PlaylistDetailRoute(it)) },
                             resolveArtwork = playlistCallbacks.resolveArtwork,
@@ -1295,6 +1312,7 @@ internal fun WearMusicApp(
                         onToggleCoverColors = phase4Callbacks.onToggleCoverColors,
                         onToggleShareBackground = phase4Callbacks.onToggleShareBackground,
                         onToggleCoverFlow = phase4Callbacks.onToggleCoverFlow,
+                        onToggleBatteryPercent = phase4Callbacks.onToggleBatteryPercent,
                         onSelectScreenType = phase4Callbacks.onSelectScreenType,
                         onSelectAppearanceMode = phase4Callbacks.onSelectAppearanceMode,
                         onSelectLanguage = phase4Callbacks.onSelectLanguage,
@@ -1359,7 +1377,7 @@ internal fun WearMusicApp(
             },
         )
 
-        BackHandler(enabled = pending != null && backStack.lastOrNull() == PlayerRoute) {
+        BackHandler(enabled = pending != null && !inlineDetailVisible && backStack.lastOrNull() == PlayerRoute) {
             coverFlight = null
             playlistCallbacks.onCancelCoverFlow()
         }
@@ -1453,6 +1471,11 @@ internal fun WearTopLevelPager(
     playerRouteVisible: Boolean = true,
     remoteVolumePercent: Int = 70,
     onSetRemoteVolume: (Int) -> Unit = {},
+    currentSongDetails: MusicInfo? = null,
+    isCurrentSongLoved: Boolean = false,
+    onDetailPageVisible: (Boolean) -> Unit = {},
+    onToggleCurrentSongLove: (() -> Unit)? = null,
+    onOpenCurrentSongActions: (() -> Unit)? = null,
 ) {
     val appearance = LocalWearAppearance.current ?: rememberWearPlayerAppearance(playback, coverColorsEnabled)
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 3 })
@@ -1483,7 +1506,19 @@ internal fun WearTopLevelPager(
                 downloadedCount = downloadedCount,
                 activeUserApiName = activeUserApiName,
             )
-            1 -> NowPlayingScreen(
+            1 -> WearCurrentSongPages(
+                playback = playback,
+                appearance = appearance,
+                song = currentSongDetails,
+                isPhoneRemote = playbackTarget == PlaybackTarget.Phone,
+                isLoved = isCurrentSongLoved,
+                active = playerRouteVisible && pagerState.settledPage == 1 && !pagerState.isScrollInProgress,
+                resetToPlayer = showNowPlaying || pagerState.settledPage != 1,
+                onPageVisible = onDetailPageVisible,
+                onToggleFavorite = onToggleCurrentSongLove,
+                onOpenFullDetails = onOpenCurrentSongActions,
+            ) { crownActive ->
+                NowPlayingScreen(
                 appearance = appearance,
                 playback = playback,
                 onPlaybackAction = onPlaybackAction,
@@ -1491,14 +1526,15 @@ internal fun WearTopLevelPager(
                 onRetryCoverFlow = onRetryCoverFlow,
                 onCancelCoverFlow = onCancelCoverFlow,
                 playerCrownMode = playerCrownMode,
-                playerCrownActive = playerRouteVisible && pagerState.settledPage == 1 && !pagerState.isScrollInProgress,
+                playerCrownActive = crownActive,
                 playbackTarget = playbackTarget,
                 remoteVolumePercent = remoteVolumePercent,
                 onSetRemoteVolume = onSetRemoteVolume,
                 onOpenMore = onOpenMore,
                 onOpenVolume = onOpenVolume,
                 onOpenLibrary = onOpenLocalLibrary,
-            )
+                )
+            }
             else -> WearLyricsScreen(
                 appearance = appearance,
                 playback = playback,
@@ -1538,6 +1574,7 @@ internal fun WearMusicScaffold(
     appearanceMode: AppearanceMode = AppearanceMode.Dark,
     shareBackground: Boolean = false,
     artworkPreview: ImageBitmap? = null,
+    showBatteryPercent: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val dark = appearanceMode.isDark(isSystemInDarkTheme())
@@ -1574,7 +1611,7 @@ internal fun WearMusicScaffold(
                             )
                         }
                         Box(Modifier.align(Alignment.TopCenter)) {
-                            WearTimeText(resolvedTimeSource)
+                            WearTimeText(resolvedTimeSource, showBatteryPercent)
                         }
                     }
                 }

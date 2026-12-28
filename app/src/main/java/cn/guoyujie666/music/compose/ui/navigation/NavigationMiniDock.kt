@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.zIndex
 import androidx.navigation3.runtime.NavKey
 import cn.guoyujie666.music.compose.ui.home.HomeMiniPlayer
+import cn.guoyujie666.music.compose.ui.home.LocalMiniPlayerBottomPadding
 import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
 
 internal class MiniDockMeasurements {
@@ -56,7 +58,18 @@ internal class MiniDockMeasurements {
 }
 
 internal fun NavKey?.hasMiniDock(): Boolean =
-    this == HomeRoute || this is SonglistDetailRoute || this is SettingsDetailRoute
+    this == HomeRoute || this is SonglistDetailRoute ||
+        this is SettingsDetailRoute && !fromPlayer
+
+/** Padding belongs to each scene, not the top route: animated outgoing settings
+ * otherwise acquire or lose their mini-player spacer halfway through a gesture. */
+@Composable
+internal fun SettingsMiniDockPadding(route: SettingsDetailRoute, content: @Composable () -> Unit) {
+    CompositionLocalProvider(
+        LocalMiniPlayerBottomPadding provides if (route.hasMiniDock()) LocalMiniPlayerBottomPadding.current else 0.dp,
+        content = content,
+    )
+}
 
 /**
  * Return the fraction of the trip from the home navigation bar down to the detail
@@ -108,10 +121,11 @@ internal fun NavigationMiniDock(
     val miniPreview = fromMini && gesture != null
     val departingDock = showDock && !previousRoute.hasMiniDock() && gesture != null
     val opacity = remember { Animatable(if (showDock) 1f else 0f) }
-    LaunchedEffect(showDock) {
+    LaunchedEffect(showDock, fromMini) {
         // Keep the same composited dock on the departing source until the
         // ordinary player enter animation covers it, instead of hiding on push.
         if (showDock) opacity.snapTo(1f)
+        else if (!fromMini) opacity.snapTo(0f)
         else opacity.animateTo(0f, if (openingFromMini && sharedBackground)
             tween(300, easing = LinearEasing) else tween(320, easing = FastOutSlowInEasing))
     }
@@ -124,7 +138,7 @@ internal fun NavigationMiniDock(
     // Keep the artwork anchor mounted at the mini-player position when entering
     // the full player, even though its controls must not receive any touches.
     if (hidden || (!showDock && !fromMini)) return
-    val visible = showDock || miniPreview || opacity.value > 0f
+    val visible = showDock || miniPreview || openingFromMini && opacity.value > 0f
     val density = LocalDensity.current
     val position = if (gesture != null || fromMini) fractionTarget else fraction.value
     val safeBottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
@@ -153,7 +167,11 @@ internal fun NavigationMiniDock(
                     .width(width)
                     .padding(bottom = bottom)
                     .graphicsLayer {
-                        alpha = if (showDock || miniPreview || slidingOpen) 1f else opacity.value
+                        alpha = when {
+                            showDock || miniPreview || slidingOpen -> 1f
+                            openingFromMini -> opacity.value
+                            else -> 0f
+                        }
                         // Only the target page's exposed strip is drawn during
                         // back. In shared-background mode its content slides too.
                         if (sharedBackground && miniPreview && gesture != null) {

@@ -132,7 +132,7 @@ fun AppNavigation(backGestures: BackGestureSettings) {
                         onShowDesktopLyrics = {
                             coverTransitionRequested.value = false
                             openingFromMini.value = false
-                            navigator.push(SettingsDetailRoute("desktopLyric"))
+                            navigator.push(SettingsDetailRoute("desktopLyric", fromPlayer = true))
                         },
                         shareCover = key.fromMiniPlayer,
                         onCoverSettledChange = { coverSettled.value = it }
@@ -151,9 +151,16 @@ fun AppNavigation(backGestures: BackGestureSettings) {
                     }
                 }
 
-                entry<SettingsDetailRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true, PLAYER_TRANSITION_ROLE to PlayerTransitionRoute.MINI_DETAIL)) { key ->
+                entry<SettingsDetailRoute>(clazzContentKey = { it.toString() }, metadata = { key ->
+                    mapOf(
+                        MIUIX_PAGE_SLIDE to true,
+                        PLAYER_TRANSITION_ROLE to if (key.hasMiniDock()) PlayerTransitionRoute.MINI_DETAIL else PlayerTransitionRoute.OTHER,
+                    )
+                }) { key ->
                     ArtworkPage {
-                        SettingsCategoryDetail(category = key.category, onBack = onBack)
+                        SettingsMiniDockPadding(key) {
+                            SettingsCategoryDetail(category = key.category, onBack = onBack)
+                        }
                     }
                 }
             }

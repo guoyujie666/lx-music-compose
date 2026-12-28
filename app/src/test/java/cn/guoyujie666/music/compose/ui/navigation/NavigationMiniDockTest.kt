@@ -13,6 +13,8 @@ class NavigationMiniDockTest {
         assertTrue(HomeRoute.hasMiniDock())
         assertTrue(playlist.hasMiniDock())
         assertTrue(SettingsDetailRoute("theme").hasMiniDock())
+        assertTrue(SettingsDetailRoute("desktopLyric").hasMiniDock())
+        assertFalse(SettingsDetailRoute("desktopLyric", fromPlayer = true).hasMiniDock())
         assertFalse(CommentRoute.hasMiniDock())
         assertFalse(PlayDetailRoute(true).hasMiniDock())
     }
@@ -55,6 +57,18 @@ class NavigationMiniDockTest {
         assertFalse(isMiniCoverReturn(desktop, player, true))
         assertTrue(shouldReturnToExistingPlayer(desktop, player))
         assertFalse(shouldReturnToExistingPlayer(desktop, HomeRoute))
+    }
+
+    @Test fun playerDesktopLyricsNeverProvidesDockOrCoverReturnAnchor() {
+        val player = PlayDetailRoute(fromMiniPlayer = true)
+        val desktop = SettingsDetailRoute("desktopLyric", fromPlayer = true)
+        for (progress in listOf(null, 0f, .25f, .9f, 1f)) {
+            assertEquals(0f, miniDockDetailFraction(desktop, player, progress), 0f)
+            assertEquals(0f, miniDockDetailFraction(player, desktop, progress), 0f)
+        }
+        assertFalse(isMiniCoverReturn(player, desktop, true))
+        assertFalse(isMiniCoverReturn(desktop, player, true))
+        assertEquals("SettingsDetailRoute(category=desktopLyric)", SettingsDetailRoute("desktopLyric").toString())
     }
 
     @Test fun predictiveDockIsClippedToRevealedPageOrDepartingSettings() {

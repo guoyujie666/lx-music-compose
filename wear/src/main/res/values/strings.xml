@@ -425,4 +425,6 @@
     <string name="setting_player_crown_mode">Player crown</string>
     <string name="setting_player_crown_volume">Adjust volume</string>
     <string name="setting_player_crown_seek">Seek playback</string>
+    <string name="setting_battery_percent">Show battery percentage</string>
+    <string name="setting_battery_percent_hint">Show the watch battery next to the time</string>
 </resources>

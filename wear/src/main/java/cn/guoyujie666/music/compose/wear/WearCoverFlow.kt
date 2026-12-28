@@ -5,11 +5,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.runtime.saveable.rememberSaveable
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.MusicInfoMetaLocal
 import cn.guoyujie666.music.compose.wear.library.WearLibraryUiState
 import cn.guoyujie666.music.compose.wear.library.toWearTrack
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
@@ -30,11 +34,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.zIndex
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.Text
 import kotlin.math.abs
 import kotlinx.coroutines.Job
@@ -55,6 +61,10 @@ internal fun WearPlaylistFlowPages(
     onPlay: (String, List<MusicInfo>, Int, WearTrack, WearCoverFlight?) -> Unit,
     onDetails: (String) -> Unit,
     resolveArtwork: suspend (MusicInfo) -> String? = { null },
+    playbackQueue: List<WearTrack> = emptyList(),
+    currentQueueIndex: Int? = null,
+    currentOnlineSong: MusicInfo? = null,
+    isPlaying: Boolean = false,
     lists: @Composable ((String) -> Unit) -> Unit,
 ) {
     val artworkLookup = remember(resolveArtwork) { WearPlaylistArtworkLookup(resolveArtwork) }
@@ -79,6 +89,9 @@ internal fun WearPlaylistFlowPages(
         else if (id != null && exists) key(id) {
             val songs = library.songsOf(id)
             val tracks = remember(songs) { songs.map { it.toWearTrack() } }
+            val currentIndex = remember(songs, currentMediaId, playbackQueue, currentQueueIndex, currentOnlineSong) {
+                coverFlowPlayingIndex(songs, currentMediaId, playbackQueue, currentQueueIndex, currentOnlineSong)
+            }
             val latestSongs by rememberUpdatedState(songs)
             val active = routeVisible && pages.settledPage == 1 && !pages.isScrollInProgress
             if (tracks.isEmpty()) {
@@ -90,7 +103,8 @@ internal fun WearPlaylistFlowPages(
             } else {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     WearCoverGallery(queue = tracks, songs = songs, artworkLookup = artworkLookup,
-                        initialIndex = tracks.indexOfFirst { it.mediaId == currentMediaId }.coerceAtLeast(0),
+                        initialIndex = currentIndex ?: 0,
+                        currentIndex = currentIndex, isPlaying = isPlaying,
                         coverSize = minOf(maxWidth * .60f, maxHeight * .53f), top = maxHeight * .135f,
                         modifier = Modifier.fillMaxSize(), interactive = active, canOpen = canPlay,
                         onSelect = { index, chosen, display, flight ->
@@ -106,6 +120,37 @@ internal fun WearPlaylistFlowPages(
             }
         }
     }
+}
+
+/**
+ * The center pager position is just browsing. Resolve the real playing row
+ * separately, and never mark all copies of a duplicate media ID.
+ */
+internal fun coverFlowPlayingIndex(
+    songs: List<MusicInfo>,
+    currentMediaId: String?,
+    playbackQueue: List<WearTrack>,
+    currentQueueIndex: Int?,
+    currentOnlineSong: MusicInfo?,
+): Int? {
+    val id = currentMediaId ?: return null
+    val matchingSource = currentOnlineSong?.takeIf { it.id == id }?.source
+    val matches = songs.indices.filter { i ->
+        songs[i].id == id && (matchingSource == null || songs[i].source == matchingSource)
+    }
+    if (matches.size <= 1) return matches.singleOrNull()
+
+    // buildWearQueue drops local rows lacking a playable path. Compare the
+    // actual queue order before using its index to identify a duplicate.
+    val playableRows = songs.indices.filter { i ->
+        val song = songs[i]
+        !song.isLocal || !(song.meta as? MusicInfoMetaLocal)?.filePath.isNullOrBlank()
+    }
+    if (playableRows.size != playbackQueue.size ||
+        playableRows.indices.any { i -> songs[playableRows[i]].id != playbackQueue[i].mediaId }) return null
+    val queueIndex = currentQueueIndex ?: return null
+    if (playbackQueue.getOrNull(queueIndex)?.mediaId != id) return null
+    return playableRows.getOrNull(queueIndex)?.takeIf { it in matches }
 }
 
 @Composable
@@ -124,6 +169,7 @@ private fun WearTrack.coverRef() = artworkUri ?: mediaId?.takeIf(::isLocalAudioR
 private fun WearCoverGallery(
     queue: List<WearTrack>, songs: List<MusicInfo>, artworkLookup: WearPlaylistArtworkLookup, initialIndex: Int, coverSize: androidx.compose.ui.unit.Dp,
     top: androidx.compose.ui.unit.Dp, modifier: Modifier, interactive: Boolean, canOpen: Boolean,
+    currentIndex: Int?, isPlaying: Boolean,
     onSelect: (Int, WearTrack, WearTrack, WearCoverFlight?) -> Boolean, onBrowse: () -> Unit,
 ) {
     // Bundle-saveable stable keys keep the centered song when the queue is edited.
@@ -222,8 +268,28 @@ private fun WearCoverGallery(
         }
         Column(Modifier.align(Alignment.TopCenter).offset(y = top + coverSize + 3.dp).fillMaxWidth(.73f),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(track.title, style = MaterialTheme.typography.titleSmall, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
+            val current = selected == currentIndex
+            val status = stringResource(if (isPlaying) R.string.track_status_playing else R.string.track_status_paused)
+            Row(
+                modifier = Modifier.fillMaxWidth().testTag("wear-flow-title").semantics(mergeDescendants = true) {
+                    if (current) stateDescription = status
+                },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                if (current) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp).testTag("wear-flow-play-marker"),
+                    )
+                    Spacer(Modifier.width(3.dp))
+                }
+                Text(track.title, modifier = Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
             Text(track.artist, style = MaterialTheme.typography.labelSmall, maxLines = 1,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
         }

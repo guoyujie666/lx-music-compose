@@ -23,7 +23,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.GestureInclusion
@@ -51,6 +53,7 @@ import androidx.wear.compose.material3.TimeSource
 import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.TimeTextDefaults
 import androidx.wear.compose.material3.timeTextCurvedText
+import androidx.wear.compose.material3.timeTextSeparator
 import cn.guoyujie666.music.compose.wear.settings.WearScreenType
 
 internal val LocalWatchWindow = staticCompositionLocalOf { true }
@@ -109,21 +112,41 @@ internal fun <T : Any> WearDialog(target: T?, onDismissRequest: () -> Unit, cont
 }
 
 @Composable
-internal fun WearTimeText(source: TimeSource) {
+internal fun WearTimeText(source: TimeSource, showBatteryPercent: Boolean = false) {
+    // The playback target can be a phone; this is always the local watch's status.
+    // Do not even register a receiver when disabled or in a phone-sized preview.
+    val percent = if (showBatteryPercent && LocalWatchWindow.current) rememberLocalWatchBatteryPercent() else null
+    val locale = LocalConfiguration.current.locales[0]
+    val battery = remember(percent, locale) { percent?.let { localizedWatchBatteryPercent(it, locale) } }
     val background = MaterialTheme.colorScheme.background.copy(alpha = 0.94f)
+    val batteryTag = if (battery != null) Modifier.testTag("wear-time-battery") else Modifier
     if (LocalConfiguration.current.isScreenRound) {
         val style = TimeTextDefaults.timeTextStyle(color = MaterialTheme.colorScheme.onBackground)
-        TimeText(timeSource = source, backgroundColor = background) { time ->
-            timeTextCurvedText(time, style)
+        if (battery == null) {
+            // Keep the original clock exactly unchanged when the optional status is off.
+            TimeText(timeSource = source, backgroundColor = background) { time ->
+                timeTextCurvedText(time, style)
+            }
+        } else {
+            // More sweep than the clock alone, so the native curved status row
+            // accommodates translated 12h time, 100%, and accessibility fonts.
+            TimeText(modifier = batteryTag, timeSource = source, backgroundColor = background,
+                maxSweepAngle = 120f) { time ->
+                timeTextCurvedText(time, style)
+                timeTextSeparator(style)
+                timeTextCurvedText(battery, style)
+            }
         }
     } else {
         Box(Modifier.fillMaxWidth().padding(top = 2.dp), contentAlignment = Alignment.TopCenter) {
+            val time = source.currentTime()
             Text(
-                text = source.currentTime(),
+                text = if (battery == null) time else "$time · $battery",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
-                modifier = Modifier.background(background, RoundedCornerShape(50))
+                overflow = TextOverflow.Ellipsis,
+                modifier = batteryTag.background(background, RoundedCornerShape(50))
                     .padding(horizontal = 5.dp),
             )
         }

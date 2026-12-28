@@ -24,7 +24,7 @@ class WearCoverFlowPlaybackTest {
             ready.await()
         }
         coordinator.start(songs, 2, tracks[2], recordTrial = true)
-        assertEquals(WearCoverFlowPending(tracks[2], loading = true), coordinator.pending.value)
+        assertEquals(WearCoverFlowPending(tracks[2], loading = true, song = songs[2]), coordinator.pending.value)
         yield()
         assertEquals(songs, actual?.songs)
         assertEquals(2, actual?.index)
@@ -43,7 +43,7 @@ class WearCoverFlowPlaybackTest {
         }
         controller.start(songs, 1, tracks[1], recordTrial = false)
         yield()
-        assertEquals(WearCoverFlowPending(tracks[1], loading = false, error = "Failed"), controller.pending.value)
+        assertEquals(WearCoverFlowPending(tracks[1], loading = false, error = "Failed", song = songs[1]), controller.pending.value)
         controller.retry()
         assertTrue(controller.pending.value?.loading == true)
         yield()
@@ -64,7 +64,7 @@ class WearCoverFlowPlaybackTest {
         yield()
         stale.complete(false)
         yield()
-        assertEquals(WearCoverFlowPending(tracks[1], loading = true), controller.pending.value)
+        assertEquals(WearCoverFlowPending(tracks[1], loading = true, song = songs[1]), controller.pending.value)
         controller.cancel()
         latest.complete(true)
         yield()

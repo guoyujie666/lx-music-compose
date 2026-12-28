@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +16,7 @@ import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
@@ -26,6 +28,7 @@ import androidx.navigation3.ui.NavDisplay
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import cn.guoyujie666.music.compose.ui.home.LocalMiniPlayerBottomPadding
 import cn.guoyujie666.music.compose.ui.common.LocalPlayerCover
 import cn.guoyujie666.music.compose.ui.common.PlayerCover
 import cn.guoyujie666.music.compose.ui.common.PlayerCoverImage
@@ -61,6 +64,30 @@ class MiniDockLayerUiTest {
         assertSide(Color.Blue, Color.Red)
         compose.runOnIdle { progress.value = 0f }
         assertSide(Color.Blue, Color.Blue)
+    }
+
+    @Test fun desktopLyricsUsesOriginSpecificPaddingEvenWhileBothPagesAreComposed() {
+        val showingPlayerChild = mutableStateOf(true)
+        compose.setContent {
+            CompositionLocalProvider(LocalMiniPlayerBottomPadding provides 54.dp) {
+                Column {
+                    if (showingPlayerChild.value) {
+                        SettingsMiniDockPadding(SettingsDetailRoute("desktopLyric", fromPlayer = true)) {
+                            Box(Modifier.size(width = 60.dp, height = 24.dp + LocalMiniPlayerBottomPadding.current)
+                                .testTag("playerChildSpacer"))
+                        }
+                    }
+                    SettingsMiniDockPadding(SettingsDetailRoute("desktopLyric")) {
+                        Box(Modifier.size(width = 60.dp, height = 24.dp + LocalMiniPlayerBottomPadding.current)
+                            .testTag("settingsSpacer"))
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("playerChildSpacer").assertHeightIsEqualTo(24.dp)
+        compose.onNodeWithTag("settingsSpacer").assertHeightIsEqualTo(78.dp)
+        compose.runOnIdle { showingPlayerChild.value = false }
+        compose.onNodeWithTag("settingsSpacer").assertHeightIsEqualTo(78.dp)
     }
 
     @Test fun staleMiniAnchorCannotShrinkPlayerArtworkOnUnrelatedReturn() {

@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /** UI-only projection of the row selected from Cover Flow, never forged into the service state. */
-internal data class WearCoverFlowPending(val track: WearTrack, val loading: Boolean, val error: String? = null)
+internal data class WearCoverFlowPending(val track: WearTrack, val loading: Boolean, val error: String? = null, val song: MusicInfo? = null)
 
 internal data class WearCoverFlowSelection(
     val songs: List<MusicInfo>,
@@ -56,7 +56,7 @@ internal class WearCoverFlowPlayback(
         val token = ++generation
         worker?.cancel()
         selection = request
-        _pending.value = WearCoverFlowPending(request.track, loading = true)
+        _pending.value = WearCoverFlowPending(request.track, loading = true, song = request.song)
         worker = scope.launch {
             val ready = try {
                 execute(request)
@@ -71,7 +71,7 @@ internal class WearCoverFlowPlayback(
                 _pending.value = null
                 selection = null
             } else {
-                _pending.value = WearCoverFlowPending(request.track, loading = false, error = failureText())
+                _pending.value = WearCoverFlowPending(request.track, loading = false, error = failureText(), song = request.song)
             }
         }
     }

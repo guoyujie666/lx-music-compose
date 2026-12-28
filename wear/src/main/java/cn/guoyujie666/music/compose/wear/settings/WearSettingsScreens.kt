@@ -408,6 +408,7 @@ internal fun WearAppearanceSettingsScreen(
     onSelectLanguage: (String?) -> Unit,
     onToggleShareBackground: (Boolean) -> Unit = {},
     onToggleCoverFlow: (Boolean) -> Unit = {},
+    onToggleBatteryPercent: (Boolean) -> Unit = {},
 ) {
     val state = rememberTransformingLazyColumnState()
     // Recreate transformed surfaces when motion changes, retaining the scroll anchor.
@@ -466,6 +467,18 @@ internal fun WearAppearanceSettingsScreen(
                         transformation = SurfaceTransformation(spec),
                         label = { Text(stringResource(R.string.cover_flow_setting)) },
                         secondaryLabel = { Text(stringResource(R.string.cover_flow_setting_hint)) },
+                    )
+                }
+                item {
+                    SwitchButton(
+                        checked = uiState.showBatteryPercent,
+                        onCheckedChange = onToggleBatteryPercent,
+                        modifier = Modifier.fillMaxWidth().testTag("wear-battery-percent-setting")
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        label = { Text(stringResource(R.string.setting_battery_percent), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = { Text(stringResource(R.string.setting_battery_percent_hint)) },
                     )
                 }
                 item {
