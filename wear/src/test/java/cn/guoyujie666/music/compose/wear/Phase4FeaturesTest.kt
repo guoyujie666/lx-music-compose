@@ -1,6 +1,11 @@
 package cn.guoyujie666.music.compose.wear
 
 import android.content.Context
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import java.io.File
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -130,21 +135,69 @@ class Phase4FeaturesTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = SettingsManager(context)
         val cacheManager = WearPlaybackCacheManager(context, settings)
-        // The service creates its factory only once. New data sources must
-        // honour the setting on this same factory after every change.
+        val cacheDir = File(context.cacheDir, "wear_media_cache")
+
+        // Creating the manager, shared factory and even a media source is not an
+        // instruction to open the cache. The first media read initializes it.
         val factory = cacheManager.buildDataSourceFactory()
+        val firstSource = factory.createDataSource()
+        assertFalse(cacheDir.exists())
         cacheManager.setCacheLimitMb(500)
         withTimeout(5_000) { cacheManager.cacheLimitFlow.first { it == 500 } }
         assertEquals("500", settings.getSettings().cacheSize)
-        assertTrue(factory.createDataSource() is androidx.media3.datasource.cache.CacheDataSource)
-        cacheManager.setCacheLimitMb(0)
-        withTimeout(5_000) { cacheManager.cacheLimitFlow.first { it == 0 } }
-        assertEquals("0", settings.getSettings().cacheSize)
-        assertTrue(factory.createDataSource() !is androidx.media3.datasource.cache.CacheDataSource)
-        cacheManager.setCacheLimitMb(WearPlaybackCacheManager.DEFAULT_LIMIT_MB)
-        withTimeout(5_000) { cacheManager.cacheLimitFlow.first { it == WearPlaybackCacheManager.DEFAULT_LIMIT_MB } }
-        assertEquals(0L, cacheManager.clearCache())
-        assertTrue(factory.createDataSource() is androidx.media3.datasource.cache.CacheDataSource)
+        assertFalse(cacheDir.exists())
+
+        val file = File(context.cacheDir, "cached_data_test.bin").apply { writeBytes(ByteArray(128) { it.toByte() }) }
+        val uri = Uri.fromFile(file)
+        fun readFully(source: DataSource): Int {
+            try {
+                source.open(DataSpec(uri))
+                val output = ByteArray(64)
+                var count = 0
+                while (true) {
+                    val read = source.read(output, 0, output.size)
+                    if (read == C.RESULT_END_OF_INPUT) return count
+                    count += read
+                }
+            } finally {
+                source.close()
+            }
+        }
+        try {
+            assertEquals(128, readFully(firstSource))
+            assertTrue(cacheDir.exists())
+            assertTrue(cacheManager.isFullyCached(uri.toString()))
+            cacheManager.setCacheLimitMb(0)
+            withTimeout(5_000) { cacheManager.cacheLimitFlow.first { it == 0 } }
+            assertEquals("0", settings.getSettings().cacheSize)
+            // The same source can be reopened and must choose the new policy.
+            assertEquals(128, readFully(firstSource))
+            assertFalse(cacheManager.isFullyCached(uri.toString()))
+            assertEquals(0L, cacheManager.currentUsageBytes())
+
+            cacheManager.setCacheLimitMb(WearPlaybackCacheManager.DEFAULT_LIMIT_MB)
+            withTimeout(5_000) { cacheManager.cacheLimitFlow.first { it == WearPlaybackCacheManager.DEFAULT_LIMIT_MB } }
+            assertEquals(128, readFully(factory.createDataSource()))
+            assertTrue(cacheManager.isFullyCached(uri.toString()))
+            assertEquals(0L, cacheManager.clearCache())
+            assertFalse(cacheManager.isFullyCached(uri.toString()))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun startupCacheMigrationCannotOverwriteImmediateUserChange(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = SettingsManager(context)
+        context.getSharedPreferences("wear_playback_cache_prefs", Context.MODE_PRIVATE).edit()
+            .putInt("cache_limit_mb", 1024).putBoolean("cache_limit_migrated", false).commit()
+        val cacheManager = WearPlaybackCacheManager(context, settings)
+        cacheManager.setCacheLimitMb(100)
+        withTimeout(5_000) { cacheManager.cacheLimitFlow.first { it == 100 } }
+        assertEquals("100", settings.getSettings().cacheSize)
+        assertTrue(context.getSharedPreferences("wear_playback_cache_prefs", Context.MODE_PRIVATE)
+            .getBoolean("cache_limit_migrated", false))
     }
 
     @Test

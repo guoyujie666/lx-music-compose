@@ -147,8 +147,9 @@ internal fun WearTrackCover(
     isCurrent: Boolean = false,
     isPlaying: Boolean = false,
     modifier: Modifier = Modifier,
+    imageSizePx: Int = 96,
 ) {
-    val localThumb = rememberWearTrackThumbnail(artworkUri)
+    val localThumb = rememberWearTrackThumbnail(artworkUri, imageSizePx)
     val isRemoteOrImageUri = remember(artworkUri) {
         if (artworkUri.isNullOrBlank()) return@remember false
         val scheme = Uri.parse(artworkUri).scheme?.lowercase()
@@ -193,11 +194,11 @@ internal fun WearTrackCover(
         } else if (isRemoteOrImageUri && artworkUri != null) {
             val context = LocalContext.current
             AsyncImage(
-                model = remember(context, artworkUri) {
+                model = remember(context, artworkUri, imageSizePx) {
                     ImageRequest.Builder(context)
                         .data(onlineCoverUrl(artworkUri) ?: artworkUri)
-                        .size(96)
-                        .crossfade(true)
+                        .size(imageSizePx)
+                        .crossfade(imageSizePx <= 96)
                         .build()
                 },
                 contentDescription = null,

@@ -383,6 +383,7 @@ internal fun WearAppearanceSettingsScreen(
     onSelectAppearanceMode: (AppearanceMode) -> Unit,
     onSelectLanguage: (String?) -> Unit,
     onToggleShareBackground: (Boolean) -> Unit = {},
+    onToggleCoverFlow: (Boolean) -> Unit = {},
 ) {
     val state = rememberTransformingLazyColumnState()
     // Recreate transformed surfaces when motion changes, retaining the scroll anchor.
@@ -429,6 +430,18 @@ internal fun WearAppearanceSettingsScreen(
                             .transformedHeight(this, spec),
                         transformation = SurfaceTransformation(spec),
                         label = { Text(stringResource(R.string.setting_share_background), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+                item {
+                    SwitchButton(
+                        checked = uiState.coverFlowEnabled,
+                        onCheckedChange = onToggleCoverFlow,
+                        modifier = Modifier.fillMaxWidth().testTag("wear-cover-flow-setting")
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        label = { Text(stringResource(R.string.cover_flow_setting)) },
+                        secondaryLabel = { Text(stringResource(R.string.cover_flow_setting_hint)) },
                     )
                 }
                 item {

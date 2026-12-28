@@ -13,6 +13,8 @@ import cn.guoyujie666.music.compose.core.songlist.SongListManager
 import java.io.File
 import kotlin.random.Random
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -148,6 +150,24 @@ class WearPlaylistOperationsTest {
         assertEquals(listOf("1"), filterPlaylistSongs(songs, "aurora").map { it.id })
         assertEquals(listOf("2"), filterPlaylistSongs(songs, "outrun").map { it.id })
         assertEquals(listOf("1", "2"), filterPlaylistSongs(songs, "   ").map { it.id })
+    }
+
+    @Test
+    fun backgroundInitialSnapshotRestoresPersistedPlaylistsAndDoesNotOverwriteNewMutation(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val lists = SongListManager(context)
+        val saved = onlineSong("saved", "Saved", "A")
+        val newer = onlineSong("newer", "Newer", "B")
+        lists.setSongs(ListIds.LOVE, listOf(saved))
+        val custom = lists.createList("Before launch")
+        lists.setSongs(custom.id, listOf(saved))
+        val controller = WearLibraryController(context, lists, BackupManager(context, lists), SettingsManager(context))
+        // This mutation can race the launch-time background snapshot.
+        controller.addSongsToPlaylist(custom.id, listOf(newer))
+        val loaded = withTimeout(5_000) { controller.uiState.first { !it.isLoading } }
+        assertEquals(listOf(saved, newer), loaded.songsOf(custom.id))
+        assertTrue(loaded.isLoved(saved.id))
+        assertEquals(listOf(saved, newer), lists.getSongs(custom.id))
     }
 
     @Test fun trialPlayMovesOnlyTheSelectedSongToTheConfiguredEnd() {

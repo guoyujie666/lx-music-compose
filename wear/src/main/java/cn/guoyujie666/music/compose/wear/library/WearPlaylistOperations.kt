@@ -69,6 +69,7 @@ internal data class WearLibraryUiState(
     val playlists: List<WearPlaylistSummary> = emptyList(),
     val songsByListId: Map<String, List<MusicInfo>> = emptyMap(),
     val lovedSongIds: Set<String> = emptySet(),
+    val isLoading: Boolean = false,
 ) {
     fun songsOf(listId: String): List<MusicInfo> = songsByListId[listId].orEmpty()
 

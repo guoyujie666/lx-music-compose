@@ -56,6 +56,9 @@ import cn.guoyujie666.music.compose.wear.settings.WearScreenType
 internal val LocalWatchWindow = staticCompositionLocalOf { true }
 private val LocalSystemReduceMotion = staticCompositionLocalOf<Boolean?> { null }
 
+@Composable
+internal fun wearCoverReduceMotion(): Boolean = LocalSystemReduceMotion.current ?: LocalReduceMotion.current
+
 // Navigation3 also reads isScreenRound to clip the entire destination during swipe-back.
 internal fun Configuration.forScreenType(type: WearScreenType): Configuration {
     val shape = when (type) {

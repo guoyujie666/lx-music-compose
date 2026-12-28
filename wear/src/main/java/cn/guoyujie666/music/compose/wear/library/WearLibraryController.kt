@@ -40,16 +40,16 @@ internal class WearLibraryController @Inject constructor(
     private val settingsManager: SettingsManager,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val _uiState = MutableStateFlow(buildSnapshot())
+    private val snapshotLock = Any()
+    // JSON decoding of every playlist must not run synchronously during Activity
+    // injection. The combined flow emits the initial snapshot on Default.
+    private val _uiState = MutableStateFlow(WearLibraryUiState(isLoading = true))
     val uiState: StateFlow<WearLibraryUiState> = _uiState.asStateFlow()
 
     init {
         scope.launch {
-            combine(songListManager.lists, songListManager.songsVersion) { _, _ ->
-                buildSnapshot()
-            }.collect { snapshot ->
-                _uiState.value = snapshot
-            }
+            combine(songListManager.lists, songListManager.songsVersion) { _, _ -> Unit }
+                .collect { refreshNow() }
         }
     }
 
@@ -101,7 +101,9 @@ internal class WearLibraryController @Inject constructor(
         )
     }
 
-    private fun refreshNow() {
+    // Serialize snapshot builds/publication so an older background read cannot
+    // publish after a newer immediate refresh following a user mutation.
+    private fun refreshNow() = synchronized(snapshotLock) {
         _uiState.value = buildSnapshot()
     }
 

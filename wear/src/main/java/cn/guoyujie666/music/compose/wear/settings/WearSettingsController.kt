@@ -40,6 +40,7 @@ internal data class WearSettingsUiState(
     val sourceNameType: String = "alias",
     val coverColorsEnabled: Boolean = true,
     val shareBackground: Boolean = false,
+    val coverFlowEnabled: Boolean = false,
     val appearanceMode: AppearanceMode = AppearanceMode.Dark,
     val langId: String? = null,
     val cacheLimitMb: Int = WearPlaybackCacheManager.DEFAULT_LIMIT_MB,
@@ -60,6 +61,7 @@ internal class WearSettingsController @Inject constructor(
         WearSettingsUiState(
             screenType = WearScreenType.fromKey(prefs.getString(KEY_SCREEN_TYPE, null)),
             audioOffloadEnabled = isAudioOffloadEnabled(),
+            coverFlowEnabled = prefs.getBoolean(KEY_COVER_FLOW, false),
             autoSkipFailedTrack = prefs.getBoolean(KEY_AUTO_SKIP_FAILED, true),
             cacheLimitMb = cacheManager.cacheLimitMb(),
         ),
@@ -86,11 +88,13 @@ internal class WearSettingsController @Inject constructor(
         }
         scope.launch {
             cacheManager.cacheLimitFlow.collect { limit ->
+                // Activity.onStart already refreshes usage. Do not scan the
+                // same cache again at injection for the initial unchanged limit.
+                if (limit == _uiState.value.cacheLimitMb) return@collect
                 val usage = cacheManager.currentUsageBytes()
                 _uiState.update { it.copy(cacheLimitMb = limit, cacheUsageBytes = usage) }
             }
         }
-        refreshCacheUsage()
     }
 
     fun refreshCacheUsage() {
@@ -142,6 +146,11 @@ internal class WearSettingsController @Inject constructor(
         }
     }
 
+    fun setCoverFlowEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_COVER_FLOW, enabled).apply()
+        _uiState.update { it.copy(coverFlowEnabled = enabled) }
+    }
+
     fun setShareBackground(enabled: Boolean) {
         scope.launch {
             settingsManager.updateThemeColors { copy(shareBackground = enabled) }
@@ -180,13 +189,13 @@ internal class WearSettingsController @Inject constructor(
 
     private fun updateCoreSetting(transform: (cn.guoyujie666.music.compose.core.model.AppSetting) -> cn.guoyujie666.music.compose.core.model.AppSetting) {
         scope.launch {
-            val current = settingsManager.getSettings()
-            settingsManager.updateSettings(transform(current))
+            settingsManager.transformSettings { transform(this) }
         }
     }
 
     companion object {
         internal const val PREFS_NAME = "wear_extra_settings"
+        private const val KEY_COVER_FLOW = "cover_flow_enabled"
         private const val KEY_SCREEN_TYPE = "screen_type"
         internal const val KEY_AUTO_SKIP_FAILED = "auto_skip_failed"
         internal const val KEY_SAVE_PLAY_TIME = "save_play_time"

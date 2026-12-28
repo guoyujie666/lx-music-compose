@@ -63,7 +63,13 @@ private fun Color.limitDarkSurface(): Color {
 }
 
 private val watchArtworkCache by lazy { LruCache<String, PlayerArtwork>(6) }
-private val watchThumbnailCache by lazy { LruCache<String, ImageBitmap>(48) }
+// Bound resident bytes too: gallery covers are larger than queue-row thumbnails.
+private val watchThumbnailCache by lazy {
+    object : LruCache<String, ImageBitmap>(4 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap) =
+            ((value.asAndroidBitmap().allocationByteCount.toLong() + 1023L) / 1024L).coerceAtLeast(1).toInt()
+    }
+}
 
 /** Optional preview/test hook to inject deterministic track covers and thumbnails without disk/network I/O. */
 internal val LocalWearArtworkOverride = staticCompositionLocalOf<(String?) -> ImageBitmap?> { { null } }
@@ -129,20 +135,21 @@ private fun rememberWearPlayerArtwork(artworkUri: String?): PlayerArtwork? {
 }
 
 @Composable
-internal fun rememberWearTrackThumbnail(artworkUri: String?): ImageBitmap? {
+internal fun rememberWearTrackThumbnail(artworkUri: String?, targetSize: Int = TRACK_THUMBNAIL_SIZE): ImageBitmap? {
     val override = LocalWearArtworkOverride.current(artworkUri)
     if (override != null) return override
     val context = LocalContext.current
     val isLocalMedia = artworkUri != null && isLocalAudioReference(artworkUri)
-    var thumbnail by remember(context, artworkUri) {
-        mutableStateOf(if (isLocalMedia) watchThumbnailCache.get(artworkUri) else null)
+    val cacheKey = remember(artworkUri, targetSize) { "$targetSize:$artworkUri" }
+    var thumbnail by remember(context, cacheKey) {
+        mutableStateOf(if (isLocalMedia) watchThumbnailCache.get(cacheKey) else null)
     }
-    LaunchedEffect(context, artworkUri, isLocalMedia) {
+    LaunchedEffect(context, cacheKey, isLocalMedia) {
         if (!isLocalMedia || thumbnail != null) return@LaunchedEffect
         val uri = localAudioUri(artworkUri)
         thumbnail = withContext(Dispatchers.IO) {
-            loadLocalCover(context, uri, TRACK_THUMBNAIL_SIZE)?.asImageBitmap()
-        }?.also { watchThumbnailCache.put(artworkUri, it) }
+            loadLocalCover(context, uri, targetSize)?.asImageBitmap()
+        }?.also { watchThumbnailCache.put(cacheKey, it) }
     }
     return thumbnail
 }

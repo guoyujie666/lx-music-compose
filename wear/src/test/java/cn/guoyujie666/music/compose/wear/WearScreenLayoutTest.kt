@@ -173,7 +173,7 @@ class WearScreenLayoutTest {
                 )
             }
         }
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(5)
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(6)
         composeRule.onNodeWithText(context.getString(R.string.screen_type_auto)).assertIsSelected()
         composeRule.onNodeWithText(context.getString(R.string.screen_type_round)).performClick().assertIsSelected()
         assertEquals(WearScreenType.Round, type.value)

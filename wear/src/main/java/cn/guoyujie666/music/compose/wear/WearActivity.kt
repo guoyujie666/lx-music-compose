@@ -48,10 +48,12 @@ import cn.guoyujie666.music.compose.wearsync.PlaybackTarget
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 @AndroidEntryPoint
@@ -82,6 +84,7 @@ class WearActivity : ComponentActivity() {
     private var openNowPlaying by mutableStateOf(false)
     private var tileLaunchTarget by mutableStateOf<String?>(null)
     private var libraryLoad: Job? = null
+    private var storageLoad: Job? = null
     private var onlinePlayJob: Job? = null
     private var sourceSwitchJob: Job? = null
     private val audioPermission = wearAudioReadPermission()
@@ -101,7 +104,6 @@ class WearActivity : ComponentActivity() {
         tileLaunchTarget = intent?.getStringExtra(LxWearTileService.EXTRA_TILE_TARGET)
         player = WearPlayerConnection(applicationContext)
         fileRepository = WearFileRepository(applicationContext)
-        refreshStorageAccess()
 
         setContent {
             val playback by player.state.collectAsStateWithLifecycle()
@@ -310,6 +312,7 @@ class WearActivity : ComponentActivity() {
                     onSelectSourceNameType = settingsController::setSourceNameType,
                     onToggleCoverColors = settingsController::setCoverColorsEnabled,
                     onToggleShareBackground = settingsController::setShareBackground,
+                    onToggleCoverFlow = settingsController::setCoverFlowEnabled,
                     onSelectScreenType = settingsController::setScreenType,
                     onSelectAppearanceMode = settingsController::setAppearanceMode,
                     onSelectLanguage = settingsController::setLanguage,
@@ -504,6 +507,7 @@ class WearActivity : ComponentActivity() {
 
     override fun onStop() {
         libraryLoad?.cancel()
+        storageLoad?.cancel()
         onlinePlayJob?.cancel()
         sourceSwitchJob?.cancel()
         syncController.stopLanScan()
@@ -513,9 +517,17 @@ class WearActivity : ComponentActivity() {
     }
 
     private fun refreshStorageAccess() {
-        hasAllFilesAccess = fileRepository.hasAllFilesAccess()
-        canWriteSharedFiles = fileRepository.hasAllFilesAccess(write = true)
-        storageRoots = fileRepository.roots()
+        storageLoad?.cancel()
+        storageLoad = lifecycleScope.launch {
+            // getExternalFilesDir and mkdirs may perform filesystem/Binder I/O.
+            // Keep root creation off the UI thread, including the first launch.
+            val (read, write, roots) = withContext(Dispatchers.IO) {
+                Triple(fileRepository.hasAllFilesAccess(), fileRepository.hasAllFilesAccess(write = true), fileRepository.roots())
+            }
+            hasAllFilesAccess = read
+            canWriteSharedFiles = write
+            storageRoots = roots
+        }
     }
 
     private fun launchAllFilesAccessSettings(write: Boolean = false) {
