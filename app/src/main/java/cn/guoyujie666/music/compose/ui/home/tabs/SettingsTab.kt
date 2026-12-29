@@ -68,6 +68,8 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import cn.guoyujie666.music.compose.core.player.MediaPlaylistPickerAction
+import cn.guoyujie666.music.compose.core.player.XiaomiBackgroundPlaylistPopup
+import cn.guoyujie666.music.compose.ui.common.XiaomiPlaylistPopupGuide
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -232,6 +234,9 @@ private fun PlayerSettings(viewModel: SettingsViewModel, playerViewModel: Player
         notificationsEnabled = MediaPlaylistPickerAction.canPostPickerNotification(context)
         onPauseOrDispose { }
     }
+    var editPopupGuide by rememberSaveable { mutableStateOf(false) }
+    val popupGuideTitle = stringResource(R.string.media_playlist_popup_title)
+    val popupGuideDescription = stringResource(R.string.media_playlist_popup_setting_description)
     val notificationPermissionTitle = stringResource(R.string.media_playlist_notification_permission)
     val notificationPermissionDescription = stringResource(R.string.media_playlist_notification_permission_desc)
     val audioOffloadTitle = t("setting_audio_offload")
@@ -252,6 +257,9 @@ private fun PlayerSettings(viewModel: SettingsViewModel, playerViewModel: Player
         toggle(audioOffloadTitle, audioOffloadDescription, settings.isEnableAudioOffload) { viewModel.update { copy(isEnableAudioOffload = it) } }
         toggle("歌词翻译", checked = settings.isShowLyricTranslation) { viewModel.update { copy(isShowLyricTranslation = it) } }
         toggle("通知栏显示封面", checked = settings.isShowNotificationImage) { viewModel.update { copy(isShowNotificationImage = it) } }
+        if (XiaomiBackgroundPlaylistPopup.isSupportedDevice()) {
+            action(popupGuideTitle, popupGuideDescription) { editPopupGuide = true }
+        }
         if (!notificationsEnabled) {
             action(notificationPermissionTitle, notificationPermissionDescription) {
                 val manager = context.getSystemService(android.app.NotificationManager::class.java)
@@ -272,6 +280,7 @@ private fun PlayerSettings(viewModel: SettingsViewModel, playerViewModel: Player
         toggle("自动清空已播放列表", checked = settings.isAutoCleanPlayedList) { viewModel.update { copy(isAutoCleanPlayedList = it) } }
         toggle("蓝牙歌词", "蓝牙设备上显示当前歌词", settings.isShowBluetoothLyric) { viewModel.update { copy(isShowBluetoothLyric = it) } }
     }
+    if (editPopupGuide) XiaomiPlaylistPopupGuide(onDismiss = { editPopupGuide = false })
     PlaySettingsContent(playerViewModel, playbackTitle = t("playback_adjustments"))
 }
 

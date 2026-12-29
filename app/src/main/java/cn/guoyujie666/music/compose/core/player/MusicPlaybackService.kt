@@ -136,7 +136,7 @@ class MusicPlaybackService : MediaLibraryService() {
         val commands = PhoneMediaSessionCallback(
             player = playerController,
             playlistSong = ::playlistSongForSession,
-            requestPlaylist = { MediaPlaylistPickerAction.requestUserSelection(this, it) },
+            requestPlaylist = { song, systemCaller -> MediaPlaylistPickerAction.requestUserSelection(this, song, systemCaller) },
         )
         val session = MediaLibrarySession.Builder(this, wrappedPlayer, commands)
             .setSessionActivity(sessionActivity)

@@ -15,4 +15,10 @@
     <string name="media_playlist_prompt">Tap to choose a playlist for the selected song.</string>
     <string name="media_playlist_notification_permission">Allow playlist selection notifications</string>
     <string name="media_playlist_notification_permission_desc">Show a prompt when the system media controls request a playlist.</string>
+    <string name="media_playlist_popup_title">Open playlist selector in background</string>
+    <string name="media_playlist_popup_description">Allow the system media control to open the playlist selector directly. In Xiaomi permissions, enable “Display pop-up windows while running in the background”. For lock screen use, also allow “Show on Lock screen” if needed. The system still requires unlock before showing your playlists. The app cannot check whether these permissions were granted.</string>
+    <string name="media_playlist_popup_setting_description">Manage Xiaomi background pop-up permission or turn off direct opening.</string>
+    <string name="media_playlist_popup_grant">Go to permissions</string>
+    <string name="media_playlist_popup_later">Not now</string>
+    <string name="media_playlist_popup_disable">Disable direct opening</string>
 </resources>

@@ -81,7 +81,7 @@ class PhoneMediaSessionActionsTest {
         val callback = PhoneMediaSessionCallback(
             player,
             playlistSong = { phoneSessionPlaylistSong(current.value, preparing.value) },
-            requestPlaylist = { song -> requests.add(song); SessionResult(SessionResult.RESULT_SUCCESS) },
+            requestPlaylist = { song, systemCaller -> assertFalse(systemCaller); requests.add(song); SessionResult(SessionResult.RESULT_SUCCESS) },
         )
         val stub = StubPlayer()
         val session = MediaLibrarySession.Builder(context, stub, callback)
@@ -149,7 +149,7 @@ class PhoneMediaSessionActionsTest {
     @Test fun untrustedControllerCannotOpenPickerOrChangeMode() {
         val player = mockk<PlayerController>(relaxed = true)
         var requested = false
-        val callback = PhoneMediaSessionCallback(player, { first }, { requested = true; SessionResult(SessionResult.RESULT_SUCCESS) })
+        val callback = PhoneMediaSessionCallback(player, { first }, { _, _ -> requested = true; SessionResult(SessionResult.RESULT_SUCCESS) })
         val stub = StubPlayer()
         val session = MediaLibrarySession.Builder(context, stub, callback)
             .setId(UUID.randomUUID().toString()).build()
@@ -208,7 +208,7 @@ class PhoneMediaSessionActionsTest {
 
     @Test fun eachModePublishesDistinctEnabledCustomVectorThroughMedia3LegacyProjection() {
         val player = mockk<PlayerController>(relaxed = true)
-        val callback = PhoneMediaSessionCallback(player, { first }, { SessionResult(SessionResult.RESULT_SUCCESS) })
+        val callback = PhoneMediaSessionCallback(player, { first }, { _, _ -> SessionResult(SessionResult.RESULT_SUCCESS) })
         val stub = StubPlayer()
         val session = MediaLibrarySession.Builder(context, stub, callback)
             .setId(UUID.randomUUID().toString())
@@ -241,6 +241,12 @@ class PhoneMediaSessionActionsTest {
             val project = legacy.javaClass.getDeclaredMethod(
                 "createPlaybackStateCompat", wrapper.javaClass,
             ).apply { isAccessible = true }
+            assertTrue(isSystemPlaylistPopupCaller(session, requireNotNull(session.mediaNotificationControllerInfo)))
+            val impersonatedProxy = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+                context.packageName, 813, android.os.Process.myUid(), 1, 1, true,
+                Bundle().apply { putBoolean("androidx.media3.session.MediaNotificationManager", true) }, true,
+            )
+            assertFalse(isSystemPlaylistPopupCaller(session, impersonatedProxy))
             val resources = mutableListOf<Int>()
             for (mode in MusicToggleModes.all) {
                 val buttons = phoneMediaButtonPreferences(context, mode, true)
@@ -270,8 +276,9 @@ class PhoneMediaSessionActionsTest {
 
     @Test fun trustedSystemControllerCommandUsesPickerPromptAndUntrustedImpersonatorIsRejected() {
         val player = mockk<PlayerController>(relaxed = true)
-        val callback = PhoneMediaSessionCallback(player, { first }) {
-            MediaPlaylistPickerAction.requestUserSelection(context, it)
+        val callback = PhoneMediaSessionCallback(player, { first }) { song, systemCaller ->
+            assertTrue(systemCaller)
+            MediaPlaylistPickerAction.requestUserSelection(context, song)
         }
         val stub = StubPlayer()
         val session = MediaLibrarySession.Builder(context, stub, callback)
@@ -286,6 +293,12 @@ class PhoneMediaSessionActionsTest {
             val impostor = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
                 "com.android.systemui", 812, 12345, 0, 0, false, Bundle.EMPTY, false,
             )
+            val otherTrusted = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+                "other.trusted.app", 813, 12346, 1, 1, true, Bundle.EMPTY, true,
+            )
+            assertTrue(isSystemPlaylistPopupCaller(session, systemUi))
+            assertFalse(isSystemPlaylistPopupCaller(session, impostor))
+            assertFalse(isSystemPlaylistPopupCaller(session, otherTrusted))
             val command = SessionCommand(SESSION_ADD_TO_PLAYLIST, Bundle.EMPTY)
             assertTrue(callback.onConnect(session, systemUi).availableSessionCommands.contains(command))
             assertEquals(SessionResult.RESULT_ERROR_PERMISSION_DENIED,

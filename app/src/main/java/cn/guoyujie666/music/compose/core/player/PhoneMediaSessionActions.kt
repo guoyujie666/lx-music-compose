@@ -84,7 +84,7 @@ internal fun CoroutineScope.bindPhoneMediaButtonPreferences(
 internal class PhoneMediaSessionCallback(
     private val player: PlayerController,
     private val playlistSong: () -> MusicInfo?,
-    private val requestPlaylist: (MusicInfo) -> SessionResult,
+    private val requestPlaylist: (MusicInfo, Boolean) -> SessionResult,
 ) : MediaLibrarySession.Callback {
     private fun canUseExtraActions(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean =
         controller.uid == Process.myUid() || controller.isTrusted ||
@@ -128,8 +128,9 @@ internal class PhoneMediaSessionCallback(
                 } else {
                     // Ignore all controller-supplied extras. Resolve the exact
                     // logical current song at the time the command is received.
-                    playlistSong()?.let(requestPlaylist)
-                        ?: SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE)
+                    playlistSong()?.let {
+                        requestPlaylist(it, isSystemPlaylistPopupCaller(session, controller))
+                    } ?: SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE)
                 }
             }
             SESSION_CYCLE_PLAY_MODE -> {
@@ -144,4 +145,21 @@ internal class PhoneMediaSessionCallback(
         }
         return Futures.immediateFuture(result)
     }
+}
+
+
+/** Media3 resolves SystemUI to its own actual local notification controller in
+ * live sessions. Never grant the background launch privilege just because a
+ * caller is trusted for ordinary playback, or because its hints claim to be
+ * a notification controller. */
+@OptIn(UnstableApi::class)
+internal fun isSystemPlaylistPopupCaller(
+    session: MediaSession,
+    controller: MediaSession.ControllerInfo,
+): Boolean {
+    if (!controller.isPackageNameVerified) return false
+    if (controller.packageName == "com.android.systemui" && controller.isTrusted && controller.uid >= 0) return true
+    return controller.uid == Process.myUid() &&
+        session.isMediaNotificationController(controller) &&
+        controller === session.mediaNotificationControllerInfo
 }

@@ -12,6 +12,8 @@ import cn.guoyujie666.music.compose.ui.home.viewmodel.PlayerViewModel
 import cn.guoyujie666.music.compose.ui.home.viewmodel.UserListViewModel
 import cn.guoyujie666.music.compose.ui.playdetail.NowPlayingPlaylistDialog
 import cn.guoyujie666.music.compose.ui.theme.LxMusicTheme
+import cn.guoyujie666.music.compose.ui.common.XiaomiPlaylistPopupGuide
+import org.robolectric.shadows.ShadowBuild
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -66,4 +68,31 @@ class PhoneMediaPlaylistPickerUiTest {
             assertEquals(1, dismissed)
         }
     }
+
+    @Test fun realPermissionGuideDeclineIsPersistedAndDoesNotEnableBackgroundPopup() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val popup = XiaomiBackgroundPlaylistPopup
+        ShadowBuild.setManufacturer("Xiaomi")
+        ShadowBuild.setBrand("Xiaomi")
+        popup.setChoice(context, XiaomiBackgroundPlaylistPopup.Choice.UNASKED)
+        var dismissed = false
+        try {
+            ui.setContent {
+                LxMusicTheme(darkTheme = false) {
+                    XiaomiPlaylistPopupGuide(onDismiss = { dismissed = true })
+                }
+            }
+            ui.onNodeWithText("Open playlist selector in background").assertIsDisplayed()
+            ui.onNodeWithText("Not now").performClick()
+            ui.runOnIdle {
+                assertTrue(dismissed)
+                assertEquals(XiaomiBackgroundPlaylistPopup.Choice.DECLINED, popup.choice(context))
+                assertFalse(popup.shouldOffer(context))
+                assertFalse(popup.mayRequestBackgroundPopup(context))
+            }
+        } finally {
+            popup.setChoice(context, XiaomiBackgroundPlaylistPopup.Choice.UNASKED)
+        }
+    }
+
 }

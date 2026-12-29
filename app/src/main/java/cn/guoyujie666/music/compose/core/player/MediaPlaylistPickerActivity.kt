@@ -31,8 +31,8 @@ import cn.guoyujie666.music.compose.ui.theme.LxMusicTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
-/** Only the immutable PendingIntents in MediaPlaylistPickerAction can open this
- * non-exported activity. No song IDs/URLs are accepted through MainActivity. */
+/** Only app-owned explicit intents and immutable PendingIntents in
+ * MediaPlaylistPickerAction open this non-exported activity. */
 @AndroidEntryPoint
 class MediaPlaylistPickerActivity : ComponentActivity() {
     private val player: PlayerViewModel by viewModels()
@@ -96,8 +96,8 @@ class MediaPlaylistPickerActivity : ComponentActivity() {
         unlocked = false
         if (unlocking || Build.VERSION.SDK_INT < 27) return
         // No personal data is composed while the keyguard is present. This is
-        // an Activity started by a user-tapped immutable PendingIntent, not a
-        // service trampoline. Android owns authentication and can decline it.
+        // an Activity requested by a user-tapped media control, not a
+        // notification trampoline. Android owns authentication and can decline it.
         unlocking = true
         preparePickerForKeyguard()
         keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
@@ -118,8 +118,8 @@ class MediaPlaylistPickerActivity : ComponentActivity() {
             finish()
             return false
         }
-        MediaPlaylistPickerAction.clearDeferredPicker(intent)
-        if (MediaPlaylistPickerAction.isFallback(intent)) {
+        val currentRequest = MediaPlaylistPickerAction.clearDeferredPicker(intent)
+        if (currentRequest) {
             getSystemService(NotificationManager::class.java)
                 .cancel(MediaPlaylistPickerAction.PICKER_NOTIFICATION_ID)
         }

@@ -26,6 +26,7 @@ import cn.guoyujie666.music.compose.R
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import kotlinx.serialization.json.Json
 import java.security.MessageDigest
+import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -40,8 +41,10 @@ internal object MediaPlaylistPickerAction {
     // channel importance; an explicitly tapped action needs its own prompt channel.
     internal const val PICKER_CHANNEL_ID = "lx_music_playlist_picker_prompt"
     private const val REQUEST_TIMEOUT_MS = 120_000L
-    private data class DeferredPicker(val intent: Intent, val expiresAt: Long)
+    private data class DeferredPicker(val intent: Intent, val expiresAt: Long, var readyForForeground: Boolean)
+    private const val DIRECT_FALLBACK_DELAY_MS = 1_000L
     private var deferredPicker: DeferredPicker? = null
+    private var latestRequestData: Uri? = null
     private val deferredVersion = MutableStateFlow(0L)
     internal val deferredPickerRequests = deferredVersion.asStateFlow()
     internal const val SNAPSHOT_EXTRA = "cn.guoyujie666.music.compose.MEDIA_PLAYLIST_SNAPSHOT"
@@ -80,6 +83,10 @@ internal object MediaPlaylistPickerAction {
 
     fun pendingIntent(context: Context, song: MusicInfo, fallback: Boolean = false): PendingIntent? {
         val intent = pickerIntent(context, song, fallback) ?: return null
+        return pendingIntentForRequest(context, intent, fallback)
+    }
+
+    private fun pendingIntentForRequest(context: Context, intent: Intent, fallback: Boolean): PendingIntent {
         val flags = PendingIntent.FLAG_IMMUTABLE or
             (if (fallback) PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_ONE_SHOT else PendingIntent.FLAG_UPDATE_CURRENT)
         return PendingIntent.getActivity(context, 0, intent, flags)
@@ -91,25 +98,46 @@ internal object MediaPlaylistPickerAction {
     @Synchronized
     internal fun takeDeferredPicker(): Intent? {
         val request = deferredPicker
+        if (request == null || !request.readyForForeground) return null
         deferredPicker = null
-        return request?.takeIf { it.expiresAt > SystemClock.elapsedRealtime() }?.intent
+        return request.takeIf { it.expiresAt > SystemClock.elapsedRealtime() }?.intent
     }
 
     @Synchronized
-    internal fun clearDeferredPicker(intent: Intent) {
-        if (deferredPicker?.intent?.data?.lastPathSegment == intent.data?.lastPathSegment) deferredPicker = null
+    internal fun clearDeferredPicker(intent: Intent): Boolean {
+        val latest = latestRequestData
+        // Explicit provider actions do not carry a request nonce; if the same
+        // track was requested, opening that picker also resolves the request.
+        val matching = latest == intent.data ||
+            (intent.data?.getQueryParameter("request") == null && latest?.lastPathSegment == intent.data?.lastPathSegment)
+        if (matching) {
+            deferredPicker = null
+            latestRequestData = null
+        }
+        return matching || latest == null
     }
 
     @Synchronized
-    private fun deferPicker(intent: Intent) {
-        val request = DeferredPicker(intent, SystemClock.elapsedRealtime() + REQUEST_TIMEOUT_MS)
+    private fun deferPicker(intent: Intent, waitForDirect: Boolean): DeferredPicker {
+        val request = DeferredPicker(intent, SystemClock.elapsedRealtime() + REQUEST_TIMEOUT_MS, !waitForDirect)
         deferredPicker = request
-        deferredVersion.value += 1L
+        latestRequestData = intent.data
+        if (!waitForDirect) deferredVersion.value += 1L
         Handler(Looper.getMainLooper()).postDelayed({
             synchronized(this) {
                 if (deferredPicker === request) deferredPicker = null
+                if (latestRequestData == request.intent.data) latestRequestData = null
             }
         }, REQUEST_TIMEOUT_MS)
+        return request
+    }
+
+    @Synchronized
+    private fun releaseDirectWait(request: DeferredPicker): Boolean {
+        if (deferredPicker !== request) return false
+        request.readyForForeground = true
+        deferredVersion.value += 1L
+        return true
     }
 
     internal fun canPostPickerNotification(context: Context): Boolean =
@@ -124,12 +152,47 @@ internal object MediaPlaylistPickerAction {
      * Android 13+ system media controls can invoke a session custom command
      * rather than the provider's notification Action. In that case surface a
      * legitimate user-tappable activity PendingIntent in a separate visible
-     * notification; never startActivity() from the service callback.
+     * notification. On Xiaomi only, the user's explicit app choice and system
+     * permission may allow a normal Activity launch for the trusted SystemUI
+     * custom command. This is never a notification PendingIntent trampoline.
      */
-    fun requestUserSelection(context: Context, song: MusicInfo): SessionResult {
+    fun requestUserSelection(context: Context, song: MusicInfo, systemCaller: Boolean = false): SessionResult {
         val intent = pickerIntent(context, song, fallback = true)
             ?: return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
-        deferPicker(intent)
+        // Request-specific identity prevents an old picker from clearing a
+        // newer prompt even if both happen to refer to the same song.
+        intent.data = intent.data?.buildUpon()?.appendQueryParameter("request", UUID.randomUUID().toString())?.build()
+        val tryDirect = systemCaller && XiaomiBackgroundPlaylistPopup.mayRequestBackgroundPopup(context)
+        val request = deferPicker(intent, waitForDirect = tryDirect)
+        if (tryDirect) {
+            try {
+                // User opts in via the official Xiaomi permission editor.
+                // Android/HyperOS enforces whether this is permitted; no hidden
+                // AppOps query, special BAL options, overlay, or bypass.
+                context.startActivity(intent)
+                Handler(Looper.getMainLooper()).postDelayed({
+                    // Some ROMs silently suppress background launch. If the
+                    // picker has not actually arrived, allow normal foreground
+                    // delivery and post the existing actionable fallback.
+                    if (releaseDirectWait(request)) postFallback(context, intent)
+                }, DIRECT_FALLBACK_DELAY_MS)
+                // Accepted for delivery, not a claim that system permission
+                // was granted or the Activity is already visible.
+                return SessionResult(SessionResult.RESULT_SUCCESS)
+            } catch (_: SecurityException) {
+                if (!releaseDirectWait(request)) return SessionResult(SessionResult.RESULT_SUCCESS)
+            } catch (_: android.content.ActivityNotFoundException) {
+                if (!releaseDirectWait(request)) return SessionResult(SessionResult.RESULT_SUCCESS)
+            }
+        }
+        return postFallback(context, intent)
+    }
+
+    private fun postFallback(context: Context, intent: Intent): SessionResult {
+        // Suppress an old delayed fallback after picker arrival or newer tap.
+        synchronized(this) {
+            if (latestRequestData != intent.data) return SessionResult(SessionResult.RESULT_SUCCESS)
+        }
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -144,8 +207,7 @@ internal object MediaPlaylistPickerAction {
         if (!canPostPickerNotification(context)) {
             return SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED)
         }
-        val pending = pendingIntent(context, song, fallback = true)
-            ?: return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
+        val pending = pendingIntentForRequest(context, intent, fallback = true)
         val notification = NotificationCompat.Builder(context, PICKER_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(context.getString(R.string.media_add_to_playlist))
