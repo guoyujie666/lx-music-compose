@@ -28,6 +28,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -137,7 +138,13 @@ internal fun MenuChoice(label: String, selected: Boolean, supporting: String? = 
             Column(Modifier.padding(vertical = 4.dp)) {
                 Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (supporting != null) {
-                    Text(supporting, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        supporting,
+                        style = MaterialTheme.typography.bodySmall,
+                        // The selected M3E row has its own container and foreground.
+                        // Inherit that foreground rather than the unselected surface color.
+                        color = if (selected) LocalContentColor.current else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         },
