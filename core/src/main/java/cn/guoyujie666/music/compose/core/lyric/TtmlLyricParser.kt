@@ -4,28 +4,37 @@ import org.w3c.dom.Element
 import org.w3c.dom.Node
 import org.xml.sax.InputSource
 import java.io.StringReader
+import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.math.roundToLong
 
 /**
  * Parser for TTML (Timed Text Markup Language) lyrics including:
- * - Standard W3C TTML (`<tt>`, `<body>`, `<div>`, `<p>`, `<span>`)
+ * - Standard W3C TTML (`<tt>`, `<body>`, `<div>`, `<p>`, `<span>`, `par`/`seq` time containers,
+ *   relative container timing, `dur` attributes, and mixed text + timed `<span>` content)
  * - Apple Music / AMLL extensions (`itunes:timing="Word"`, `ttm:agent`,
  *   `ttm:role="x-bg"` background vocals, `ttm:role="x-translation"`, `ttm:role="x-roman"`,
  *   and `<head><metadata><iTunesMetadata><translations>/<transliterations>`)
  * - Multiple timestamp syntaxes (`hh:mm:ss.fff`, `mm:ss.ff`, `ss.fff`, `12.5s`, `12500ms`, `1000t`)
  *
- * Uses JDK/Android standard DOM (`DocumentBuilderFactory`) so it works identically on Android
- * devices and plain JVM unit tests while preserving inter-span whitespace text nodes.
+ * Uses JDK/Android standard DOM (`DocumentBuilderFactory`) fronted by a platform-independent
+ * pre-parse security scanner (length, nesting depth, element count, DOCTYPE/ENTITY rejection)
+ * so Android's Expat/Harmony parser and JVM Xerces enforce identical safety guarantees.
  */
 object TtmlLyricParser {
+
+    internal const val MAX_TTML_LENGTH = 512 * 1024
+    internal const val MAX_XML_DEPTH = 64
+    internal const val MAX_XML_ELEMENTS = 10_000
 
     private val XML_TAG_START = Regex("""^\s*(?:<\?xml[^>]*>\s*)?<tt(?:\s|>|/)""", RegexOption.IGNORE_CASE)
     private val COLON_TIME_REGEX = Regex("""^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:\.(\d{1,6}))?$""")
     private val SEC_ONLY_TIME_REGEX = Regex("""^(\d+)(?:\.(\d{1,6}))?$""")
     private val METRIC_TIME_REGEX = Regex("""^(\d+(?:\.\d+)?)(h|m|s|ms|f|t)$""", RegexOption.IGNORE_CASE)
+    private val MULTI_SPACE_REGEX = Regex("""\s{2,}""")
 
     fun isTtml(raw: String): Boolean {
+        if (raw.length > MAX_TTML_LENGTH) return false
         val trimmed = raw.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
         if (!trimmed.startsWith('<')) return false
         return XML_TAG_START.containsMatchIn(trimmed) ||
@@ -35,21 +44,119 @@ object TtmlLyricParser {
 
     fun parse(raw: String): ParsedLyric {
         val cleaned = raw.trimStart('\uFEFF').trim()
-        if (cleaned.isEmpty()) return ParsedLyric()
+        if (cleaned.isEmpty() || !validateXmlSafety(cleaned)) return ParsedLyric()
         return runCatching { parseDom(cleaned) }.getOrElse { ParsedLyric() }
     }
 
+    /**
+     * Platform-independent pre-parse XML guard.
+     * Android's DocumentBuilderFactory may silently ignore Apache Xerces security features,
+     * so we enforce length, DOCTYPE/ENTITY rejection, nesting depth, and element count here.
+     */
+    internal fun validateXmlSafety(xml: String): Boolean {
+        if (xml.length > MAX_TTML_LENGTH) return false
+        val n = xml.length
+        var i = 0
+        var depth = 0
+        var elements = 0
+
+        while (i < n) {
+            val lt = xml.indexOf('<', i)
+            if (lt < 0) break
+            if (lt + 1 >= n) return false
+
+            when {
+                xml.startsWith("<!--", lt) -> {
+                    val end = xml.indexOf("-->", lt + 4)
+                    if (end < 0) return false
+                    i = end + 3
+                }
+                xml.startsWith("<![CDATA[", lt) -> {
+                    val end = xml.indexOf("]]>", lt + 9)
+                    if (end < 0) return false
+                    i = end + 3
+                }
+                xml.startsWith("<?", lt) -> {
+                    val end = xml.indexOf("?>", lt + 2)
+                    if (end < 0) return false
+                    i = end + 2
+                }
+                xml[lt + 1] == '!' -> {
+                    // Reject <!DOCTYPE, <!ENTITY, <!ELEMENT, <!ATTLIST, etc.
+                    if (xml.regionMatches(lt, "<!DOCTYPE", 0, 9, ignoreCase = true) ||
+                        xml.regionMatches(lt, "<!ENTITY", 0, 8, ignoreCase = true)
+                    ) {
+                        return false
+                    }
+                    val end = findTagEnd(xml, lt + 2)
+                    if (end < 0) return false
+                    i = end + 1
+                }
+                xml[lt + 1] == '/' -> {
+                    val end = findTagEnd(xml, lt + 2)
+                    if (end < 0) return false
+                    depth = (depth - 1).coerceAtLeast(0)
+                    i = end + 1
+                }
+                else -> {
+                    val end = findTagEnd(xml, lt + 1)
+                    if (end < 0) return false
+                    elements++
+                    if (elements > MAX_XML_ELEMENTS) return false
+                    val selfClosing = end > lt + 1 && xml[end - 1] == '/'
+                    if (!selfClosing) {
+                        depth++
+                        if (depth > MAX_XML_DEPTH) return false
+                    }
+                    i = end + 1
+                }
+            }
+        }
+        return true
+    }
+
+    private fun findTagEnd(xml: String, startIndex: Int): Int {
+        var i = startIndex
+        var quote: Char = '\u0000'
+        while (i < xml.length) {
+            val ch = xml[i]
+            if (quote != '\u0000') {
+                if (ch == quote) quote = '\u0000'
+            } else {
+                when (ch) {
+                    '"', '\'' -> quote = ch
+                    '>' -> return i
+                }
+            }
+            i++
+        }
+        return -1
+    }
+
     private data class AgentInfo(val id: String, val type: String, val name: String?)
+
+    private sealed class Segment {
+        data class Timed(val text: String, val absStart: Long, val absEnd: Long?) : Segment()
+        data class Untimed(val text: String) : Segment()
+        object Space : Segment()
+    }
 
     private fun parseDom(xml: String): ParsedLyric {
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = false
             isExpandEntityReferences = false
+            isValidating = false
+            runCatching { isXIncludeAware = false }
+            runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
             runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
             runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
             runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
         }
-        val doc = factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
+        val builder = factory.newDocumentBuilder().apply {
+            setEntityResolver { _, _ -> InputSource(StringReader("")) }
+        }
+        val doc = builder.parse(InputSource(StringReader(xml)))
         val root = doc.documentElement ?: return ParsedLyric()
 
         val tickRate = attr(root, "tickRate")?.toLongOrNull()?.takeIf { it > 0 } ?: 1_000L
@@ -91,17 +198,25 @@ object TtmlLyricParser {
 
         val body = findFirstDescendant(root, "body") ?: return ParsedLyric(title = title, artist = artist)
         val lines = mutableListOf<LyricLine>()
-        for (pEl in findAllDescendants(body, "p")) {
-            emitParagraph(
-                pEl = pEl,
-                tickRate = tickRate,
-                frameRate = frameRate,
-                agents = agents,
-                translationsByKey = translationsByKey,
-                romajiByKey = romajiByKey,
-                out = lines,
-            )
-        }
+
+        val bodyBegin = parseTimeMs(attr(body, "begin"), tickRate, frameRate) ?: 0L
+        val bodyEnd = parseTimeMs(attr(body, "end"), tickRate, frameRate)
+            ?: parseTimeMs(attr(body, "dur"), tickRate, frameRate)?.let { bodyBegin + it }
+        val bodyMode = (attr(body, "timeContainer") ?: "par").lowercase()
+
+        walkContainer(
+            container = body,
+            containerBeginMs = bodyBegin,
+            containerEndMs = bodyEnd,
+            containerMode = bodyMode,
+            tickRate = tickRate,
+            frameRate = frameRate,
+            agents = agents,
+            translationsByKey = translationsByKey,
+            romajiByKey = romajiByKey,
+            depth = 0,
+            out = lines,
+        )
 
         val distinctRoles = lines.map { it.singerRole }.filter { it != SingerRole.Unknown }.toSet()
         val normalized = if (distinctRoles.size >= 2) {
@@ -117,8 +232,135 @@ object TtmlLyricParser {
         )
     }
 
+    private fun walkContainer(
+        container: Element,
+        containerBeginMs: Long,
+        containerEndMs: Long?,
+        containerMode: String,
+        tickRate: Long,
+        frameRate: Double,
+        agents: Map<String, AgentInfo>,
+        translationsByKey: Map<String, String>,
+        romajiByKey: Map<String, String>,
+        depth: Int,
+        out: MutableList<LyricLine>,
+    ) {
+        if (depth > MAX_XML_DEPTH) return
+        val childElements = directChildElements(container)
+        val timedChildren = childElements.filter {
+            val tag = localNameOf(it.tagName)
+            tag == "div" || tag == "p"
+        }
+        val isSeq = containerMode == "seq"
+        val childrenAreRelative = !isSeq && isRelativeChildren(timedChildren, containerBeginMs, tickRate, frameRate)
+        var seqCursor = containerBeginMs
+
+        for (el in childElements) {
+            val local = localNameOf(el.tagName)
+            if (local != "div" && local != "p") {
+                walkContainer(
+                    container = el,
+                    containerBeginMs = containerBeginMs,
+                    containerEndMs = containerEndMs,
+                    containerMode = containerMode,
+                    tickRate = tickRate,
+                    frameRate = frameRate,
+                    agents = agents,
+                    translationsByKey = translationsByKey,
+                    romajiByKey = romajiByKey,
+                    depth = depth + 1,
+                    out = out,
+                )
+                continue
+            }
+
+            val rawBegin = parseTimeMs(attr(el, "begin"), tickRate, frameRate)
+            val rawEnd = parseTimeMs(attr(el, "end"), tickRate, frameRate)
+            val rawDur = parseTimeMs(attr(el, "dur"), tickRate, frameRate)
+
+            val resolvedBegin: Long?
+            val resolvedEnd: Long?
+            if (isSeq) {
+                resolvedBegin = seqCursor + (rawBegin ?: 0L)
+                resolvedEnd = rawEnd?.let { seqCursor + it }
+                    ?: rawDur?.let { resolvedBegin + it }
+                    ?: containerEndMs
+                seqCursor = resolvedEnd ?: resolvedBegin
+            } else {
+                val offset = if (childrenAreRelative) containerBeginMs else 0L
+                resolvedBegin = when {
+                    rawBegin != null -> offset + rawBegin
+                    rawDur != null -> containerBeginMs
+                    else -> null
+                }
+                resolvedEnd = when {
+                    rawEnd != null -> offset + rawEnd
+                    rawDur != null && resolvedBegin != null -> resolvedBegin + rawDur
+                    else -> containerEndMs
+                }
+            }
+
+            if (local == "div") {
+                val divBegin = resolvedBegin ?: containerBeginMs
+                val divMode = (attr(el, "timeContainer") ?: "par").lowercase()
+                walkContainer(
+                    container = el,
+                    containerBeginMs = divBegin,
+                    containerEndMs = resolvedEnd ?: containerEndMs,
+                    containerMode = divMode,
+                    tickRate = tickRate,
+                    frameRate = frameRate,
+                    agents = agents,
+                    translationsByKey = translationsByKey,
+                    romajiByKey = romajiByKey,
+                    depth = depth + 1,
+                    out = out,
+                )
+            } else {
+                emitParagraph(
+                    pEl = el,
+                    resolvedBeginMs = resolvedBegin,
+                    resolvedEndMs = resolvedEnd,
+                    containerOriginMs = if (childrenAreRelative || isSeq) containerBeginMs else 0L,
+                    tickRate = tickRate,
+                    frameRate = frameRate,
+                    agents = agents,
+                    translationsByKey = translationsByKey,
+                    romajiByKey = romajiByKey,
+                    out = out,
+                )
+            }
+        }
+    }
+
+    /**
+     * Detect whether a container's direct timed children use relative offsets from [containerBeginMs]
+     * (W3C TTML style, e.g. `<p begin="10s"><span begin="0s">...`) versus absolute timestamps
+     * (Apple Music / AMLL style, e.g. `<div begin="1s"><p begin="1s"><span begin="1s">...`).
+     */
+    private fun isRelativeChildren(
+        children: List<Element>,
+        containerBeginMs: Long,
+        tickRate: Long,
+        frameRate: Double,
+    ): Boolean {
+        if (containerBeginMs <= 0L) return false
+        for (child in children) {
+            val role = attr(child, "role")?.lowercase()
+            if (role in setOf("x-translation", "x-roman", "x-romaji")) continue
+            val rawBegin = parseTimeMs(attr(child, "begin"), tickRate, frameRate)
+            val rawDur = parseTimeMs(attr(child, "dur"), tickRate, frameRate)
+            if (rawBegin != null && rawBegin < containerBeginMs) return true
+            if (rawBegin == null && rawDur != null) return true
+        }
+        return false
+    }
+
     private fun emitParagraph(
         pEl: Element,
+        resolvedBeginMs: Long?,
+        resolvedEndMs: Long?,
+        containerOriginMs: Long,
         tickRate: Long,
         frameRate: Double,
         agents: Map<String, AgentInfo>,
@@ -126,44 +368,43 @@ object TtmlLyricParser {
         romajiByKey: Map<String, String>,
         out: MutableList<LyricLine>,
     ) {
-        val pBeginMs = parseTimeMs(attr(pEl, "begin"), tickRate, frameRate)
-        val pEndMs = parseTimeMs(attr(pEl, "end"), tickRate, frameRate)
         val role = resolveSingerRole(attr(pEl, "agent"), agents)
         val pKey = attr(pEl, "key")
 
-        val lineStartMs = pBeginMs ?: findEarliestSpanBegin(pEl, tickRate, frameRate) ?: return
+        val lineStartMs = resolvedBeginMs
+            ?: findEarliestSpanBegin(pEl, tickRate, frameRate)?.let { it + containerOriginMs }
+            ?: return
+        val lineEndMs = resolvedEndMs
 
         var inlineTranslation: String? = null
         var inlineRomaji: String? = null
-        val bgElements = mutableListOf<Element>()
-        val mainWords = mutableListOf<LyricWord>()
-        val plainBuilder = StringBuilder()
+        val bgElements = mutableListOf<Triple<Element, Long, Long?>>()
+        val segments = mutableListOf<Segment>()
 
-        fun appendTrailingSpaceToLastWord() {
-            if (mainWords.isNotEmpty()) {
-                val last = mainWords.last()
-                if (!last.text.endsWith(" ")) {
-                    mainWords[mainWords.lastIndex] = last.copy(text = last.text + " ")
-                }
-            }
-        }
+        fun walkMain(
+            node: Node,
+            parentBeginMs: Long,
+            parentEndMs: Long?,
+            parentMode: String,
+            depth: Int,
+        ) {
+            if (depth > MAX_XML_DEPTH) return
+            val childSpans = directChildElements(node).filter { localNameOf(it.tagName) == "span" }
+            val isSeq = parentMode == "seq"
+            val spansAreRelative = !isSeq && isRelativeChildren(childSpans, parentBeginMs, tickRate, frameRate)
+            var seqCursor = parentBeginMs
 
-        fun walkMain(node: Node) {
             val children = node.childNodes
             for (i in 0 until children.length) {
                 val child = children.item(i)
                 when (child.nodeType) {
                     Node.TEXT_NODE, Node.CDATA_SECTION_NODE -> {
-                        val raw = child.nodeValue.orEmpty()
-                        val normalized = normalizeSpaces(raw)
+                        val normalized = normalizeSpaces(child.nodeValue.orEmpty())
                         if (normalized.isNotEmpty()) {
                             if (normalized == " ") {
-                                if (plainBuilder.isNotEmpty() && !plainBuilder.endsWith(' ')) {
-                                    plainBuilder.append(' ')
-                                }
-                                appendTrailingSpaceToLastWord()
+                                segments.add(Segment.Space)
                             } else {
-                                plainBuilder.append(normalized)
+                                segments.add(Segment.Untimed(normalized))
                             }
                         }
                     }
@@ -171,12 +412,11 @@ object TtmlLyricParser {
                         val el = child as Element
                         val local = localNameOf(el.tagName)
                         if (local == "br") {
-                            if (plainBuilder.isNotEmpty() && !plainBuilder.endsWith(' ')) plainBuilder.append(' ')
-                            appendTrailingSpaceToLastWord()
+                            segments.add(Segment.Space)
                             continue
                         }
                         if (local != "span") {
-                            walkMain(el)
+                            walkMain(el, parentBeginMs, parentEndMs, parentMode, depth + 1)
                             continue
                         }
                         when (attr(el, "role")?.lowercase()) {
@@ -188,21 +428,69 @@ object TtmlLyricParser {
                                 val r = normalizeSpaces(el.textContent.orEmpty()).trim()
                                 if (r.isNotEmpty()) inlineRomaji = r
                             }
-                            "x-bg" -> bgElements.add(el)
+                            "x-bg" -> {
+                                val rawBgBegin = parseTimeMs(attr(el, "begin"), tickRate, frameRate)
+                                val rawBgEnd = parseTimeMs(attr(el, "end"), tickRate, frameRate)
+                                val rawBgDur = parseTimeMs(attr(el, "dur"), tickRate, frameRate)
+                                val offset = if (spansAreRelative) parentBeginMs else 0L
+                                val bgBegin = when {
+                                    isSeq -> seqCursor + (rawBgBegin ?: 0L)
+                                    rawBgBegin != null -> offset + rawBgBegin
+                                    else -> findEarliestSpanBegin(el, tickRate, frameRate)?.let { it + offset } ?: parentBeginMs
+                                }
+                                val bgEnd = when {
+                                    isSeq && rawBgEnd != null -> seqCursor + rawBgEnd
+                                    rawBgEnd != null -> offset + rawBgEnd
+                                    rawBgDur != null -> bgBegin + rawBgDur
+                                    else -> parentEndMs
+                                }
+                                if (isSeq) seqCursor = bgEnd ?: bgBegin
+                                bgElements.add(Triple(el, bgBegin, bgEnd))
+                            }
                             else -> {
-                                val spanBegin = parseTimeMs(attr(el, "begin"), tickRate, frameRate)
-                                val spanEnd = parseTimeMs(attr(el, "end"), tickRate, frameRate)
-                                val hasChildSpans = hasChildElement(el, "span")
-                                if (!hasChildSpans && spanBegin != null) {
+                                val rawBegin = parseTimeMs(attr(el, "begin"), tickRate, frameRate)
+                                val rawEnd = parseTimeMs(attr(el, "end"), tickRate, frameRate)
+                                val rawDur = parseTimeMs(attr(el, "dur"), tickRate, frameRate)
+                                val hasTiming = rawBegin != null || rawDur != null || (isSeq && rawEnd != null)
+
+                                val spanBegin: Long?
+                                val spanEnd: Long?
+                                if (isSeq && hasTiming) {
+                                    spanBegin = seqCursor + (rawBegin ?: 0L)
+                                    spanEnd = rawEnd?.let { seqCursor + it }
+                                        ?: rawDur?.let { spanBegin + it }
+                                        ?: parentEndMs
+                                    seqCursor = spanEnd ?: spanBegin
+                                } else if (hasTiming) {
+                                    val offset = if (spansAreRelative) parentBeginMs else 0L
+                                    spanBegin = if (rawBegin != null) offset + rawBegin else parentBeginMs
+                                    spanEnd = rawEnd?.let { offset + it }
+                                        ?: rawDur?.let { spanBegin + it }
+                                        ?: parentEndMs
+                                } else {
+                                    spanBegin = null
+                                    spanEnd = null
+                                }
+
+                                val hasNestedSpecialOrTimedSpan = hasDescendantSpecialOrTimedSpan(el)
+                                if (spanBegin != null && !hasNestedSpecialOrTimedSpan) {
                                     val wordText = normalizeSpaces(el.textContent.orEmpty())
                                     if (wordText.isNotEmpty()) {
-                                        plainBuilder.append(wordText)
-                                        val relStart = (spanBegin - lineStartMs).coerceAtLeast(0L)
-                                        val dur = ((spanEnd ?: pEndMs ?: (spanBegin + 250L)) - spanBegin).coerceAtLeast(30L)
-                                        mainWords.add(LyricWord(text = wordText, startTime = relStart, duration = dur))
+                                        if (wordText == " ") {
+                                            segments.add(Segment.Space)
+                                        } else {
+                                            segments.add(Segment.Timed(wordText, spanBegin, spanEnd))
+                                        }
                                     }
                                 } else {
-                                    walkMain(el)
+                                    val childMode = (attr(el, "timeContainer") ?: "par").lowercase()
+                                    walkMain(
+                                        node = el,
+                                        parentBeginMs = spanBegin ?: parentBeginMs,
+                                        parentEndMs = spanEnd ?: parentEndMs,
+                                        parentMode = childMode,
+                                        depth = depth + 1,
+                                    )
                                 }
                             }
                         }
@@ -211,20 +499,10 @@ object TtmlLyricParser {
             }
         }
 
-        walkMain(pEl)
+        val pMode = (attr(pEl, "timeContainer") ?: "par").lowercase()
+        walkMain(pEl, lineStartMs, lineEndMs, pMode, depth = 0)
 
-        val finalWords = mainWords.takeIf { it.isNotEmpty() }?.let { list ->
-            val last = list.last()
-            val trimmedLast = last.text.trimEnd()
-            if (trimmedLast.isEmpty() && list.size > 1) list.dropLast(1)
-            else list.dropLast(1) + last.copy(text = trimmedLast)
-        }
-        val finalText = if (finalWords != null) {
-            finalWords.joinToString(separator = "") { it.text }.trim()
-        } else {
-            plainBuilder.toString().trim()
-        }
-
+        val (finalText, finalWords) = buildTextAndWords(segments, lineStartMs, lineEndMs)
         val translation = inlineTranslation ?: pKey?.let { translationsByKey[it] }
         val romaji = inlineRomaji ?: pKey?.let { romajiByKey[it] }
 
@@ -242,30 +520,37 @@ object TtmlLyricParser {
             )
         }
 
-        for (bgEl in bgElements) {
-            emitBackgroundVocal(bgEl, lineStartMs, pEndMs, role, tickRate, frameRate, out)
+        for ((bgEl, bgStart, bgEnd) in bgElements) {
+            emitBackgroundVocal(bgEl, bgStart, bgEnd, role, tickRate, frameRate, out)
         }
     }
 
     private fun emitBackgroundVocal(
         bgEl: Element,
-        parentStartMs: Long,
-        parentEndMs: Long?,
+        bgStart: Long,
+        bgEnd: Long?,
         role: SingerRole,
         tickRate: Long,
         frameRate: Double,
         out: MutableList<LyricLine>,
     ) {
-        val bgStart = parseTimeMs(attr(bgEl, "begin"), tickRate, frameRate)
-            ?: findEarliestSpanBegin(bgEl, tickRate, frameRate)
-            ?: parentStartMs
-        val bgEnd = parseTimeMs(attr(bgEl, "end"), tickRate, frameRate) ?: parentEndMs
         var bgTrans: String? = null
         var bgRoma: String? = null
-        val bgWords = mutableListOf<LyricWord>()
-        val bgBuilder = StringBuilder()
+        val segments = mutableListOf<Segment>()
 
-        fun walkBg(node: Node) {
+        fun walkBg(
+            node: Node,
+            parentBeginMs: Long,
+            parentEndMs: Long?,
+            parentMode: String,
+            depth: Int,
+        ) {
+            if (depth > MAX_XML_DEPTH) return
+            val childSpans = directChildElements(node).filter { localNameOf(it.tagName) == "span" }
+            val isSeq = parentMode == "seq"
+            val spansAreRelative = !isSeq && isRelativeChildren(childSpans, parentBeginMs, tickRate, frameRate)
+            var seqCursor = parentBeginMs
+
             val children = node.childNodes
             for (i in 0 until children.length) {
                 val child = children.item(i)
@@ -273,35 +558,59 @@ object TtmlLyricParser {
                     Node.TEXT_NODE, Node.CDATA_SECTION_NODE -> {
                         val norm = normalizeSpaces(child.nodeValue.orEmpty())
                         if (norm.isNotEmpty()) {
-                            if (norm == " ") {
-                                if (bgBuilder.isNotEmpty() && !bgBuilder.endsWith(' ')) bgBuilder.append(' ')
-                                if (bgWords.isNotEmpty() && !bgWords.last().text.endsWith(" ")) {
-                                    val last = bgWords.last()
-                                    bgWords[bgWords.lastIndex] = last.copy(text = last.text + " ")
-                                }
-                            } else {
-                                bgBuilder.append(norm)
-                            }
+                            if (norm == " ") segments.add(Segment.Space)
+                            else segments.add(Segment.Untimed(norm))
                         }
                     }
                     Node.ELEMENT_NODE -> {
                         val el = child as Element
+                        if (localNameOf(el.tagName) == "br") {
+                            segments.add(Segment.Space)
+                            continue
+                        }
                         when (attr(el, "role")?.lowercase()) {
                             "x-translation" -> bgTrans = normalizeSpaces(el.textContent.orEmpty()).trim().takeIf { it.isNotEmpty() }
                             "x-roman", "x-romaji" -> bgRoma = normalizeSpaces(el.textContent.orEmpty()).trim().takeIf { it.isNotEmpty() }
                             else -> {
-                                val begin = parseTimeMs(attr(el, "begin"), tickRate, frameRate)
-                                val end = parseTimeMs(attr(el, "end"), tickRate, frameRate)
-                                if (!hasChildElement(el, "span") && begin != null) {
+                                val rawBegin = parseTimeMs(attr(el, "begin"), tickRate, frameRate)
+                                val rawEnd = parseTimeMs(attr(el, "end"), tickRate, frameRate)
+                                val rawDur = parseTimeMs(attr(el, "dur"), tickRate, frameRate)
+                                val hasTiming = rawBegin != null || rawDur != null || (isSeq && rawEnd != null)
+
+                                val spanBegin: Long?
+                                val spanEnd: Long?
+                                if (isSeq && hasTiming) {
+                                    spanBegin = seqCursor + (rawBegin ?: 0L)
+                                    spanEnd = rawEnd?.let { seqCursor + it }
+                                        ?: rawDur?.let { spanBegin + it }
+                                        ?: parentEndMs
+                                    seqCursor = spanEnd ?: spanBegin
+                                } else if (hasTiming) {
+                                    val offset = if (spansAreRelative) parentBeginMs else 0L
+                                    spanBegin = if (rawBegin != null) offset + rawBegin else parentBeginMs
+                                    spanEnd = rawEnd?.let { offset + it }
+                                        ?: rawDur?.let { spanBegin + it }
+                                        ?: parentEndMs
+                                } else {
+                                    spanBegin = null
+                                    spanEnd = null
+                                }
+
+                                if (spanBegin != null && !hasDescendantSpecialOrTimedSpan(el)) {
                                     val txt = normalizeSpaces(el.textContent.orEmpty())
                                     if (txt.isNotEmpty()) {
-                                        bgBuilder.append(txt)
-                                        val rel = (begin - bgStart).coerceAtLeast(0L)
-                                        val dur = ((end ?: bgEnd ?: (begin + 250L)) - begin).coerceAtLeast(30L)
-                                        bgWords.add(LyricWord(text = txt, startTime = rel, duration = dur))
+                                        if (txt == " ") segments.add(Segment.Space)
+                                        else segments.add(Segment.Timed(txt, spanBegin, spanEnd))
                                     }
                                 } else {
-                                    walkBg(el)
+                                    val childMode = (attr(el, "timeContainer") ?: "par").lowercase()
+                                    walkBg(
+                                        node = el,
+                                        parentBeginMs = spanBegin ?: parentBeginMs,
+                                        parentEndMs = spanEnd ?: parentEndMs,
+                                        parentMode = childMode,
+                                        depth = depth + 1,
+                                    )
                                 }
                             }
                         }
@@ -310,8 +619,10 @@ object TtmlLyricParser {
             }
         }
 
-        walkBg(bgEl)
-        val text = bgBuilder.toString().trim()
+        val bgMode = (attr(bgEl, "timeContainer") ?: "par").lowercase()
+        walkBg(bgEl, bgStart, bgEnd, bgMode, depth = 0)
+
+        val (text, bgWords) = buildTextAndWords(segments, bgStart, bgEnd)
         if (text.isNotEmpty()) {
             out.add(
                 LyricLine(
@@ -319,12 +630,114 @@ object TtmlLyricParser {
                     text = text,
                     translation = bgTrans,
                     romaji = bgRoma,
-                    words = bgWords.takeIf { it.isNotEmpty() },
+                    words = bgWords,
                     singerRole = role,
                     isBackgroundVocal = true,
                 )
             )
         }
+    }
+
+    /**
+     * Assemble final line text and word-level timing from ordered [segments].
+     * Preserves ALL mixed untimed text alongside timed spans in exact document order while
+     * collapsing inter-element whitespace onto preceding words.
+     */
+    private fun buildTextAndWords(
+        segments: List<Segment>,
+        lineStartMs: Long,
+        lineEndMs: Long?,
+    ): Pair<String, List<LyricWord>?> {
+        if (segments.isEmpty()) return "" to null
+        val hasAnyTimed = segments.any { it is Segment.Timed }
+
+        if (!hasAnyTimed) {
+            val sb = StringBuilder()
+            for (seg in segments) {
+                when (seg) {
+                    is Segment.Space -> if (sb.isNotEmpty() && !sb.endsWith(' ')) sb.append(' ')
+                    is Segment.Untimed -> sb.append(seg.text)
+                    is Segment.Timed -> sb.append(seg.text)
+                }
+            }
+            return sb.toString().trim() to null
+        }
+
+        // Collapse pure whitespace segments onto the preceding content segment so
+        // inter-span spaces (e.g. `<span>Hello</span> <span>world</span>`) stay attached
+        // to the preceding word without creating empty words.
+        val compacted = mutableListOf<Segment>()
+        for (seg in segments) {
+            if (seg is Segment.Space) {
+                val prev = compacted.lastOrNull() ?: continue
+                when (prev) {
+                    is Segment.Timed -> if (!prev.text.endsWith(" ")) {
+                        compacted[compacted.lastIndex] = prev.copy(text = prev.text + " ")
+                    }
+                    is Segment.Untimed -> if (!prev.text.endsWith(" ")) {
+                        compacted[compacted.lastIndex] = prev.copy(text = prev.text + " ")
+                    }
+                    Segment.Space -> Unit
+                }
+            } else {
+                compacted.add(seg)
+            }
+        }
+        if (compacted.isEmpty()) return "" to null
+
+        val words = mutableListOf<LyricWord>()
+        var cursorAbsMs = lineStartMs
+
+        for (idx in compacted.indices) {
+            val seg = compacted[idx]
+            val isFirst = idx == 0
+            val isLast = idx == compacted.lastIndex
+            when (seg) {
+                is Segment.Timed -> {
+                    var txt = seg.text
+                    if (isFirst) txt = txt.trimStart()
+                    if (isLast) txt = txt.trimEnd()
+                    if (txt.isEmpty()) continue
+                    val nextTimedStart = nextTimedStartAfter(compacted, idx)
+                    val absEnd = seg.absEnd ?: nextTimedStart ?: lineEndMs ?: (seg.absStart + 250L)
+                    val relStart = (seg.absStart - lineStartMs).coerceAtLeast(0L)
+                    val dur = (absEnd - seg.absStart).coerceAtLeast(30L)
+                    words.add(LyricWord(text = txt, startTime = relStart, duration = dur))
+                    cursorAbsMs = maxOf(cursorAbsMs, seg.absStart + dur)
+                }
+                is Segment.Untimed -> {
+                    var txt = seg.text
+                    if (isFirst) txt = txt.trimStart()
+                    if (isLast) txt = txt.trimEnd()
+                    if (txt.isEmpty()) continue
+                    val nextTimedStart = nextTimedStartAfter(compacted, idx)
+                    val absStart = cursorAbsMs
+                    val absEnd = nextTimedStart ?: lineEndMs ?: (absStart + 250L)
+                    val relStart = (absStart - lineStartMs).coerceAtLeast(0L)
+                    val dur = (absEnd - absStart).coerceAtLeast(30L)
+                    words.add(LyricWord(text = txt, startTime = relStart, duration = dur))
+                    cursorAbsMs = maxOf(cursorAbsMs, absEnd)
+                }
+                Segment.Space -> Unit
+            }
+        }
+
+        val finalWords = words.takeIf { it.isNotEmpty() }?.let { list ->
+            val last = list.last()
+            val trimmedLast = last.text.trimEnd()
+            if (trimmedLast.isEmpty() && list.size > 1) list.dropLast(1)
+            else list.dropLast(1) + last.copy(text = trimmedLast)
+        }
+        val finalText = finalWords?.joinToString(separator = "") { it.text }?.trim().orEmpty()
+        return finalText to finalWords
+    }
+
+    private fun nextTimedStartAfter(segments: List<Segment>, index: Int): Long? {
+        for (j in (index + 1) until segments.size) {
+            val s = segments[j]
+            if (s is Segment.Timed) return s.absStart
+        }
+        return null
     }
 
     private fun findEarliestSpanBegin(root: Element, tickRate: Long, frameRate: Double): Long? {
@@ -407,6 +820,18 @@ object TtmlLyricParser {
         return null
     }
 
+    private fun directChildElements(node: Node): List<Element> {
+        val children = node.childNodes
+        val result = ArrayList<Element>(children.length)
+        for (i in 0 until children.length) {
+            val child = children.item(i)
+            if (child.nodeType == Node.ELEMENT_NODE) {
+                result.add(child as Element)
+            }
+        }
+        return result
+    }
+
     private fun findFirstDescendant(root: Element, localName: String): Element? {
         val target = localName.lowercase()
         val stack = ArrayDeque<Node>()
@@ -429,33 +854,35 @@ object TtmlLyricParser {
     private fun findAllDescendants(root: Element, localName: String): List<Element> {
         val target = localName.lowercase()
         val result = mutableListOf<Element>()
-        fun dfs(node: Node) {
-            val children = node.childNodes
-            for (i in 0 until children.length) {
+        val stack = ArrayDeque<Node>()
+        stack.addLast(root)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val children = current.childNodes
+            for (i in children.length - 1 downTo 0) {
                 val child = children.item(i)
                 if (child.nodeType == Node.ELEMENT_NODE) {
                     val el = child as Element
-                    if (localNameOf(el.tagName) == target) result.add(el)
-                    dfs(el)
+                    stack.addLast(el)
                 }
             }
+            if (current !== root && current.nodeType == Node.ELEMENT_NODE) {
+                val el = current as Element
+                if (localNameOf(el.tagName) == target) result.add(el)
+            }
         }
-        dfs(root)
         return result
     }
 
-    private fun hasChildElement(el: Element, localName: String): Boolean {
-        val target = localName.lowercase()
-        val children = el.childNodes
-        for (i in 0 until children.length) {
-            val child = children.item(i)
-            if (child.nodeType == Node.ELEMENT_NODE && localNameOf((child as Element).tagName) == target) {
-                return true
-            }
+    private fun hasDescendantSpecialOrTimedSpan(el: Element): Boolean {
+        for (span in findAllDescendants(el, "span")) {
+            val role = attr(span, "role")?.lowercase()
+            if (role in setOf("x-bg", "x-translation", "x-roman", "x-romaji")) return true
+            if (attr(span, "begin") != null || attr(span, "dur") != null) return true
         }
         return false
     }
 
     private fun normalizeSpaces(text: String): String =
-        text.replace('\r', ' ').replace('\n', ' ').replace(Regex("""\s{2,}"""), " ")
+        text.replace('\r', ' ').replace('\n', ' ').replace(MULTI_SPACE_REGEX, " ")
 }

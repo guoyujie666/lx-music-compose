@@ -113,4 +113,119 @@ class TtmlLyricParserTest {
         assertEquals("First subtitle line", srtParsed.lines[0].text)
         assertEquals("第一句翻译", srtParsed.lines[0].translation)
     }
+
+    @Test
+    fun parsesTtmlRelativeContainerAndSpanTimingIncludingSeqAndDur() {
+        val ttml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body>
+                <div begin="00:10.000" end="00:25.000">
+                  <p begin="00:01.000" end="00:05.000">
+                    <span begin="00:00.000" end="00:01.200">Hello</span> <span begin="00:01.500" dur="1.0s">world</span>
+                  </p>
+                </div>
+                <div begin="00:20.000" timeContainer="seq">
+                  <p dur="2s">Seq one</p>
+                  <p dur="3s">Seq two</p>
+                </div>
+              </body>
+            </tt>
+        """.trimIndent()
+
+        val parsed = parser.parse(ttml)
+        assertEquals(3, parsed.lines.size)
+
+        val relLine = parsed.lines[0]
+        assertEquals(11_000L, relLine.timeMs)
+        assertEquals("Hello world", relLine.text)
+        assertNotNull(relLine.words)
+        assertEquals(2, relLine.words!!.size)
+        assertEquals(0L, relLine.words!![0].startTime)
+        assertEquals(1_200L, relLine.words!![0].duration)
+        assertEquals(1_500L, relLine.words!![1].startTime)
+        assertEquals(1_000L, relLine.words!![1].duration)
+
+        assertEquals(20_000L, parsed.lines[1].timeMs)
+        assertEquals("Seq one", parsed.lines[1].text)
+        assertEquals(22_000L, parsed.lines[2].timeMs)
+        assertEquals("Seq two", parsed.lines[2].text)
+    }
+
+    @Test
+    fun preservesMixedUntimedTextAlongsideTimedSpansInTtml() {
+        val ttml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body>
+                <div>
+                  <p begin="00:01.000" end="00:06.000">
+                    Intro <span begin="00:02.000" end="00:03.000">world</span><span>,</span> <span begin="00:03.500" end="00:04.500">shine</span>!
+                    <span ttm:role="x-bg" begin="00:04.500" end="00:05.800">(oh <span begin="00:04.800" end="00:05.500">yeah</span>!)</span>
+                  </p>
+                </div>
+              </body>
+            </tt>
+        """.trimIndent()
+
+        val parsed = parser.parse(ttml)
+        assertEquals(2, parsed.lines.size)
+
+        val main = parsed.lines[0]
+        assertEquals("Intro world, shine!", main.text)
+        assertNotNull(main.words)
+        assertEquals("Intro world, shine!", main.words!!.joinToString("") { it.text })
+
+        val bg = parsed.lines[1]
+        assertTrue(bg.isBackgroundVocal)
+        assertEquals("(oh yeah!)", bg.text)
+        assertNotNull(bg.words)
+        assertEquals("(oh yeah!)", bg.words!!.joinToString("") { it.text })
+    }
+
+    @Test
+    fun rejectsUnsafeOrExcessiveTtmlXmlRegardlessOfPlatformParserFeatures() {
+        val doctypeTtml = """
+            <?xml version="1.0"?>
+            <!DOCTYPE tt [ <!ENTITY xxe "evil"> ]>
+            <tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="0s" end="2s">&xxe;</p></div></body></tt>
+        """.trimIndent()
+        assertFalse(TtmlLyricParser.validateXmlSafety(doctypeTtml))
+        assertTrue(TtmlLyricParser.parse(doctypeTtml).lines.isEmpty())
+
+        val deepOpen = "<div>".repeat(TtmlLyricParser.MAX_XML_DEPTH + 5)
+        val deepClose = "</div>".repeat(TtmlLyricParser.MAX_XML_DEPTH + 5)
+        val deepTtml = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body>$deepOpen<p begin=\"0s\">x</p>$deepClose</body></tt>"
+        assertFalse(TtmlLyricParser.validateXmlSafety(deepTtml))
+        assertTrue(TtmlLyricParser.parse(deepTtml).lines.isEmpty())
+
+        val oversizedTtml = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div><p begin=\"0s\">" +
+            "a".repeat(TtmlLyricParser.MAX_TTML_LENGTH + 10) + "</p></div></body></tt>"
+        assertFalse(TtmlLyricParser.validateXmlSafety(oversizedTtml))
+        assertTrue(TtmlLyricParser.parse(oversizedTtml).lines.isEmpty())
+    }
+
+    @Test
+    fun preservesMultiLineSrtLyricsWithoutDroppingLines() {
+        val multiLineSameLang = """
+            1
+            00:00:01,000 --> 00:00:04,000
+            Line one of chorus
+            Line two of chorus
+            Line three of chorus
+
+            2
+            00:00:05,000 --> 00:00:08,000
+            First English line
+            Second English line
+            中文翻译行
+        """.trimIndent()
+
+        val parsed = parser.parse(multiLineSameLang)
+        assertEquals(2, parsed.lines.size)
+        assertEquals("Line one of chorus\nLine two of chorus\nLine three of chorus", parsed.lines[0].text)
+        assertEquals(null, parsed.lines[0].translation)
+        assertEquals("First English line\nSecond English line", parsed.lines[1].text)
+        assertEquals("中文翻译行", parsed.lines[1].translation)
+    }
 }

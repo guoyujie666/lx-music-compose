@@ -95,10 +95,23 @@ class UserApiManager @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // Track pending HTTP requests from scripts (requestKey → Job for cancellation)
-    private val pendingHttpRequests = ConcurrentHashMap<String, Job>()
+    private data class PendingHttpRequest(val engine: QuickJsEngine, val job: Job)
+    private val pendingHttpRequests = ConcurrentHashMap<String, PendingHttpRequest>()
 
     // Track script load time to handle init window for UnhandledPromiseRejectionException
     private val loadTimeByApi = ConcurrentHashMap<String, Long>()
+
+    private fun cancelPendingRequestsFor(engine: QuickJsEngine) {
+        val iterator = pendingHttpRequests.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.value.engine === engine) {
+                if (pendingHttpRequests.remove(entry.key, entry.value)) {
+                    entry.value.job.cancel()
+                }
+            }
+        }
+    }
 
     init {
         // Load saved APIs on startup
@@ -166,15 +179,17 @@ class UserApiManager @Inject constructor(
      * Load a user API script into the QuickJS engine.
      */
     fun loadApi(apiInfo: UserApiInfo) {
-        // Re-register if already loaded
-        activeEngines.remove(apiInfo.id)?.destroy()
         val sourceId = "user_api_${apiInfo.id}"
         val engine = QuickJsEngine(context)
+        val loadStartTime = System.currentTimeMillis()
+
+        fun isCurrentEngine(): Boolean = activeEngines[apiInfo.id] === engine
 
         // === HTTP request forwarding from script ===
         // When the script calls lx.request(url, options, callback),
         // we make a real HTTP request via Ktor and send the response back.
-        engine.onHttpRequest = { requestKey: String, url: String, optionsStr: String ->
+        engine.onHttpRequest = onHttp@{ requestKey: String, url: String, optionsStr: String ->
+            if (!isCurrentEngine()) return@onHttp
             val job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     val options = JSONObject(optionsStr)
@@ -261,7 +276,7 @@ class UserApiManager @Inject constructor(
                     }
 
                     // Send response back to script only if this engine is still active
-                    if (activeEngines[apiInfo.id] === engine) {
+                    if (isCurrentEngine()) {
                         engine.sendAction("response",
                             JSONObject().apply {
                                 put("requestKey", requestKey)
@@ -271,7 +286,7 @@ class UserApiManager @Inject constructor(
                     }
                 } catch (te: TimeoutCancellationException) {
                     android.util.Log.w("UserApi", "HTTP $url TIMED OUT: ${te.message}")
-                    if (activeEngines[apiInfo.id] === engine) {
+                    if (isCurrentEngine()) {
                         engine.sendAction("response",
                             JSONObject().apply {
                                 put("requestKey", requestKey)
@@ -283,7 +298,7 @@ class UserApiManager @Inject constructor(
                     throw ce
                 } catch (e: Exception) {
                     android.util.Log.e("UserApi", "HTTP $url FAILED: ${e.message}")
-                    if (activeEngines[apiInfo.id] === engine) {
+                    if (isCurrentEngine()) {
                         engine.sendAction("response",
                             JSONObject().apply {
                                 put("requestKey", requestKey)
@@ -293,18 +308,28 @@ class UserApiManager @Inject constructor(
                     }
                 }
             }
-            pendingHttpRequests.put(requestKey, job)?.cancel()
-            job.invokeOnCompletion { pendingHttpRequests.remove(requestKey, job) }
-            job.start()
+            val pending = PendingHttpRequest(engine, job)
+            pendingHttpRequests.put(requestKey, pending)?.job?.cancel()
+            job.invokeOnCompletion { pendingHttpRequests.remove(requestKey, pending) }
+            if (isCurrentEngine()) {
+                job.start()
+            } else {
+                pendingHttpRequests.remove(requestKey, pending)
+                job.cancel()
+            }
         }
 
         // === Cancel HTTP request ===
         engine.onCancelRequest = { requestKey: String ->
-            pendingHttpRequests.remove(requestKey)?.cancel()
+            val existing = pendingHttpRequests[requestKey]
+            if (existing != null && existing.engine === engine && pendingHttpRequests.remove(requestKey, existing)) {
+                existing.job.cancel()
+            }
         }
 
         // === API response from script (musicUrl/lyric/pic results) ===
-        engine.onApiAction = { action: String, data: String ->
+        engine.onApiAction = onAction@{ action: String, data: String ->
+            if (!isCurrentEngine()) return@onAction
             if (action == "response") {
                 // Script is responding to our musicUrl/lyric/pic query
                 try {
@@ -320,7 +345,8 @@ class UserApiManager @Inject constructor(
             // "init" is handled in onInitSuccess
         }
 
-        engine.onLog = { type: String, message: String ->
+        engine.onLog = onLog@{ type: String, message: String ->
+            if (!isCurrentEngine()) return@onLog
             scope.launch {
                 eventBus.emit(AppEvent.ApiLog(type, message))
             }
@@ -330,7 +356,8 @@ class UserApiManager @Inject constructor(
         val initDataReceived = AtomicBoolean(false)
         var fallbackJob: kotlinx.coroutines.Job? = null
 
-        engine.onInitSuccess = { initData: String? ->
+        engine.onInitSuccess = onInitOk@{ initData: String? ->
+            if (!isCurrentEngine()) return@onInitOk
             if (initData != null && initDataReceived.compareAndSet(false, true)) {
                 android.util.Log.d("UserApi", "onInitSuccess with data: ${initData.take(300)}")
                 try {
@@ -362,8 +389,9 @@ class UserApiManager @Inject constructor(
                             }
 
                             // Update apiInfo with parsed sources
-                            if (sourcesMap.isNotEmpty()) {
+                            if (sourcesMap.isNotEmpty() && isCurrentEngine()) {
                                 val updatedApiInfo = apiInfo.copy(sources = sourcesMap)
+                                registeredSourceIds[apiInfo.id] = sourceId
                                 registerAsSource(sourceId, updatedApiInfo)
                                 _status.value = UserApiStatus(status = true, apiInfo = updatedApiInfo)
                                 android.util.Log.d("UserApi", "Registered sources: ${sourcesMap.keys}")
@@ -377,19 +405,20 @@ class UserApiManager @Inject constructor(
 
         }
 
-        engine.onInitFailed = { error ->
+        engine.onInitFailed = onInitFail@{ error ->
+            if (!isCurrentEngine()) return@onInitFail
             fallbackJob?.cancel()
             fallbackJob = null
             // Unregister source during the init window (first 10s after loadScript)
             // This handles the race where onInitSuccess registers the source
             // before callJS throws an UnhandledPromiseRejectionException
-            val loadTime = loadTimeByApi[apiInfo.id] ?: 0L
+            val loadTime = loadTimeByApi[apiInfo.id] ?: loadStartTime
             val inInitWindow = System.currentTimeMillis() - loadTime < 10000
             if (!initDataReceived.get() || inInitWindow) {
                 initDataReceived.set(true)
                 if (inInitWindow) {
                     sourceRegistry.unregister(sourceId)
-                    registeredSourceIds.remove(apiInfo.id)
+                    registeredSourceIds.remove(apiInfo.id, sourceId)
                     android.util.Log.d("UserApi", "Init failed during init window, unregistered $sourceId")
                 }
             }
@@ -406,7 +435,8 @@ class UserApiManager @Inject constructor(
             )
         }
 
-        engine.onShowUpdateAlert = { log, updateUrl ->
+        engine.onShowUpdateAlert = onAlert@{ log, updateUrl ->
+            if (!isCurrentEngine()) return@onAlert
             android.util.Log.d("UserApi", "Update alert from ${apiInfo.name}: $log, url=$updateUrl")
             _updateAlert.value = UserApiUpdateAlert(
                 name = apiInfo.name,
@@ -426,13 +456,32 @@ class UserApiManager @Inject constructor(
             putString("script", scriptsStore.getString(apiInfo.id, "") ?: "")
         }
 
+        // Register engine BEFORE loadScript so fast HTTP requests / init callbacks
+        // fired during script evaluation are not dropped, and atomically retire any old engine.
+        loadTimeByApi[apiInfo.id] = loadStartTime
+        val previousEngine = activeEngines.put(apiInfo.id, engine)
+        if (previousEngine != null) {
+            cancelPendingRequestsFor(previousEngine)
+            previousEngine.destroy()
+        }
+
         if (engine.loadScript(bundle)) {
-            loadTimeByApi[apiInfo.id] = System.currentTimeMillis()
             android.util.Log.d("UserApi", "loadApi: loadScript OK, waiting for init...")
-            activeEngines[apiInfo.id] = engine
-            registeredSourceIds[apiInfo.id] = sourceId
+            if (isCurrentEngine()) {
+                registeredSourceIds[apiInfo.id] = sourceId
+            } else {
+                cancelPendingRequestsFor(engine)
+                engine.destroy()
+            }
         } else {
             android.util.Log.e("UserApi", "loadApi: loadScript FAILED for ${apiInfo.name}")
+            if (activeEngines.remove(apiInfo.id, engine)) {
+                loadTimeByApi.remove(apiInfo.id, loadStartTime)
+                if (registeredSourceIds.remove(apiInfo.id, sourceId)) {
+                    sourceRegistry.unregister(sourceId)
+                }
+            }
+            cancelPendingRequestsFor(engine)
             engine.destroy()
         }
     }
@@ -450,12 +499,16 @@ class UserApiManager @Inject constructor(
     fun unloadApi(apiId: String) {
         val engine = activeEngines.remove(apiId) ?: return
         val sourceId = registeredSourceIds.remove(apiId)
+        loadTimeByApi.remove(apiId)
+        cancelPendingRequestsFor(engine)
 
         // Unregister from SourceRegistry
         sourceId?.let { sourceRegistry.unregister(it) }
 
         engine.destroy()
-        _status.value = UserApiStatus(status = false)
+        if (_status.value.apiInfo?.id == apiId || activeEngines.isEmpty()) {
+            _status.value = UserApiStatus(status = false)
+        }
     }
 
     /**
@@ -515,7 +568,7 @@ class UserApiManager @Inject constructor(
         activeEngines.keys.toList().forEach { unloadApi(it) }
         activeEngines.clear()
         registeredSourceIds.clear()
-        pendingHttpRequests.values.forEach { it.cancel() }
+        pendingHttpRequests.values.forEach { it.job.cancel() }
         pendingHttpRequests.clear()
         loadTimeByApi.clear()
         scope.cancel()

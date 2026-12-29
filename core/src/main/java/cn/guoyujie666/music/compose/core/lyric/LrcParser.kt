@@ -544,24 +544,81 @@ class LrcParser @Inject constructor() {
                 i++
                 val cueLines = mutableListOf<String>()
                 while (i < rawLines.size && rawLines[i].isNotBlank()) {
-                    val stripped = rawLines[i].trim().replace(Regex("""<[^>]+>"""), "")
+                    val rawTrimmed = rawLines[i].trim()
+                    if (SRT_CUE_REGEX.containsMatchIn(rawTrimmed)) break
+                    val stripped = rawTrimmed.replace(Regex("""<[^>]+>"""), "")
                     if (stripped.isNotEmpty()) cueLines.add(stripped)
                     i++
                 }
                 if (cueLines.isNotEmpty()) {
+                    val (mainText, translationText) = splitSrtCueLines(cueLines)
                     result.add(
                         LyricLine(
                             timeMs = startMs,
-                            text = cueLines.first(),
-                            translation = cueLines.getOrNull(1),
+                            text = mainText,
+                            translation = translationText,
                         )
                     )
                 }
+                if (i < rawLines.size && rawLines[i].isBlank()) i++
+            } else {
+                i++
             }
-            i++
         }
         return ParsedLyric(lines = result.sortedBy { it.timeMs })
     }
+
+    /**
+     * Preserve every line of a multi-line SRT/WebVTT cue.
+     * Only splits out the final line as [LyricLine.translation] when it clearly uses a
+     * different script family from the preceding lyric lines (bilingual subtitle);
+     * otherwise joins all lines with `\n` so no wrapped lyric line is ever dropped.
+     */
+    private fun splitSrtCueLines(cueLines: List<String>): Pair<String, String?> {
+        if (cueLines.size == 1) return cueLines[0] to null
+        val head = cueLines.dropLast(1).joinToString("\n")
+        val tail = cueLines.last()
+        return if (isBilingualSrtPair(head, tail)) {
+            head to tail
+        } else {
+            cueLines.joinToString("\n") to null
+        }
+    }
+
+    private fun isBilingualSrtPair(primary: String, candidate: String): Boolean {
+        val primaryScripts = detectScriptMask(primary)
+        val candidateScripts = detectScriptMask(candidate)
+        if (primaryScripts == 0 || candidateScripts == 0) return false
+        // Bilingual if one side is Latin-only and the other contains CJK/Kana/Hangul,
+        // or one side has Kana/Hangul while the other is pure CJK ideographs.
+        val primaryNonLatin = primaryScripts and (SCRIPT_CJK or SCRIPT_KANA or SCRIPT_HANGUL)
+        val candidateNonLatin = candidateScripts and (SCRIPT_CJK or SCRIPT_KANA or SCRIPT_HANGUL)
+        if (primaryNonLatin == 0 && candidateNonLatin != 0) return true
+        if (primaryNonLatin != 0 && candidateNonLatin == 0) return true
+        val primaryKanaOrHangul = (primaryScripts and (SCRIPT_KANA or SCRIPT_HANGUL)) != 0
+        val candidateKanaOrHangul = (candidateScripts and (SCRIPT_KANA or SCRIPT_HANGUL)) != 0
+        if (primaryKanaOrHangul != candidateKanaOrHangul) return true
+        return false
+    }
+
+    private fun detectScriptMask(text: String): Int {
+        var mask = 0
+        for (ch in text) {
+            val code = ch.code
+            when {
+                code in 0x0041..0x005A || code in 0x0061..0x007A -> mask = mask or SCRIPT_LATIN
+                code in 0x3040..0x30FF -> mask = mask or SCRIPT_KANA
+                code in 0xAC00..0xD7AF || code in 0x1100..0x11FF -> mask = mask or SCRIPT_HANGUL
+                code in 0x4E00..0x9FFF || code in 0x3400..0x4DBF -> mask = mask or SCRIPT_CJK
+            }
+        }
+        return mask
+    }
+
+    private val SCRIPT_LATIN = 1
+    private val SCRIPT_CJK = 2
+    private val SCRIPT_KANA = 4
+    private val SCRIPT_HANGUL = 8
 
     /**
      * Extract word-level timing data from an lxLrc string.

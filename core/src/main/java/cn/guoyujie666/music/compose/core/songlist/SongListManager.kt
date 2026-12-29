@@ -32,8 +32,11 @@ class SongListManager @Inject constructor(
     private val musicListSerializer = ListSerializer(MusicInfo.serializer())
 
     private val lock = Any()
-    private val songsCache = ConcurrentHashMap<String, List<MusicInfo>>()
-    private val songIdsCache = ConcurrentHashMap<String, Set<String>>()
+    private data class SongListSnapshot(
+        val songs: List<MusicInfo>,
+        val songIds: Set<String>,
+    )
+    private val listCache = ConcurrentHashMap<String, SongListSnapshot>()
 
     private val _lists = MutableStateFlow<List<UserSongList>>(emptyList())
     val lists: StateFlow<List<UserSongList>> = _lists.asStateFlow()
@@ -104,8 +107,7 @@ class SongListManager @Inject constructor(
             val next = _lists.value.filterNot { it.id == id }
             _lists.value = next
             saveListsLocked(next)
-            songsCache.remove(id)
-            songIdsCache.remove(id)
+            listCache.remove(id)
             prefs.edit().remove("songs_$id").apply()
             bumpSongs()
         }
@@ -122,12 +124,12 @@ class SongListManager @Inject constructor(
     // ── Songs in a list ────────────────────────────────────────
 
     fun getSongs(listId: String): List<MusicInfo> {
-        songsCache[listId]?.let { return it }
-        return synchronized(lock) { getSongsLocked(listId) }
+        listCache[listId]?.let { return it.songs }
+        return synchronized(lock) { getSnapshotLocked(listId).songs }
     }
 
-    private fun getSongsLocked(listId: String): List<MusicInfo> {
-        songsCache[listId]?.let { return it }
+    private fun getSnapshotLocked(listId: String): SongListSnapshot {
+        listCache[listId]?.let { return it }
         val loaded = try {
             val jsonStr = prefs.getString("songs_$listId", null)
             if (jsonStr == null) emptyList()
@@ -135,10 +137,15 @@ class SongListManager @Inject constructor(
         } catch (_: Exception) {
             emptyList()
         }
-        songsCache[listId] = loaded
-        songIdsCache[listId] = loaded.mapTo(HashSet(loaded.size)) { it.id }
-        return loaded
+        val snapshot = SongListSnapshot(
+            songs = loaded,
+            songIds = loaded.mapTo(HashSet(loaded.size)) { it.id },
+        )
+        listCache[listId] = snapshot
+        return snapshot
     }
+
+    private fun getSongsLocked(listId: String): List<MusicInfo> = getSnapshotLocked(listId).songs
 
     fun saveSongs(listId: String, songs: List<MusicInfo>) {
         synchronized(lock) {
@@ -147,22 +154,23 @@ class SongListManager @Inject constructor(
     }
 
     private fun saveSongsLocked(listId: String, songs: List<MusicInfo>) {
-        val snapshot = songs.toList()
-        songsCache[listId] = snapshot
-        songIdsCache[listId] = snapshot.mapTo(HashSet(snapshot.size)) { it.id }
+        val immutableSongs = songs.toList()
+        listCache[listId] = SongListSnapshot(
+            songs = immutableSongs,
+            songIds = immutableSongs.mapTo(HashSet(immutableSongs.size)) { it.id },
+        )
         try {
-            val jsonStr = json.encodeToString(musicListSerializer, snapshot)
+            val jsonStr = json.encodeToString(musicListSerializer, immutableSongs)
             prefs.edit().putString("songs_$listId", jsonStr).apply()
         } catch (_: Exception) {}
     }
 
     fun addSong(listId: String, song: MusicInfo): Boolean {
         synchronized(lock) {
-            val existing = getSongsLocked(listId)
-            val ids = songIdsCache[listId]
-            if (ids != null && song.id in ids) return false
-            val updated = ArrayList<MusicInfo>(existing.size + 1).apply {
-                addAll(existing)
+            val existing = getSnapshotLocked(listId)
+            if (song.id in existing.songIds) return false
+            val updated = ArrayList<MusicInfo>(existing.songs.size + 1).apply {
+                addAll(existing.songs)
                 add(song)
             }
             saveSongsLocked(listId, updated)
@@ -173,9 +181,9 @@ class SongListManager @Inject constructor(
 
     fun removeSong(listId: String, songId: String) {
         synchronized(lock) {
-            val existing = getSongsLocked(listId)
-            if (songIdsCache[listId]?.contains(songId) == false) return
-            val updated = existing.filterNot { it.id == songId }
+            val existing = getSnapshotLocked(listId)
+            if (songId !in existing.songIds) return
+            val updated = existing.songs.filterNot { it.id == songId }
             saveSongsLocked(listId, updated)
             bumpSongs()
         }
@@ -184,9 +192,9 @@ class SongListManager @Inject constructor(
     fun removeSongs(listId: String, songIds: Set<String>) {
         if (songIds.isEmpty()) return
         synchronized(lock) {
-            val existing = getSongsLocked(listId)
-            val updated = existing.filterNot { it.id in songIds }
-            if (updated.size == existing.size) return
+            val existing = getSnapshotLocked(listId)
+            val updated = existing.songs.filterNot { it.id in songIds }
+            if (updated.size == existing.songs.size) return
             saveSongsLocked(listId, updated)
             bumpSongs()
         }
@@ -195,12 +203,12 @@ class SongListManager @Inject constructor(
     fun moveSong(fromListId: String, toListId: String, song: MusicInfo): Boolean {
         if (toListId == fromListId) return false
         synchronized(lock) {
-            val fromSongs = getSongsLocked(fromListId)
-            if (songIdsCache[fromListId]?.contains(song.id) != true) return false
-            val toSongs = getSongsLocked(toListId)
-            if (songIdsCache[toListId]?.contains(song.id) == true) return false
-            saveSongsLocked(fromListId, fromSongs.filterNot { it.id == song.id })
-            saveSongsLocked(toListId, toSongs + song)
+            val fromSnap = getSnapshotLocked(fromListId)
+            if (song.id !in fromSnap.songIds) return false
+            val toSnap = getSnapshotLocked(toListId)
+            if (song.id in toSnap.songIds) return false
+            saveSongsLocked(fromListId, fromSnap.songs.filterNot { it.id == song.id })
+            saveSongsLocked(toListId, toSnap.songs + song)
             bumpSongs()
             return true
         }
@@ -215,10 +223,7 @@ class SongListManager @Inject constructor(
     }
 
     fun containsSong(listId: String, songId: String): Boolean {
-        songIdsCache[listId]?.let { return songId in it }
-        synchronized(lock) {
-            getSongsLocked(listId)
-            return songIdsCache[listId]?.contains(songId) == true
-        }
+        listCache[listId]?.let { return songId in it.songIds }
+        return synchronized(lock) { songId in getSnapshotLocked(listId).songIds }
     }
 }

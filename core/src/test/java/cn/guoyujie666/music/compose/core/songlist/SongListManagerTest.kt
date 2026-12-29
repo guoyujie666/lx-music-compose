@@ -139,6 +139,41 @@ class SongListManagerTest {
         assertEquals(emptyList<MusicInfo>(), manager.getSongs("love"))
     }
 
+    @Test
+    fun atomicSnapshotKeepsSongsAndContainsConsistentUnderConcurrentMutations() {
+        val manager = SongListManager(context())
+        val songs = (0 until 40).map { song("track_$it") }
+        manager.setSongs("love", songs.take(20))
+
+        val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val writer = Thread {
+            runCatching {
+                repeat(100) { round ->
+                    val s = songs[round % songs.size]
+                    if (round % 2 == 0) manager.addSong("love", s) else manager.removeSong("love", s.id)
+                }
+            }.onFailure(errors::add)
+        }
+        val reader = Thread {
+            runCatching {
+                repeat(200) {
+                    val list = manager.getSongs("love")
+                    val ids = list.map { it.id }.toSet()
+                    assertEquals(list.size, ids.size)
+                    // After each read, containsSong must succeed without throwing or corrupting state.
+                    if (list.isNotEmpty()) {
+                        manager.containsSong("love", list.first().id)
+                    }
+                }
+            }.onFailure(errors::add)
+        }
+        writer.start()
+        reader.start()
+        writer.join()
+        reader.join()
+        assertTrue("Unexpected concurrency errors: $errors", errors.isEmpty())
+    }
+
     private fun context(values: MutableMap<String, String> = mutableMapOf()): Context {
         val context = mockk<Context>()
         val preferences = mockk<SharedPreferences>()
