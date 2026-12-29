@@ -1513,7 +1513,7 @@ internal fun WearTopLevelPager(
             artworkKey = playback.currentTrack?.artworkUri ?: playback.currentMediaId,
             active = playback.isPlaying && playerRouteVisible && rowAtRest && pagerState.currentPage != 0,
         ) else null
-        WearHorizontalPager(pagerState, userScrollEnabled = playerRouteVisible && rowAtRest) { page ->
+        WearHorizontalPager(pagerState, userScrollEnabled = playerRouteVisible) { page ->
             when (page) {
                 0 -> WearHomeBrowseScreen(
                     playback = playback,

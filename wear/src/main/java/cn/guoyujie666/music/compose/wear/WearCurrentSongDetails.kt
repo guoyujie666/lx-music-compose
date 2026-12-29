@@ -8,6 +8,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -39,6 +41,7 @@ import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.KnownQualities
 import cn.guoyujie666.music.compose.wear.download.qualityLabelRes
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 internal data class WearCurrentSongDetailActions(
     val toggleLove: (() -> Unit)? = null,
@@ -99,11 +102,25 @@ internal fun WearCurrentSongPages(
     val detailsLabel = stringResource(R.string.song_detail_title)
     val playerLabel = stringResource(R.string.now_playing)
     BackHandler(enabled = active && canOpen && (pages.currentPage == 0 || pages.targetPage == 0)) { returnPlayer() }
-    val rowAtRest by remember(pages) { derivedStateOf {
-        pages.settledPage == 1 && !pages.isScrollInProgress && pages.currentPageOffsetFraction == 0f
-    } }
     val atCenter by rememberUpdatedState(horizontalAtCenter)
     var touching by remember { mutableStateOf(false) }
+    // The visible anchor is the relevant ownership boundary, not whether a
+    // native fling coroutine still has bookkeeping frames to finish. Only
+    // unlock near the lower row's own target, never near the upper detail.
+    fun atLowerAnchor() = pages.currentPage == 1 && pages.targetPage == 1 &&
+        pages.layoutInfo.pageSize > 0 &&
+        abs(pages.currentPageOffsetFraction * pages.layoutInfo.pageSize) <= 1f
+    val rowAtRest by remember(pages) { derivedStateOf { atLowerAnchor() } }
+    LaunchedEffect(pages) {
+        snapshotFlow { !touching && atLowerAnchor() && pages.isScrollInProgress }
+            .collect { arrived ->
+                if (arrived && !touching && atLowerAnchor() && pages.isScrollInProgress) {
+                    // End the visually finished vertical gesture now so its
+                    // scrollable cannot claim the next perpendicular down.
+                    pages.requestScrollToPage(1)
+                }
+            }
+    }
     fun idleBetweenPages() = !touching && !detailState.isScrollInProgress && !pages.isScrollInProgress &&
         pages.currentPageOffsetFraction != 0f
     LaunchedEffect(pages, detailState) {
@@ -121,6 +138,15 @@ internal fun WearCurrentSongPages(
     }
     VerticalPager(
         state = pages, userScrollEnabled = active && canOpen && horizontalAtCenter,
+        // The default spring keeps isScrollInProgress true long after a short
+        // pull has returned to the same visible pixels. During that tail the
+        // horizontal pager is disabled and the vertical pager can seize a new
+        // gesture. Use a bounded native snap, not a permissive axis lock that
+        // would let the detail page swipe sideways or leave residual offsets.
+        flingBehavior = PagerDefaults.flingBehavior(
+            state = pages,
+            snapAnimationSpec = tween(durationMillis = if (reduced) 0 else 200),
+        ),
         modifier = Modifier.fillMaxSize().testTag("wear-current-song-pages")
             .pointerInput(Unit) {
                 // Nested-list deltas may move the pager via dispatchRawDelta even
@@ -142,7 +168,7 @@ internal fun WearCurrentSongPages(
                 customActions = when {
                     !active || !canOpen || !horizontalAtCenter -> emptyList()
                     pages.settledPage == 1 -> listOf(CustomAccessibilityAction(detailsLabel) {
-                        scope.launch { if (reduced) pages.scrollToPage(0) else pages.animateScrollToPage(0) }
+                        scope.launch { if (reduced) pages.scrollToPage(0) else pages.animateScrollToPage(0, animationSpec = tween(200)) }
                         true
                     })
                     else -> listOf(CustomAccessibilityAction(playerLabel) { returnPlayer(); true })
@@ -150,9 +176,35 @@ internal fun WearCurrentSongPages(
             },
     ) { page ->
         if (page == 1) {
-            Box(Modifier.fillMaxSize().then(
-                if (horizontalAtCenter) Modifier else Modifier.nestedScroll(LowerRowScrollBoundary)
-            )) { lowerRow(rowAtRest) }
+            // Wear HorizontalPager internally latches allowPaging=false when
+            // userScrollEnabled is toggled off. Re-enabling needs another down
+            // to update that latch, too late for Foundation's drag detector.
+            // Keep the native pager mounted and enabled, and block horizontal
+            // movement at the lower-row boundary only while it is off anchor.
+            val allowHorizontal by rememberUpdatedState(rowAtRest)
+            Box(Modifier.fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        // Latch the vertical transition at down. A gesture that
+                        // starts before return finishes must not turn sideways
+                        // as the last animation frame lands.
+                        val startedOffAnchor = !allowHorizontal
+                        var total = Offset.Zero
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            for (change in event.changes) {
+                                if (!change.pressed) continue
+                                total += change.positionChange()
+                                if ((startedOffAnchor || !allowHorizontal) && abs(total.x) > abs(total.y)) {
+                                    change.consume()
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+                .then(if (horizontalAtCenter) Modifier else Modifier.nestedScroll(LowerRowScrollBoundary))
+            ) { lowerRow(rowAtRest) }
         } else if (track != null) {
             MaterialTheme(colorScheme = appearance.colors) {
                 Box(Modifier.fillMaxSize().testTag("wear-current-song-overview")) {

@@ -112,6 +112,50 @@ class WearCurrentSongDetailsTest {
         ui.onNodeWithTag("wear-browse-home").assertIsDisplayed()
     }
 
+    @Test fun cancelledShortPullAllowsImmediateHorizontalSwipeWithoutWaitingForIdle() {
+        mount()
+        val initialY = rootY(player)
+        ui.mainClock.autoAdvance = false
+        pages.performTouchInput {
+            down(center.copy(y = height * .28f))
+            moveTo(center.copy(y = height * .44f), 160)
+            advanceEventTime(150)
+            up()
+        }
+        // Use a real frame budget rather than waitForIdle(), which silently
+        // advances the clock through the long default spring tail.
+        ui.mainClock.advanceTimeBy(300)
+        assertEquals("short downward gesture returns within 300 ms", initialY, rootY(player), 2f)
+        ui.onNodeWithTag("wear-nowplaying-crown").assertExists()
+        immediateHorizontalSwipe()
+        detail.assertIsNotDisplayed()
+    }
+
+    // Control: the exact same frame-stepped gesture on the untouched player
+    // must succeed as well, otherwise the manual test clock is the problem.
+    @Test fun frameSteppedHorizontalSwipeWorksOnRestingPlayer() {
+        mount()
+        player.assertIsDisplayed()
+        ui.mainClock.autoAdvance = false
+        immediateHorizontalSwipe()
+    }
+
+    private fun immediateHorizontalSwipe() {
+        val root = ui.onRoot()
+        root.performTouchInput { down(center.copy(x = width * .86f, y = height * .36f)) }
+        ui.mainClock.advanceTimeByFrame()
+        for (i in 1..12) {
+            root.performTouchInput {
+                moveTo(center.copy(x = width * (.86f - .72f * i/12), y = height * .36f), 16)
+            }
+            ui.mainClock.advanceTimeByFrame()
+        }
+        root.performTouchInput { up() }
+        ui.mainClock.autoAdvance = true
+        ui.waitForIdle()
+        ui.onNodeWithTag("wear-lyrics-page").assertIsDisplayed()
+    }
+
     @Test fun moreOnlyContainsPlaybackToolsAndSongActionsRemainInDetails() {
         mount()
         player.performClick()
