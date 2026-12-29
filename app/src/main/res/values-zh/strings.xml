@@ -3,21 +3,10 @@
     <string name="desktop_lyric_notification">LX Music 桌面歌词</string>
     <string name="playback_preparing">正在加载歌曲…</string>
     <string name="playback_pause">暂停</string>
-    <string name="media_add_to_playlist">添加到歌单</string>
     <string name="media_play_mode">播放顺序 · %1$s</string>
     <string name="media_mode_shuffle">随机播放</string>
     <string name="media_mode_sequential">顺序播放</string>
     <string name="media_mode_repeat_one">单曲循环</string>
     <string name="media_mode_no_switch">禁用切换</string>
     <string name="media_mode_repeat_all">列表循环</string>
-    <string name="media_playlist_channel">歌单选择</string>
-    <string name="media_playlist_prompt">点击选择要添加这首歌的歌单。</string>
-    <string name="media_playlist_notification_permission">允许歌单选择通知</string>
-    <string name="media_playlist_notification_permission_desc">从系统媒体控件添加到歌单时，显示可点击的选择提示。</string>
-    <string name="media_playlist_popup_title">后台弹出歌单选择</string>
-    <string name="media_playlist_popup_description">允许系统媒体控件直接打开歌单选择界面。请在小米权限管理中开启「后台弹出界面」，如需锁屏使用，可按需开启「锁屏显示」。仍需通过系统解锁才能查看歌单。应用无法查询这些权限是否已经授予。</string>
-    <string name="media_playlist_popup_setting_description">管理小米后台弹出界面权限，或关闭直接弹出。</string>
-    <string name="media_playlist_popup_grant">去授权</string>
-    <string name="media_playlist_popup_later">暂不</string>
-    <string name="media_playlist_popup_disable">关闭直接弹出</string>
 </resources>

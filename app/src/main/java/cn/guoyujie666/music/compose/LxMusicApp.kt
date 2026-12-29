@@ -15,11 +15,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.saveable.rememberSaveable
-import cn.guoyujie666.music.compose.core.player.XiaomiBackgroundPlaylistPopup
-import cn.guoyujie666.music.compose.ui.common.XiaomiPlaylistPopupGuide
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import cn.guoyujie666.music.compose.core.model.BackGestureSettings
@@ -39,7 +34,6 @@ fun LxMusicApp(viewModel: MainViewModel, onDarkThemeChanged: (Boolean) -> Unit) 
     val alert by viewModel.userApiAlert.collectAsState()
     val update by viewModel.updates.available.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var offerPopupGuide by rememberSaveable { mutableStateOf(XiaomiBackgroundPlaylistPopup.shouldOffer(context)) }
 
     // Wait for the saved appearance to avoid showing navigation in the wrong palette on startup.
     val mode by viewModel.appearanceMode.collectAsStateWithLifecycle(initialValue = null)
@@ -84,10 +78,6 @@ fun LxMusicApp(viewModel: MainViewModel, onDarkThemeChanged: (Boolean) -> Unit) 
 
         if (uiState.isAppInitialized && alert == null) {
             update?.let { PhoneUpdateResult(it, onDismiss = viewModel.updates::dismiss) }
-        }
-        if (uiState.isAppInitialized && alert == null && update == null &&
-            offerPopupGuide && XiaomiBackgroundPlaylistPopup.shouldOffer(context)) {
-            XiaomiPlaylistPopupGuide(onDismiss = { offerPopupGuide = false })
         }
         alert?.let { a ->
             AlertDialog(

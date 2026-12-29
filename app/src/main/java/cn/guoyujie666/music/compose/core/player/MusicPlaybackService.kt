@@ -30,7 +30,6 @@ import androidx.media3.session.MediaSession
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import cn.guoyujie666.music.compose.R
-import cn.guoyujie666.music.compose.core.model.MusicInfo
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -133,21 +132,16 @@ class MusicPlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val commands = PhoneMediaSessionCallback(
-            player = playerController,
-            playlistSong = ::playlistSongForSession,
-            requestPlaylist = { song, systemCaller -> MediaPlaylistPickerAction.requestUserSelection(this, song, systemCaller) },
-        )
+        val commands = PhoneMediaSessionCallback(playerController)
         val session = MediaLibrarySession.Builder(this, wrappedPlayer, commands)
             .setSessionActivity(sessionActivity)
             .setMediaButtonPreferences(phoneMediaButtonPreferences(
-                this, playerController.togglePlayMethod.value, playlistSongForSession() != null,
+                this, playerController.togglePlayMethod.value,
             ))
             .build()
         mediaLibrarySession = session
-        // Track/metadata changes refresh the direct picker PendingIntent;
-        // ordinary playback position changes do not churn custom buttons.
-        serviceScope.bindPhoneMediaButtonPreferences(this, session, playerController, exoPlayerManager.preparingPlayback) {
+        // Only the current playback order changes this custom button.
+        serviceScope.bindPhoneMediaButtonPreferences(this, session, playerController) {
             if (mediaLibrarySession === session) triggerNotificationUpdate()
         }
         serviceScope.launch {
@@ -159,11 +153,6 @@ class MusicPlaybackService : MediaLibraryService() {
             }
         }
     }
-
-    // While the session still projects the old timeline, don't offer a picker
-    // for the incoming track until the UI/notification agree on which song it is.
-    private fun playlistSongForSession(): MusicInfo? =
-        phoneSessionPlaylistSong(playerController.currentMusicInfo.value, exoPlayerManager.preparingPlayback.value)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_PAUSE_PREPARATION) {
@@ -311,8 +300,7 @@ class MusicPlaybackService : MediaLibraryService() {
                 actionFactory: MediaNotification.ActionFactory,
                 onNotificationChangedCallback: MediaNotification.Provider.Callback,
             ): MediaNotification = provider.createNotification(
-                mediaSession, mediaButtonPreferences,
-                PlaylistPickerNotificationActions(this@MusicPlaybackService, actionFactory, ::playlistSongForSession),
+                mediaSession, mediaButtonPreferences, actionFactory,
                 // A late album-art callback on the old notification must not
                 // replace/demote our temporary preparation notification.
                 MediaNotification.Provider.Callback { notification ->
