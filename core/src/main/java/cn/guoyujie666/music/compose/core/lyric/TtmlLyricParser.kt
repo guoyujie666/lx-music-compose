@@ -26,6 +26,7 @@ object TtmlLyricParser {
     internal const val MAX_TTML_LENGTH = 512 * 1024
     internal const val MAX_XML_DEPTH = 64
     internal const val MAX_XML_ELEMENTS = 10_000
+    internal const val MAX_TIME_MS = 86_400_000L * 7
 
     private val XML_TAG_START = Regex("""^\s*(?:<\?xml[^>]*>\s*)?<tt(?:\s|>|/)""", RegexOption.IGNORE_CASE)
     private val COLON_TIME_REGEX = Regex("""^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:\.(\d{1,6}))?$""")
@@ -161,6 +162,7 @@ object TtmlLyricParser {
 
         val tickRate = attr(root, "tickRate")?.toLongOrNull()?.takeIf { it > 0 } ?: 1_000L
         val frameRate = attr(root, "frameRate")?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 30.0
+        val absoluteTiming = isAbsoluteTimingDialect(root)
 
         var title: String? = null
         var artist: String? = null
@@ -209,6 +211,7 @@ object TtmlLyricParser {
             containerBeginMs = bodyBegin,
             containerEndMs = bodyEnd,
             containerMode = bodyMode,
+            absoluteTiming = absoluteTiming,
             tickRate = tickRate,
             frameRate = frameRate,
             agents = agents,
@@ -237,6 +240,7 @@ object TtmlLyricParser {
         containerBeginMs: Long,
         containerEndMs: Long?,
         containerMode: String,
+        absoluteTiming: Boolean,
         tickRate: Long,
         frameRate: Double,
         agents: Map<String, AgentInfo>,
@@ -247,12 +251,8 @@ object TtmlLyricParser {
     ) {
         if (depth > MAX_XML_DEPTH) return
         val childElements = directChildElements(container)
-        val timedChildren = childElements.filter {
-            val tag = localNameOf(it.tagName)
-            tag == "div" || tag == "p"
-        }
         val isSeq = containerMode == "seq"
-        val childrenAreRelative = !isSeq && isRelativeChildren(timedChildren, containerBeginMs, tickRate, frameRate)
+        val parOffset = if (absoluteTiming) 0L else containerBeginMs
         var seqCursor = containerBeginMs
 
         for (el in childElements) {
@@ -263,6 +263,7 @@ object TtmlLyricParser {
                     containerBeginMs = containerBeginMs,
                     containerEndMs = containerEndMs,
                     containerMode = containerMode,
+                    absoluteTiming = absoluteTiming,
                     tickRate = tickRate,
                     frameRate = frameRate,
                     agents = agents,
@@ -287,14 +288,13 @@ object TtmlLyricParser {
                     ?: containerEndMs
                 seqCursor = resolvedEnd ?: resolvedBegin
             } else {
-                val offset = if (childrenAreRelative) containerBeginMs else 0L
                 resolvedBegin = when {
-                    rawBegin != null -> offset + rawBegin
+                    rawBegin != null -> parOffset + rawBegin
                     rawDur != null -> containerBeginMs
                     else -> null
                 }
                 resolvedEnd = when {
-                    rawEnd != null -> offset + rawEnd
+                    rawEnd != null -> parOffset + rawEnd
                     rawDur != null && resolvedBegin != null -> resolvedBegin + rawDur
                     else -> containerEndMs
                 }
@@ -308,6 +308,7 @@ object TtmlLyricParser {
                     containerBeginMs = divBegin,
                     containerEndMs = resolvedEnd ?: containerEndMs,
                     containerMode = divMode,
+                    absoluteTiming = absoluteTiming,
                     tickRate = tickRate,
                     frameRate = frameRate,
                     agents = agents,
@@ -321,7 +322,8 @@ object TtmlLyricParser {
                     pEl = el,
                     resolvedBeginMs = resolvedBegin,
                     resolvedEndMs = resolvedEnd,
-                    containerOriginMs = if (childrenAreRelative || isSeq) containerBeginMs else 0L,
+                    containerOriginMs = if (absoluteTiming && !isSeq) 0L else containerBeginMs,
+                    absoluteTiming = absoluteTiming,
                     tickRate = tickRate,
                     frameRate = frameRate,
                     agents = agents,
@@ -334,24 +336,22 @@ object TtmlLyricParser {
     }
 
     /**
-     * Detect whether a container's direct timed children use relative offsets from [containerBeginMs]
-     * (W3C TTML style, e.g. `<p begin="10s"><span begin="0s">...`) versus absolute timestamps
-     * (Apple Music / AMLL style, e.g. `<div begin="1s"><p begin="1s"><span begin="1s">...`).
+     * Apple Music / AMLL TTML declares `itunes` / `amll` namespaces or attributes and uses
+     * absolute document timestamps on `<div>`, `<p>`, and `<span>`.
+     * Standard W3C TTML strictly interprets `par` child timestamps relative to their parent's `begin`.
      */
-    private fun isRelativeChildren(
-        children: List<Element>,
-        containerBeginMs: Long,
-        tickRate: Long,
-        frameRate: Double,
-    ): Boolean {
-        if (containerBeginMs <= 0L) return false
-        for (child in children) {
-            val role = attr(child, "role")?.lowercase()
-            if (role in setOf("x-translation", "x-roman", "x-romaji")) continue
-            val rawBegin = parseTimeMs(attr(child, "begin"), tickRate, frameRate)
-            val rawDur = parseTimeMs(attr(child, "dur"), tickRate, frameRate)
-            if (rawBegin != null && rawBegin < containerBeginMs) return true
-            if (rawBegin == null && rawDur != null) return true
+    private fun isAbsoluteTimingDialect(root: Element): Boolean {
+        val attrs = root.attributes ?: return false
+        for (i in 0 until attrs.length) {
+            val node = attrs.item(i)
+            val name = node.nodeName.lowercase()
+            val value = node.nodeValue.orEmpty().lowercase()
+            if (name == "xmlns:itunes" || name.startsWith("itunes:") ||
+                name == "xmlns:amll" || name.startsWith("amll:") ||
+                value.contains("music.apple.com/lyric-ttml")
+            ) {
+                return true
+            }
         }
         return false
     }
@@ -361,6 +361,7 @@ object TtmlLyricParser {
         resolvedBeginMs: Long?,
         resolvedEndMs: Long?,
         containerOriginMs: Long,
+        absoluteTiming: Boolean,
         tickRate: Long,
         frameRate: Double,
         agents: Map<String, AgentInfo>,
@@ -389,9 +390,8 @@ object TtmlLyricParser {
             depth: Int,
         ) {
             if (depth > MAX_XML_DEPTH) return
-            val childSpans = directChildElements(node).filter { localNameOf(it.tagName) == "span" }
             val isSeq = parentMode == "seq"
-            val spansAreRelative = !isSeq && isRelativeChildren(childSpans, parentBeginMs, tickRate, frameRate)
+            val parOffset = if (absoluteTiming) 0L else parentBeginMs
             var seqCursor = parentBeginMs
 
             val children = node.childNodes
@@ -432,15 +432,14 @@ object TtmlLyricParser {
                                 val rawBgBegin = parseTimeMs(attr(el, "begin"), tickRate, frameRate)
                                 val rawBgEnd = parseTimeMs(attr(el, "end"), tickRate, frameRate)
                                 val rawBgDur = parseTimeMs(attr(el, "dur"), tickRate, frameRate)
-                                val offset = if (spansAreRelative) parentBeginMs else 0L
                                 val bgBegin = when {
                                     isSeq -> seqCursor + (rawBgBegin ?: 0L)
-                                    rawBgBegin != null -> offset + rawBgBegin
-                                    else -> findEarliestSpanBegin(el, tickRate, frameRate)?.let { it + offset } ?: parentBeginMs
+                                    rawBgBegin != null -> parOffset + rawBgBegin
+                                    else -> findEarliestSpanBegin(el, tickRate, frameRate)?.let { it + parOffset } ?: parentBeginMs
                                 }
                                 val bgEnd = when {
                                     isSeq && rawBgEnd != null -> seqCursor + rawBgEnd
-                                    rawBgEnd != null -> offset + rawBgEnd
+                                    rawBgEnd != null -> parOffset + rawBgEnd
                                     rawBgDur != null -> bgBegin + rawBgDur
                                     else -> parentEndMs
                                 }
@@ -462,9 +461,8 @@ object TtmlLyricParser {
                                         ?: parentEndMs
                                     seqCursor = spanEnd ?: spanBegin
                                 } else if (hasTiming) {
-                                    val offset = if (spansAreRelative) parentBeginMs else 0L
-                                    spanBegin = if (rawBegin != null) offset + rawBegin else parentBeginMs
-                                    spanEnd = rawEnd?.let { offset + it }
+                                    spanBegin = if (rawBegin != null) parOffset + rawBegin else parentBeginMs
+                                    spanEnd = rawEnd?.let { parOffset + it }
                                         ?: rawDur?.let { spanBegin + it }
                                         ?: parentEndMs
                                 } else {
@@ -520,8 +518,21 @@ object TtmlLyricParser {
             )
         }
 
+        val bgFallbackTrans = if (finalText.isEmpty()) translation else null
+        val bgFallbackRoma = if (finalText.isEmpty()) romaji else null
         for ((bgEl, bgStart, bgEnd) in bgElements) {
-            emitBackgroundVocal(bgEl, bgStart, bgEnd, role, tickRate, frameRate, out)
+            emitBackgroundVocal(
+                bgEl = bgEl,
+                bgStart = bgStart,
+                bgEnd = bgEnd,
+                role = role,
+                absoluteTiming = absoluteTiming,
+                fallbackTranslation = bgFallbackTrans,
+                fallbackRomaji = bgFallbackRoma,
+                tickRate = tickRate,
+                frameRate = frameRate,
+                out = out,
+            )
         }
     }
 
@@ -530,6 +541,9 @@ object TtmlLyricParser {
         bgStart: Long,
         bgEnd: Long?,
         role: SingerRole,
+        absoluteTiming: Boolean,
+        fallbackTranslation: String?,
+        fallbackRomaji: String?,
         tickRate: Long,
         frameRate: Double,
         out: MutableList<LyricLine>,
@@ -546,9 +560,8 @@ object TtmlLyricParser {
             depth: Int,
         ) {
             if (depth > MAX_XML_DEPTH) return
-            val childSpans = directChildElements(node).filter { localNameOf(it.tagName) == "span" }
             val isSeq = parentMode == "seq"
-            val spansAreRelative = !isSeq && isRelativeChildren(childSpans, parentBeginMs, tickRate, frameRate)
+            val parOffset = if (absoluteTiming) 0L else parentBeginMs
             var seqCursor = parentBeginMs
 
             val children = node.childNodes
@@ -586,9 +599,8 @@ object TtmlLyricParser {
                                         ?: parentEndMs
                                     seqCursor = spanEnd ?: spanBegin
                                 } else if (hasTiming) {
-                                    val offset = if (spansAreRelative) parentBeginMs else 0L
-                                    spanBegin = if (rawBegin != null) offset + rawBegin else parentBeginMs
-                                    spanEnd = rawEnd?.let { offset + it }
+                                    spanBegin = if (rawBegin != null) parOffset + rawBegin else parentBeginMs
+                                    spanEnd = rawEnd?.let { parOffset + it }
                                         ?: rawDur?.let { spanBegin + it }
                                         ?: parentEndMs
                                 } else {
@@ -628,8 +640,8 @@ object TtmlLyricParser {
                 LyricLine(
                     timeMs = bgStart,
                     text = text,
-                    translation = bgTrans,
-                    romaji = bgRoma,
+                    translation = bgTrans ?: fallbackTranslation,
+                    romaji = bgRoma ?: fallbackRomaji,
                     words = bgWords,
                     singerRole = role,
                     isBackgroundVocal = true,
@@ -771,39 +783,46 @@ object TtmlLyricParser {
     internal fun parseTimeMs(raw: String?, tickRate: Long = 1_000L, frameRate: Double = 30.0): Long? {
         val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         COLON_TIME_REGEX.matchEntire(text)?.let { m ->
-            val hours = m.groupValues[1].toLongOrNull() ?: 0L
-            val minutes = m.groupValues[2].toLong()
-            val seconds = m.groupValues[3].toLong()
-            val millis = parseFractionMillis(m.groupValues[4])
-            return ((hours * 3600L + minutes * 60L + seconds) * 1000L) + millis
+            val hoursStr = m.groupValues[1]
+            val hours = if (hoursStr.isEmpty()) 0L else hoursStr.toLongOrNull() ?: return null
+            val minutes = m.groupValues[2].toLongOrNull() ?: return null
+            val seconds = m.groupValues[3].toLongOrNull() ?: return null
+            val millis = parseFractionMillis(m.groupValues[4]) ?: return null
+            if (hours > MAX_TIME_MS / 3_600_000L) return null
+            val total = ((hours * 3600L + minutes * 60L + seconds) * 1000L) + millis
+            return total.takeIf { it in 0L..MAX_TIME_MS }
         }
         METRIC_TIME_REGEX.matchEntire(text)?.let { m ->
-            val value = m.groupValues[1].toDoubleOrNull() ?: return null
-            return when (m.groupValues[2].lowercase()) {
-                "h" -> (value * 3_600_000.0).roundToLong()
-                "m" -> (value * 60_000.0).roundToLong()
-                "s" -> (value * 1_000.0).roundToLong()
-                "ms" -> value.roundToLong()
-                "f" -> (value * 1_000.0 / frameRate).roundToLong()
-                "t" -> (value * 1_000.0 / tickRate.toDouble()).roundToLong()
+            val value = m.groupValues[1].toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: return null
+            val computed = when (m.groupValues[2].lowercase()) {
+                "h" -> value * 3_600_000.0
+                "m" -> value * 60_000.0
+                "s" -> value * 1_000.0
+                "ms" -> value
+                "f" -> value * 1_000.0 / frameRate
+                "t" -> value * 1_000.0 / tickRate.toDouble()
                 else -> null
-            }
+            } ?: return null
+            if (!computed.isFinite() || computed < 0.0 || computed > MAX_TIME_MS.toDouble()) return null
+            return computed.roundToLong()
         }
         SEC_ONLY_TIME_REGEX.matchEntire(text)?.let { m ->
-            val seconds = m.groupValues[1].toLong()
-            val millis = parseFractionMillis(m.groupValues[2])
-            return seconds * 1000L + millis
+            val seconds = m.groupValues[1].toLongOrNull() ?: return null
+            val millis = parseFractionMillis(m.groupValues[2]) ?: return null
+            if (seconds > MAX_TIME_MS / 1_000L) return null
+            val total = seconds * 1000L + millis
+            return total.takeIf { it in 0L..MAX_TIME_MS }
         }
         return null
     }
 
-    private fun parseFractionMillis(frac: String): Long {
+    private fun parseFractionMillis(frac: String): Long? {
         if (frac.isEmpty()) return 0L
         return when (frac.length) {
-            1 -> frac.toLong() * 100L
-            2 -> frac.toLong() * 10L
-            3 -> frac.toLong()
-            else -> frac.substring(0, 3).toLong()
+            1 -> frac.toLongOrNull()?.times(100L)
+            2 -> frac.toLongOrNull()?.times(10L)
+            3 -> frac.toLongOrNull()
+            else -> frac.substring(0, 3).toLongOrNull()
         }
     }
 

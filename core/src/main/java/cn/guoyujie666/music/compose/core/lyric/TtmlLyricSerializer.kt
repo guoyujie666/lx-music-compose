@@ -1,5 +1,7 @@
 package cn.guoyujie666.music.compose.core.lyric
 
+import java.util.Locale
+
 /**
  * Serializes [ParsedLyric] into standard W3C + Apple Music / AMLL compatible TTML
  * (`<tt xmlns="http://www.w3.org/ns/ttml" ... itunes:timing="Word">`) for embedding into
@@ -66,7 +68,8 @@ object TtmlLyricSerializer {
                 .append("\" itunes:key=\"L").append(i + 1).append("\">")
 
             if (line.isBackgroundVocal) {
-                sb.append("<span ttm:role=\"x-bg\">")
+                sb.append("<span ttm:role=\"x-bg\" begin=\"").append(formatTtmlTime(pBegin))
+                    .append("\" end=\"").append(formatTtmlTime(pEnd)).append("\">")
             }
 
             val words = line.words
@@ -83,10 +86,6 @@ object TtmlLyricSerializer {
                 sb.append(escapeXml(line.text))
             }
 
-            if (line.isBackgroundVocal) {
-                sb.append("</span>")
-            }
-
             line.translation?.takeIf { it.isNotBlank() }?.let { trans ->
                 sb.append("<span ttm:role=\"x-translation\">")
                     .append(escapeXml(trans))
@@ -96,6 +95,10 @@ object TtmlLyricSerializer {
                 sb.append("<span ttm:role=\"x-roman\">")
                     .append(escapeXml(roma))
                     .append("</span>")
+            }
+
+            if (line.isBackgroundVocal) {
+                sb.append("</span>")
             }
             sb.append("</p>\n")
         }
@@ -133,9 +136,9 @@ object TtmlLyricSerializer {
         val seconds = (safe % 60_000L) / 1_000L
         val millis = safe % 1_000L
         return if (hours > 0L) {
-            "%02d:%02d:%02d.%03d".format(hours, minutes, seconds, millis)
+            String.format(Locale.US, "%02d:%02d:%02d.%03d", hours, minutes, seconds, millis)
         } else {
-            "%02d:%02d.%03d".format(minutes, seconds, millis)
+            String.format(Locale.US, "%02d:%02d.%03d", minutes, seconds, millis)
         }
     }
 
@@ -146,7 +149,7 @@ object TtmlLyricSerializer {
         val totalSec = totalCs / 100L
         val sec = totalSec % 60L
         val min = totalSec / 60L
-        return "[%02d:%02d.%02d]".format(min, sec, cs)
+        return String.format(Locale.US, "[%02d:%02d.%02d]", min, sec, cs)
     }
 
     private fun computeLineEndMs(line: LyricLine, nextStartMs: Long?): Long {

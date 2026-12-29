@@ -228,4 +228,116 @@ class TtmlLyricParserTest {
         assertEquals("First English line\nSecond English line", parsed.lines[1].text)
         assertEquals("中文翻译行", parsed.lines[1].translation)
     }
+
+    @Test
+    fun resolvesW3cTtmlRelativeTimingEvenWhenChildBeginExceedsParentBegin() {
+        val ttml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body>
+                <div begin="00:10.000" end="00:40.000">
+                  <p begin="00:15.000" end="00:22.000">
+                    <span begin="00:00.500" end="00:02.000">Later</span> <span begin="00:12.000" end="00:14.000">still</span>
+                  </p>
+                </div>
+              </body>
+            </tt>
+        """.trimIndent()
+
+        val parsed = parser.parse(ttml)
+        assertEquals(1, parsed.lines.size)
+        val line = parsed.lines[0]
+        // 10s parent div + 15s child p = 25s (must NOT be guessed as absolute 15s)
+        assertEquals(25_000L, line.timeMs)
+        assertEquals("Later still", line.text)
+        assertNotNull(line.words)
+        assertEquals(2, line.words!!.size)
+        assertEquals(500L, line.words!![0].startTime)
+        assertEquals(1_500L, line.words!![0].duration)
+        // 12s relative to p begin (25s) -> abs 37s, relStart 12_000ms
+        assertEquals(12_000L, line.words!![1].startTime)
+        assertEquals(2_000L, line.words!![1].duration)
+    }
+
+    @Test
+    fun preservesBackgroundVocalTranslationAndRomajiAcrossTtmlRoundTrip() {
+        val original = ParsedLyric(
+            title = "Harmony Test",
+            artist = "Singer",
+            lines = listOf(
+                LyricLine(
+                    timeMs = 1_000L,
+                    text = "Main line",
+                    translation = "主唱翻译",
+                    romaji = "mein rain",
+                    words = listOf(
+                        LyricWord("Main ", 0L, 600L),
+                        LyricWord("line", 600L, 700L),
+                    ),
+                    singerRole = SingerRole.Male,
+                    isBackgroundVocal = false,
+                ),
+                LyricLine(
+                    timeMs = 2_500L,
+                    text = "(oh yeah)",
+                    translation = "（和声翻译）",
+                    romaji = "o ye",
+                    words = listOf(
+                        LyricWord("(oh ", 0L, 400L),
+                        LyricWord("yeah)", 400L, 500L),
+                    ),
+                    singerRole = SingerRole.Female,
+                    isBackgroundVocal = true,
+                ),
+            ),
+        )
+
+        val serialized = TtmlLyricSerializer.serialize(original)
+        assertNotNull(serialized)
+        val roundTripped = parser.parse(serialized!!)
+        assertEquals(2, roundTripped.lines.size)
+
+        val bg = roundTripped.lines[1]
+        assertTrue(bg.isBackgroundVocal)
+        assertEquals(2_500L, bg.timeMs)
+        assertEquals("(oh yeah)", bg.text)
+        assertEquals("（和声翻译）", bg.translation)
+        assertEquals("o ye", bg.romaji)
+        assertEquals(2, bg.words?.size)
+    }
+
+    @Test
+    fun preservesParenthesesInYrcAndQrcAndHandlesOverflowNumbersSafely() {
+        val yrcWithParens = "[1000,3000](1000,500,0)Hello (world) (1500,600,0)(yeah!)"
+        val yrcParsed = parser.parse(yrcWithParens)
+        assertEquals(1, yrcParsed.lines.size)
+        assertEquals("Hello (world) (yeah!)", yrcParsed.lines[0].text)
+        assertEquals(2, yrcParsed.lines[0].words?.size)
+
+        val qrcWithParens = "[2000,2000]Hello (world)(2000,500) (yeah!)(2500,600)"
+        val qrcParsed = parser.parse(qrcWithParens)
+        assertEquals(1, qrcParsed.lines.size)
+        assertEquals("Hello (world) (yeah!)", qrcParsed.lines[0].text)
+        assertEquals(2, qrcParsed.lines[0].words?.size)
+
+        val huge = "999999999999999999999999999999"
+        val overflowYrc = "[$huge,1000]($huge,$huge,0)bad\n[1000,2000](1000,$huge,0)safe"
+        val overflowYrcParsed = parser.parse(overflowYrc)
+        assertEquals(1, overflowYrcParsed.lines.size)
+        assertEquals("safe", overflowYrcParsed.lines[0].text)
+
+        val overflowQrc = "[1000,2000]safe($huge,$huge)"
+        val overflowQrcParsed = parser.parse(overflowQrc)
+        assertEquals(1, overflowQrcParsed.lines.size)
+        assertEquals("safe", overflowQrcParsed.lines[0].text)
+
+        val overflowLx = "[00:01.00]<$huge,$huge>safe"
+        val overflowLxParsed = parser.parse(overflowLx)
+        assertEquals(1, overflowLxParsed.lines.size)
+        assertEquals("safe", overflowLxParsed.lines[0].text)
+
+        assertEquals(null, TtmlLyricParser.parseTimeMs("${huge}s"))
+        assertEquals(null, TtmlLyricParser.parseTimeMs("$huge:00:00.000"))
+        assertEquals(null, TtmlLyricParser.parseTimeMs(huge))
+    }
 }

@@ -86,6 +86,7 @@ class UserApiManager @Inject constructor(
     private val scriptsStore = context.getSharedPreferences("lx_user_api_scripts", Context.MODE_PRIVATE)
 
     // Active engine instances, keyed by apiId
+    private val engineStateLock = Any()
     private val activeEngines = ConcurrentHashMap<String, QuickJsEngine>()
 
     // Map of apiId → userApiSourceId (e.g., "user_api_1" → SourceRegistry id)
@@ -101,16 +102,28 @@ class UserApiManager @Inject constructor(
     // Track script load time to handle init window for UnhandledPromiseRejectionException
     private val loadTimeByApi = ConcurrentHashMap<String, Long>()
 
-    private fun cancelPendingRequestsFor(engine: QuickJsEngine) {
+    private fun detachPendingRequestsLocked(engine: QuickJsEngine): List<Job> {
+        val cancelled = mutableListOf<Job>()
         val iterator = pendingHttpRequests.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
             if (entry.value.engine === engine) {
                 if (pendingHttpRequests.remove(entry.key, entry.value)) {
-                    entry.value.job.cancel()
+                    cancelled.add(entry.value.job)
                 }
             }
         }
+        return cancelled
+    }
+
+    private fun clearEngineCallbacks(engine: QuickJsEngine) {
+        engine.onHttpRequest = null
+        engine.onCancelRequest = null
+        engine.onApiAction = null
+        engine.onLog = null
+        engine.onInitSuccess = null
+        engine.onInitFailed = null
+        engine.onShowUpdateAlert = null
     }
 
     init {
@@ -275,65 +288,87 @@ class UserApiManager @Inject constructor(
                         }
                     }
 
-                    // Send response back to script only if this engine is still active
-                    if (isCurrentEngine()) {
-                        engine.sendAction("response",
-                            JSONObject().apply {
-                                put("requestKey", requestKey)
-                                put("response", result)
-                            }.toString()
-                        )
+                    // Atomically verify engine is still active while sending response
+                    val responsePayload = JSONObject().apply {
+                        put("requestKey", requestKey)
+                        put("response", result)
+                    }.toString()
+                    synchronized(engineStateLock) {
+                        if (isCurrentEngine()) {
+                            engine.sendAction("response", responsePayload)
+                        }
                     }
                 } catch (te: TimeoutCancellationException) {
                     android.util.Log.w("UserApi", "HTTP $url TIMED OUT: ${te.message}")
-                    if (isCurrentEngine()) {
-                        engine.sendAction("response",
-                            JSONObject().apply {
-                                put("requestKey", requestKey)
-                                put("error", "HTTP request timeout")
-                            }.toString()
-                        )
+                    val errorPayload = JSONObject().apply {
+                        put("requestKey", requestKey)
+                        put("error", "HTTP request timeout")
+                    }.toString()
+                    synchronized(engineStateLock) {
+                        if (isCurrentEngine()) {
+                            engine.sendAction("response", errorPayload)
+                        }
                     }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (e: Exception) {
                     android.util.Log.e("UserApi", "HTTP $url FAILED: ${e.message}")
-                    if (isCurrentEngine()) {
-                        engine.sendAction("response",
-                            JSONObject().apply {
-                                put("requestKey", requestKey)
-                                put("error", e.message ?: "HTTP request failed")
-                            }.toString()
-                        )
+                    val errorPayload = JSONObject().apply {
+                        put("requestKey", requestKey)
+                        put("error", e.message ?: "HTTP request failed")
+                    }.toString()
+                    synchronized(engineStateLock) {
+                        if (isCurrentEngine()) {
+                            engine.sendAction("response", errorPayload)
+                        }
                     }
                 }
             }
             val pending = PendingHttpRequest(engine, job)
-            pendingHttpRequests.put(requestKey, pending)?.job?.cancel()
-            job.invokeOnCompletion { pendingHttpRequests.remove(requestKey, pending) }
-            if (isCurrentEngine()) {
-                job.start()
-            } else {
-                pendingHttpRequests.remove(requestKey, pending)
-                job.cancel()
+            var replacedJob: Job? = null
+            val registered = synchronized(engineStateLock) {
+                if (!isCurrentEngine()) {
+                    false
+                } else {
+                    replacedJob = pendingHttpRequests.put(requestKey, pending)?.job
+                    true
+                }
             }
+            replacedJob?.cancel()
+            if (!registered) {
+                job.cancel()
+                return@onHttp
+            }
+            job.invokeOnCompletion {
+                synchronized(engineStateLock) {
+                    pendingHttpRequests.remove(requestKey, pending)
+                }
+            }
+            job.start()
         }
 
         // === Cancel HTTP request ===
         engine.onCancelRequest = { requestKey: String ->
-            val existing = pendingHttpRequests[requestKey]
-            if (existing != null && existing.engine === engine && pendingHttpRequests.remove(requestKey, existing)) {
-                existing.job.cancel()
+            val toCancel = synchronized(engineStateLock) {
+                val existing = pendingHttpRequests[requestKey]
+                if (existing != null && existing.engine === engine && pendingHttpRequests.remove(requestKey, existing)) {
+                    existing.job
+                } else {
+                    null
+                }
             }
+            toCancel?.cancel()
         }
 
         // === API response from script (musicUrl/lyric/pic results) ===
         engine.onApiAction = onAction@{ action: String, data: String ->
-            if (!isCurrentEngine()) return@onAction
             if (action == "response") {
                 // Script is responding to our musicUrl/lyric/pic query
                 try {
-                    val bridge = sourceRegistry.getSource(sourceId) as? UserApiSourceBridge
+                    val bridge = synchronized(engineStateLock) {
+                        if (!isCurrentEngine()) null
+                        else sourceRegistry.getSource(sourceId) as? UserApiSourceBridge
+                    }
                     if (bridge != null) {
                         val reqKey = try {
                             JSONObject(data).optString("requestKey", "")
@@ -346,7 +381,8 @@ class UserApiManager @Inject constructor(
         }
 
         engine.onLog = onLog@{ type: String, message: String ->
-            if (!isCurrentEngine()) return@onLog
+            val active = synchronized(engineStateLock) { isCurrentEngine() }
+            if (!active) return@onLog
             scope.launch {
                 eventBus.emit(AppEvent.ApiLog(type, message))
             }
@@ -357,92 +393,100 @@ class UserApiManager @Inject constructor(
         var fallbackJob: kotlinx.coroutines.Job? = null
 
         engine.onInitSuccess = onInitOk@{ initData: String? ->
-            if (!isCurrentEngine()) return@onInitOk
-            if (initData != null && initDataReceived.compareAndSet(false, true)) {
-                android.util.Log.d("UserApi", "onInitSuccess with data: ${initData.take(300)}")
-                try {
-                    val parsed = JSONObject(initData)
-                    val info = parsed.optJSONObject("info")
-                    val status = parsed.optBoolean("status", false)
-
-                    if (status && info != null) {
-                        val sourcesObj = info.optJSONObject("sources")
-                        if (sourcesObj != null) {
-                            // Parse sources from script's init data
-                            val sourcesMap = mutableMapOf<String, UserApiSourceInfo>()
-                            val sourceNames = listOf("kw", "kg", "tx", "wy", "mg", "local")
-                            for (srcName in sourceNames) {
-                                val srcObj = sourcesObj.optJSONObject(srcName) ?: continue
-                                if (srcObj.optString("type", "") != "music") continue
-                                val actions = srcObj.optJSONArray("actions")?.let { arr ->
-                                    (0 until arr.length()).map { arr.getString(it) }
-                                } ?: emptyList()
-                                val qualitys = srcObj.optJSONArray("qualitys")?.let { arr ->
-                                    (0 until arr.length()).map { arr.getString(it) }
-                                } ?: emptyList()
-                                sourcesMap[srcName] = UserApiSourceInfo(
-                                    name = apiInfo.name,
-                                    type = "music",
-                                    actions = actions,
-                                    qualitys = qualitys
-                                )
-                            }
-
-                            // Update apiInfo with parsed sources
-                            if (sourcesMap.isNotEmpty() && isCurrentEngine()) {
-                                val updatedApiInfo = apiInfo.copy(sources = sourcesMap)
-                                registeredSourceIds[apiInfo.id] = sourceId
-                                registerAsSource(sourceId, updatedApiInfo)
-                                _status.value = UserApiStatus(status = true, apiInfo = updatedApiInfo)
-                                android.util.Log.d("UserApi", "Registered sources: ${sourcesMap.keys}")
-                            }
+            if (initData == null) return@onInitOk
+            val sourcesMap = try {
+                val parsed = JSONObject(initData)
+                val info = parsed.optJSONObject("info")
+                val status = parsed.optBoolean("status", false)
+                if (!status || info == null) {
+                    emptyMap()
+                } else {
+                    val sourcesObj = info.optJSONObject("sources")
+                    if (sourcesObj == null) {
+                        emptyMap()
+                    } else {
+                        val map = mutableMapOf<String, UserApiSourceInfo>()
+                        val sourceNames = listOf("kw", "kg", "tx", "wy", "mg", "local")
+                        for (srcName in sourceNames) {
+                            val srcObj = sourcesObj.optJSONObject(srcName) ?: continue
+                            if (srcObj.optString("type", "") != "music") continue
+                            val actions = srcObj.optJSONArray("actions")?.let { arr ->
+                                (0 until arr.length()).map { arr.getString(it) }
+                            } ?: emptyList()
+                            val qualitys = srcObj.optJSONArray("qualitys")?.let { arr ->
+                                (0 until arr.length()).map { arr.getString(it) }
+                            } ?: emptyList()
+                            map[srcName] = UserApiSourceInfo(
+                                name = apiInfo.name,
+                                type = "music",
+                                actions = actions,
+                                qualitys = qualitys
+                            )
                         }
+                        map
                     }
-                } catch (e: Exception) {
-                    android.util.Log.e("UserApi", "Failed to parse init data: ${e.message}")
                 }
+            } catch (e: Exception) {
+                android.util.Log.e("UserApi", "Failed to parse init data: ${e.message}")
+                return@onInitOk
             }
 
+            synchronized(engineStateLock) {
+                if (!isCurrentEngine()) return@onInitOk
+                if (!initDataReceived.compareAndSet(false, true)) return@onInitOk
+                android.util.Log.d("UserApi", "onInitSuccess with data: ${initData.take(300)}")
+                if (sourcesMap.isNotEmpty()) {
+                    val updatedApiInfo = apiInfo.copy(sources = sourcesMap)
+                    registeredSourceIds[apiInfo.id] = sourceId
+                    registerAsSource(sourceId, updatedApiInfo)
+                    _status.value = UserApiStatus(status = true, apiInfo = updatedApiInfo)
+                    android.util.Log.d("UserApi", "Registered sources: ${sourcesMap.keys}")
+                }
+            }
         }
 
         engine.onInitFailed = onInitFail@{ error ->
-            if (!isCurrentEngine()) return@onInitFail
-            fallbackJob?.cancel()
-            fallbackJob = null
-            // Unregister source during the init window (first 10s after loadScript)
-            // This handles the race where onInitSuccess registers the source
-            // before callJS throws an UnhandledPromiseRejectionException
-            val loadTime = loadTimeByApi[apiInfo.id] ?: loadStartTime
-            val inInitWindow = System.currentTimeMillis() - loadTime < 10000
-            if (!initDataReceived.get() || inInitWindow) {
-                initDataReceived.set(true)
-                if (inInitWindow) {
-                    sourceRegistry.unregister(sourceId)
-                    registeredSourceIds.remove(apiInfo.id, sourceId)
-                    android.util.Log.d("UserApi", "Init failed during init window, unregistered $sourceId")
+            synchronized(engineStateLock) {
+                if (!isCurrentEngine()) return@onInitFail
+                fallbackJob?.cancel()
+                fallbackJob = null
+                // Unregister source during the init window (first 10s after loadScript)
+                // This handles the race where onInitSuccess registers the source
+                // before callJS throws an UnhandledPromiseRejectionException
+                val loadTime = loadTimeByApi[apiInfo.id] ?: loadStartTime
+                val inInitWindow = System.currentTimeMillis() - loadTime < 10000
+                if (!initDataReceived.get() || inInitWindow) {
+                    initDataReceived.set(true)
+                    if (inInitWindow) {
+                        sourceRegistry.unregister(sourceId)
+                        registeredSourceIds.remove(apiInfo.id, sourceId)
+                        android.util.Log.d("UserApi", "Init failed during init window, unregistered $sourceId")
+                    }
                 }
+                _status.value = UserApiStatus(
+                    status = false,
+                    message = error,
+                    apiInfo = apiInfo
+                )
+                _updateAlert.value = UserApiUpdateAlert(
+                    name = apiInfo.name,
+                    log = "初始化失败: $error",
+                    updateUrl = null,
+                    isError = true
+                )
             }
-            _status.value = UserApiStatus(
-                status = false,
-                message = error,
-                apiInfo = apiInfo
-            )
-            _updateAlert.value = UserApiUpdateAlert(
-                name = apiInfo.name,
-                log = "初始化失败: $error",
-                updateUrl = null,
-                isError = true
-            )
         }
 
         engine.onShowUpdateAlert = onAlert@{ log, updateUrl ->
-            if (!isCurrentEngine()) return@onAlert
-            android.util.Log.d("UserApi", "Update alert from ${apiInfo.name}: $log, url=$updateUrl")
-            _updateAlert.value = UserApiUpdateAlert(
-                name = apiInfo.name,
-                log = log,
-                updateUrl = updateUrl
-            )
+            synchronized(engineStateLock) {
+                if (!isCurrentEngine()) return@onAlert
+                android.util.Log.d("UserApi", "Update alert from ${apiInfo.name}: $log, url=$updateUrl")
+                _updateAlert.value = UserApiUpdateAlert(
+                    name = apiInfo.name,
+                    log = log,
+                    updateUrl = updateUrl
+                )
+            }
         }
 
         // Build script info bundle and load
@@ -458,30 +502,50 @@ class UserApiManager @Inject constructor(
 
         // Register engine BEFORE loadScript so fast HTTP requests / init callbacks
         // fired during script evaluation are not dropped, and atomically retire any old engine.
-        loadTimeByApi[apiInfo.id] = loadStartTime
-        val previousEngine = activeEngines.put(apiInfo.id, engine)
-        if (previousEngine != null) {
-            cancelPendingRequestsFor(previousEngine)
-            previousEngine.destroy()
+        var previousEngine: QuickJsEngine? = null
+        var previousJobs: List<Job> = emptyList()
+        synchronized(engineStateLock) {
+            previousEngine = activeEngines.put(apiInfo.id, engine)
+            loadTimeByApi[apiInfo.id] = loadStartTime
+            if (previousEngine != null) {
+                clearEngineCallbacks(previousEngine!!)
+                previousJobs = detachPendingRequestsLocked(previousEngine!!)
+                registeredSourceIds.remove(apiInfo.id)?.let { sourceRegistry.unregister(it) }
+            }
         }
+        previousJobs.forEach { it.cancel() }
+        previousEngine?.destroy()
 
         if (engine.loadScript(bundle)) {
             android.util.Log.d("UserApi", "loadApi: loadScript OK, waiting for init...")
-            if (isCurrentEngine()) {
-                registeredSourceIds[apiInfo.id] = sourceId
-            } else {
-                cancelPendingRequestsFor(engine)
+            var staleJobs: List<Job> = emptyList()
+            val stillCurrent = synchronized(engineStateLock) {
+                if (isCurrentEngine()) {
+                    registeredSourceIds[apiInfo.id] = sourceId
+                    true
+                } else {
+                    clearEngineCallbacks(engine)
+                    staleJobs = detachPendingRequestsLocked(engine)
+                    false
+                }
+            }
+            if (!stillCurrent) {
+                staleJobs.forEach { it.cancel() }
                 engine.destroy()
             }
         } else {
             android.util.Log.e("UserApi", "loadApi: loadScript FAILED for ${apiInfo.name}")
-            if (activeEngines.remove(apiInfo.id, engine)) {
-                loadTimeByApi.remove(apiInfo.id, loadStartTime)
-                if (registeredSourceIds.remove(apiInfo.id, sourceId)) {
-                    sourceRegistry.unregister(sourceId)
+            val failedJobs = synchronized(engineStateLock) {
+                clearEngineCallbacks(engine)
+                if (activeEngines.remove(apiInfo.id, engine)) {
+                    loadTimeByApi.remove(apiInfo.id, loadStartTime)
+                    if (registeredSourceIds.remove(apiInfo.id, sourceId)) {
+                        sourceRegistry.unregister(sourceId)
+                    }
                 }
+                detachPendingRequestsLocked(engine)
             }
-            cancelPendingRequestsFor(engine)
+            failedJobs.forEach { it.cancel() }
             engine.destroy()
         }
     }
@@ -490,25 +554,31 @@ class UserApiManager @Inject constructor(
      * Send an action to a loaded script (for musicUrl/lyric/pic queries).
      */
     fun sendAction(apiId: String, action: String, data: String): Boolean {
-        return activeEngines[apiId]?.sendAction(action, data) ?: false
+        return synchronized(engineStateLock) {
+            activeEngines[apiId]?.sendAction(action, data) ?: false
+        }
     }
 
     /**
      * Unload and destroy a script engine.
      */
     fun unloadApi(apiId: String) {
-        val engine = activeEngines.remove(apiId) ?: return
-        val sourceId = registeredSourceIds.remove(apiId)
-        loadTimeByApi.remove(apiId)
-        cancelPendingRequestsFor(engine)
-
-        // Unregister from SourceRegistry
-        sourceId?.let { sourceRegistry.unregister(it) }
-
-        engine.destroy()
-        if (_status.value.apiInfo?.id == apiId || activeEngines.isEmpty()) {
-            _status.value = UserApiStatus(status = false)
+        var detachedEngine: QuickJsEngine? = null
+        var cancelledJobs: List<Job> = emptyList()
+        synchronized(engineStateLock) {
+            val engine = activeEngines.remove(apiId) ?: return
+            detachedEngine = engine
+            clearEngineCallbacks(engine)
+            val sourceId = registeredSourceIds.remove(apiId)
+            loadTimeByApi.remove(apiId)
+            cancelledJobs = detachPendingRequestsLocked(engine)
+            sourceId?.let { sourceRegistry.unregister(it) }
+            if (_status.value.apiInfo?.id == apiId || activeEngines.isEmpty()) {
+                _status.value = UserApiStatus(status = false)
+            }
         }
+        cancelledJobs.forEach { it.cancel() }
+        detachedEngine?.destroy()
     }
 
     /**
@@ -565,12 +635,21 @@ class UserApiManager @Inject constructor(
      * Clean up all engines (call on app exit).
      */
     fun destroyAll() {
-        activeEngines.keys.toList().forEach { unloadApi(it) }
-        activeEngines.clear()
-        registeredSourceIds.clear()
-        pendingHttpRequests.values.forEach { it.job.cancel() }
-        pendingHttpRequests.clear()
-        loadTimeByApi.clear()
+        val enginesToDestroy: List<QuickJsEngine>
+        val jobsToCancel: List<Job>
+        synchronized(engineStateLock) {
+            enginesToDestroy = activeEngines.values.toList()
+            enginesToDestroy.forEach { clearEngineCallbacks(it) }
+            registeredSourceIds.values.toList().forEach { sourceRegistry.unregister(it) }
+            activeEngines.clear()
+            registeredSourceIds.clear()
+            jobsToCancel = pendingHttpRequests.values.map { it.job }
+            pendingHttpRequests.clear()
+            loadTimeByApi.clear()
+            _status.value = UserApiStatus(status = false)
+        }
+        jobsToCancel.forEach { it.cancel() }
+        enginesToDestroy.forEach { it.destroy() }
         scope.cancel()
     }
 
