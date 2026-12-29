@@ -315,6 +315,46 @@ class TtmlLyricParserTest {
     }
 
     @Test
+    fun inheritsParentTimingForUntimedParagraphAndUsesEarlierOfEndAndDur() {
+        val ttml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body>
+                <div begin="10s" end="20s">
+                  <p>Plain</p>
+                </div>
+                <div begin="30s" dur="6s" end="50s">
+                  <p begin="0s" dur="10s" end="20s">
+                    <span begin="0s" dur="2s" end="5s">Short</span> <span begin="3s" dur="5s" end="4s">EarlierEnd</span> <span begin="7s" dur="2s">ClippedByDivDur</span>
+                  </p>
+                </div>
+              </body>
+            </tt>
+        """.trimIndent()
+
+        val parsed = parser.parse(ttml)
+        assertEquals(2, parsed.lines.size)
+
+        // 1. Untimed <p> inside timed <div> inherits parent's active interval (10s..20s)
+        assertEquals(10_000L, parsed.lines[0].timeMs)
+        assertEquals("Plain", parsed.lines[0].text)
+        assertEquals(null, parsed.lines[0].words)
+
+        // 2. div active end = min(30s + 6s, 50s) = 36s; p active end = min(30s + 10s, 30s + 20s, 36s) = 36s
+        //    - "Short": begin 30s, min(30s + 2s, 30s + 5s) = 32s -> start 0, dur 2000
+        //    - "EarlierEnd": begin 33s, min(33s + 5s, 30s + 4s) = 34s -> start 3000, dur 1000
+        //    - "ClippedByDivDur": begin 37s >= 36s -> clipped out
+        val durLine = parsed.lines[1]
+        assertEquals(30_000L, durLine.timeMs)
+        assertEquals("Short EarlierEnd", durLine.text)
+        assertEquals(2, durLine.words?.size)
+        assertEquals(0L, durLine.words!![0].startTime)
+        assertEquals(2_000L, durLine.words!![0].duration)
+        assertEquals(3_000L, durLine.words!![1].startTime)
+        assertEquals(1_000L, durLine.words!![1].duration)
+    }
+
+    @Test
     fun preservesBackgroundVocalTranslationAndRomajiAcrossTtmlRoundTrip() {
         val original = ParsedLyric(
             title = "Harmony Test",
