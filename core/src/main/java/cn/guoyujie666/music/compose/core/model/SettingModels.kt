@@ -37,6 +37,9 @@ data class AppSetting(
     @SerialName(AppFontSize.SETTING_KEY)
     val appFontSize: AppFontSize = AppFontSize.System,
 
+    @SerialName(AppUiScale.SETTING_KEY)
+    val appUiScalePercent: Int = AppUiScale.DEFAULT,
+
     @SerialName(ThemeColorSettings.SETTING_KEY)
     val themeColors: ThemeColorSettings = ThemeColorSettings(),
 

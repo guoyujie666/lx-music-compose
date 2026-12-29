@@ -38,6 +38,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -55,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.guoyujie666.music.compose.core.model.PlayerCoverAnimation
 import cn.guoyujie666.music.compose.core.model.AppearanceMode
 import cn.guoyujie666.music.compose.core.model.AppFontSize
+import cn.guoyujie666.music.compose.core.model.AppUiScale
 import cn.guoyujie666.music.compose.core.model.ThemeColorSettings
 import cn.guoyujie666.music.compose.core.model.ThemeColorSource
 import cn.guoyujie666.music.compose.core.model.ThemeColorSpec
@@ -68,6 +71,8 @@ import cn.guoyujie666.music.compose.ui.theme.LocalSystemThemeSeed
 import cn.guoyujie666.music.compose.ui.theme.LocalThemeColors
 import cn.guoyujie666.music.compose.ui.theme.LocalThemeIsDark
 import cn.guoyujie666.music.compose.ui.theme.materialColorScheme
+
+import kotlin.math.roundToInt
 
 private val appearanceChoices = listOf(
     Triple(AppearanceMode.System, "跟随系统", Icons.Rounded.BrightnessAuto),
@@ -130,11 +135,8 @@ internal fun ThemeSettings(viewModel: SettingsViewModel) {
     val dynamicColorsDescription = t("theme_dynamic_cover_colors_desc")
     val sharedLabel = t("theme_share_background")
     val sharedDescription = t("theme_share_background_desc")
-    val fontSizeLabel = t("app_font_size")
-    val fontSizes = AppFontSize.entries.map { it to t("app_font_size_${it.storageValue}") }
-    SettingsGroup {
-        choice(fontSizeLabel, fontSizes, settings.appFontSize, onSelect = viewModel::updateAppFontSize)
-    }
+    AppAppearanceSizeSettings(settings.appFontSize, settings.appUiScalePercent,
+        viewModel::updateAppFontSize, viewModel::updateAppUiScale)
     Column(Modifier.padding(top = 12.dp)) {
         SettingsGroup {
             choice(styleLabel, ThemeColorStyle.entries.map { it to Strings.get("theme_style_${it.name}") }, themeColors.style,
@@ -262,5 +264,31 @@ private fun ThemePreview() {
                 Icon(Icons.Rounded.PlayArrow, null, tint = colors.onPrimaryContainer, modifier = Modifier.size(20.dp))
             }
         }
+    }
+}
+
+
+/** Preview the integer percentage during drag, but commit density at release.
+ * Applying dp changes on every pointer event would move the slider under the
+ * finger and unnecessarily remeasure the full navigation tree. */
+@Composable
+internal fun AppAppearanceSizeSettings(
+    appFont: AppFontSize, uiScale: Int, onFontChange: (AppFontSize) -> Unit, onUiScaleChange: (Int) -> Unit,
+) {
+    val saved = AppUiScale.normalize(uiScale)
+    var draft by remember(saved) { mutableStateOf(saved) }
+    val fontSizeLabel = t("app_font_size")
+    val fontSizes = AppFontSize.entries.map { it to t("app_font_size_${it.storageValue}") }
+    val uiScaleLabel = t("app_ui_scale")
+    SettingsGroup {
+        choice(fontSizeLabel, fontSizes, appFont, onSelect = onFontChange)
+        slider(
+            title = uiScaleLabel,
+            value = draft.toFloat(),
+            display = "$draft%",
+            range = AppUiScale.MIN.toFloat()..AppUiScale.MAX.toFloat(),
+            steps = AppUiScale.MAX - AppUiScale.MIN - 1,
+            onValueChangeFinished = { if (draft != saved) onUiScaleChange(draft) },
+        ) { draft = AppUiScale.normalize(it.roundToInt()) }
     }
 }

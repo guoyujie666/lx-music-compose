@@ -5,7 +5,7 @@ import android.net.Uri
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.AlertDialog
+import cn.guoyujie666.music.compose.ui.theme.AppAlertDialog as AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,9 +40,11 @@ fun LxMusicApp(viewModel: MainViewModel, onDarkThemeChanged: (Boolean) -> Unit) 
     val backGestures by viewModel.backGestures.collectAsStateWithLifecycle(initialValue = BackGestureSettings())
     val themeColors by viewModel.themeColors.collectAsStateWithLifecycle(initialValue = null)
     val fontSize by viewModel.appFontSize.collectAsStateWithLifecycle(initialValue = null)
+    val uiScale by viewModel.appUiScale.collectAsStateWithLifecycle(initialValue = null)
     val darkTheme = mode?.isDark(systemDark = isSystemInDarkTheme()) ?: return
     val colorSettings = themeColors ?: return
     val appFontSize = fontSize ?: return
+    val appUiScale = uiScale ?: return
     SideEffect { onDarkThemeChanged(darkTheme) }
 
     val cover = if (uiState.isAppInitialized) {
@@ -54,7 +56,7 @@ fun LxMusicApp(viewModel: MainViewModel, onDarkThemeChanged: (Boolean) -> Unit) 
         rememberPlayerCover(url)
     } else null
     val artwork = if (colorSettings.dynamicBackground) rememberPlayerArtwork(cover?.url) else null
-    LxMusicTheme(darkTheme = darkTheme, colorSettings = colorSettings, artworkSeed = artwork?.seed, appFontSize = appFontSize) {
+    LxMusicTheme(darkTheme = darkTheme, colorSettings = colorSettings, artworkSeed = artwork?.seed, appFontSize = appFontSize, uiScalePercent = appUiScale) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.surface

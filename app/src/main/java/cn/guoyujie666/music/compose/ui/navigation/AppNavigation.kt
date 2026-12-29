@@ -188,7 +188,13 @@ fun AppNavigation(backGestures: BackGestureSettings) {
             // A swipe takes ownership from the previous push/pop. On cancellation
             // the full page must draw its own cover, even while the pager or
             // NavDisplay is still settling. A committed pop re-arms onBack.
-            onGestureStarted = { coverTransitionRequested.value = false },
+            onGestureStarted = {
+                coverTransitionRequested.value = false
+                // A normal detail entry already has a native horizontal
+                // transition to rewind; the shared PlayerCover path keeps
+                // its dedicated preview/overlay ownership.
+                motion.beginGesture(allowNativeEntry = navigator.current() !is PlayDetailRoute)
+            },
             onGestureCommitted = motion::holdExit,
             onBack = onBack,
         )

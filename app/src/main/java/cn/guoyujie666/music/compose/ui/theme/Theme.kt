@@ -11,13 +11,26 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.FontScaling
 import cn.guoyujie666.music.compose.core.model.AppFontSize
+import cn.guoyujie666.music.compose.core.model.AppUiScale
 import cn.guoyujie666.music.compose.core.model.ThemeColorSettings
 import cn.guoyujie666.music.compose.playerappearance.LxFallbackThemeSeed
 import cn.guoyujie666.music.compose.playerappearance.lxSystemThemeSeed
 
-// Lyrics retain their original Android scale, independent of the app UI preset.
+// Lyrics retain Android font scaling, but respect the independent interface density.
 internal val LocalSystemTextDensity = compositionLocalOf<Density?> { null }
+private val LocalNativeDensity = compositionLocalOf<Density?> { null }
+internal val LocalAppUiScale = compositionLocalOf { AppUiScale.DEFAULT }
+
+/** Preserve the real Android nonlinear sp↔dp conversion in system font mode. */
+internal fun scaledSystemDensity(native: Density, percent: Int): Density {
+    val normalized = AppUiScale.normalize(percent)
+    if (normalized == AppUiScale.DEFAULT) return native
+    return object : Density, FontScaling by native {
+        override val density = native.density * normalized / 100f
+    }
+}
 
 @Composable
 internal fun WithSystemTextDensity(content: @Composable () -> Unit) {
@@ -35,6 +48,7 @@ fun LxMusicTheme(
     colorSettings: ThemeColorSettings = ThemeColorSettings(),
     artworkSeed: Int? = null,
     appFontSize: AppFontSize = AppFontSize.System,
+    uiScalePercent: Int = AppUiScale.DEFAULT,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -44,14 +58,16 @@ fun LxMusicTheme(
     val style = colorSettings.style
     val spec = colorSettings.effectiveSpec
     val colors = remember(seed, darkTheme, style, spec) { materialColorScheme(seed, darkTheme, style, spec) }
-    val systemDensity = LocalSystemTextDensity.current ?: LocalDensity.current
+    val nativeDensity = LocalNativeDensity.current ?: LocalDensity.current
+    val uiScale = AppUiScale.normalize(uiScalePercent)
+    val systemDensity = remember(nativeDensity, uiScale) { scaledSystemDensity(nativeDensity, uiScale) }
     val textDensity = remember(systemDensity, appFontSize) {
-        // Keep dp/icon/touch target sizes unchanged; preserve Android's complete
-        // density implementation in System mode (including its nonlinear font scaling).
         appFontSize.scale?.let { Density(systemDensity.density, it) } ?: systemDensity
     }
     CompositionLocalProvider(
+        LocalNativeDensity provides nativeDensity,
         LocalSystemTextDensity provides systemDensity,
+        LocalAppUiScale provides uiScale,
         LocalDensity provides textDensity,
         LocalThemeColors provides colorSettings,
         LocalThemeIsDark provides darkTheme,

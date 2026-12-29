@@ -14,6 +14,7 @@ import cn.guoyujie666.music.compose.core.R
 import cn.guoyujie666.music.compose.core.model.PlayerCoverAnimation
 import cn.guoyujie666.music.compose.core.model.AppSetting
 import cn.guoyujie666.music.compose.core.model.AppFontSize
+import cn.guoyujie666.music.compose.core.model.AppUiScale
 import cn.guoyujie666.music.compose.core.model.AppearanceMode
 import cn.guoyujie666.music.compose.core.model.BackGestureSettings
 import cn.guoyujie666.music.compose.core.model.KnownQualities
@@ -54,6 +55,7 @@ class SettingsManager @Inject constructor(
         // Preference keys matching the original flat dotted keys
         private val KEY_VERSION = stringPreferencesKey("version")
         private val KEY_APP_FONT_SIZE = stringPreferencesKey(AppFontSize.SETTING_KEY)
+        private val KEY_APP_UI_SCALE = intPreferencesKey(AppUiScale.SETTING_KEY)
         private val KEY_THEME_SOURCE = stringPreferencesKey("appearance.colors.source")
         private val KEY_THEME_STYLE = stringPreferencesKey("appearance.colors.style")
         private val KEY_THEME_SPEC = stringPreferencesKey("appearance.colors.spec")
@@ -180,6 +182,10 @@ class SettingsManager @Inject constructor(
         .map { AppFontSize.fromStorage(it[KEY_APP_FONT_SIZE]) }
         .distinctUntilChanged()
 
+    val appUiScaleFlow: Flow<Int> = context.dataStore.data
+        .map { AppUiScale.normalize(it[KEY_APP_UI_SCALE]) }
+        .distinctUntilChanged()
+
     val themeColorsFlow: Flow<ThemeColorSettings> = context.dataStore.data
         .map(::readThemeColors)
         .distinctUntilChanged()
@@ -205,6 +211,7 @@ class SettingsManager @Inject constructor(
             version = prefs[KEY_VERSION] ?: "2.0.0",
             appearanceMode = readAppearanceMode(prefs),
             appFontSize = AppFontSize.fromStorage(prefs[KEY_APP_FONT_SIZE]),
+            appUiScalePercent = AppUiScale.normalize(prefs[KEY_APP_UI_SCALE]),
             playerCoverAnimation = PlayerCoverAnimation.entries.firstOrNull {
                 it.name == prefs[KEY_PLAYER_COVER_ANIMATION]
             } ?: PlayerCoverAnimation.Zoom,
@@ -311,6 +318,10 @@ class SettingsManager @Inject constructor(
         context.dataStore.edit { it[KEY_APP_FONT_SIZE] = size.storageValue }
     }
 
+    suspend fun updateAppUiScale(percent: Int) {
+        context.dataStore.edit { it[KEY_APP_UI_SCALE] = AppUiScale.normalize(percent) }
+    }
+
     suspend fun updateThemeColors(block: ThemeColorSettings.() -> ThemeColorSettings) {
         context.dataStore.edit { prefs -> writeThemeColors(prefs, readThemeColors(prefs).block()) }
     }
@@ -373,6 +384,7 @@ class SettingsManager @Inject constructor(
         prefs[KEY_PLAYLIST_GRID_COLUMNS] = normalizePlaylistGridColumns(update.listPlaylistGridColumns)
         prefs[APPEARANCE_MODE_KEY] = update.appearanceMode.storageValue
         prefs[KEY_APP_FONT_SIZE] = update.appFontSize.storageValue
+        prefs[KEY_APP_UI_SCALE] = AppUiScale.normalize(update.appUiScalePercent)
         prefs[KEY_PLAYER_COVER_ANIMATION] = update.playerCoverAnimation.name
         writeBackGestures(prefs, update.backGestures)
         writeThemeColors(prefs, update.themeColors)

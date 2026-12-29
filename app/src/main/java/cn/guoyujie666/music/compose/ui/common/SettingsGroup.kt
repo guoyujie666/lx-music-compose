@@ -26,7 +26,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuPopup
+import cn.guoyujie666.music.compose.ui.theme.AppDropdownMenuPopup as DropdownMenuPopup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
@@ -128,9 +128,10 @@ internal class SettingsGroupScope {
         display: String,
         range: ClosedFloatingPointRange<Float>,
         steps: Int = 0,
+        onValueChangeFinished: (() -> Unit)? = null,
         onValueChange: (Float) -> Unit,
     ) {
-        rows += { shapes -> SettingsSliderRow(title, value, display, range, steps, shapes, onValueChange) }
+        rows += { shapes -> SettingsSliderRow(title, value, display, range, steps, shapes, onValueChangeFinished, onValueChange) }
     }
 
     @Composable
@@ -201,6 +202,7 @@ private fun SettingsSliderRow(
     range: ClosedFloatingPointRange<Float>,
     steps: Int,
     shapes: ListItemShapes,
+    onValueChangeFinished: (() -> Unit)?,
     onValueChange: (Float) -> Unit,
 ) {
     // Use the grouped item as a visual container, not as another accessibility target.
@@ -224,16 +226,26 @@ private fun SettingsSliderRow(
                     textAlign = TextAlign.End,
                 )
             }
-            val sliderState = remember(range, steps) { SliderState(value, steps, range) }
-            sliderState.value = value.coerceIn(range.start, range.endInclusive)
-            Slider(
-                state = sliderState,
-                onValueChange = onValueChange,
-                modifier = Modifier.fillMaxWidth().semantics {
-                    contentDescription = title
-                    stateDescription = display
-                },
-            )
+            val sliderModifier = Modifier.fillMaxWidth().semantics {
+                contentDescription = title
+                stateDescription = display
+            }
+            if (onValueChangeFinished != null) {
+                // The interface slider shows draft values while deferring the
+                // global relayout until drag release (including accessibility setProgress).
+                Slider(
+                    value = value.coerceIn(range.start, range.endInclusive),
+                    onValueChange = onValueChange,
+                    onValueChangeFinished = onValueChangeFinished,
+                    steps = steps,
+                    valueRange = range,
+                    modifier = sliderModifier,
+                )
+            } else {
+                val sliderState = remember(range, steps) { SliderState(value, steps, range) }
+                sliderState.value = value.coerceIn(range.start, range.endInclusive)
+                Slider(state = sliderState, onValueChange = onValueChange, modifier = sliderModifier)
+            }
         }
     }
 }

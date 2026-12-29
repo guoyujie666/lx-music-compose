@@ -171,6 +171,10 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsManager.updateAppearanceMode(mode) }
     }
 
+    fun updateAppUiScale(percent: Int) {
+        viewModelScope.launch { settingsManager.updateAppUiScale(percent) }
+    }
+
     fun updateAppFontSize(size: AppFontSize) {
         viewModelScope.launch { settingsManager.updateAppFontSize(size) }
     }

@@ -1,5 +1,7 @@
 package cn.guoyujie666.music.compose.ui.navigation
 
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
@@ -14,6 +16,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -21,6 +24,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -29,6 +35,7 @@ import androidx.navigation3.scene.Scene
 import androidx.navigation3.scene.SceneDecoratorStrategy
 import androidx.navigation3.scene.SceneDecoratorStrategyScope
 import androidx.navigation3.scene.SceneInfo
+import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
@@ -61,6 +68,37 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
     private var departure by mutableStateOf<Exit?>(null)
     private val mounted = mutableStateSetOf<Any>()
     private var previewKey by mutableStateOf<Any?>(null)
+    private val nativeTransitions = mutableMapOf<Any, Transition<EnterExitState>>()
+    private val sceneOffsets = mutableMapOf<Any, Float>()
+    private var nativeEntryOwner by mutableStateOf<Any?>(null)
+    private var nativeEntryBackFraction by mutableFloatStateOf(1f)
+
+    /**
+     * Miuix Navigation3 reverses an unfinished enter transition itself. That
+     * animation is not the ordinary settled-scene predictive pop, so applying
+     * our full-width drag on top moves the pages twice (opposite directions
+     * for a right-edge gesture). Latch the owner before NavDisplay retargets.
+     */
+    fun beginGesture(allowNativeEntry: Boolean = true) {
+        val owner = display?.currentInfo?.scene?.key
+        val target = display?.backInfo?.lastOrNull()?.scene?.key
+        val entering = owner != null && (
+            nativeTransitions[owner]?.currentState == EnterExitState.PreEnter ||
+                (owner !in mounted && target != null && target in mounted)
+            )
+        nativeEntryOwner = owner.takeIf { allowNativeEntry && entering }
+        if (nativeEntryOwner != null) nativeEntryBackFraction = nativeEntryOwner?.let(sceneOffsets::get) ?: 1f
+    }
+
+    private fun nativeEntryActive(): Boolean =
+        nativeEntryOwner != null && nativeEntryOwner == display?.currentInfo?.scene?.key
+
+    private fun recordSceneOffset(key: Any, coordinates: LayoutCoordinates) {
+        if (!coordinates.isAttached || coordinates.size.width == 0) return
+        val reveal = (coordinates.positionInRoot().x / coordinates.size.width).coerceIn(0f, 1f)
+        sceneOffsets[key] = reveal
+        if (nativeEntryOwner == key) nativeEntryBackFraction = reveal
+    }
 
     // A retained exit belongs to one mounted scene, not to the next cover/gesture.
     // The dispatcher may already have started the next drag before NavDisplay
@@ -81,19 +119,21 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
     // outgoing page remains full width until it is ready for translation.
     fun visibleBackProgress(): Float? {
         val gesture = display?.transitionState as? NavigationEventTransitionState.InProgress ?: return null
+        if (nativeEntryActive()) return nativeEntryBackFraction
         val target = display?.backInfo?.lastOrNull()?.scene?.key
         return if (target != null && target in mounted) gesture.latestEvent.progress.coerceIn(0f, 1f) else 0f
     }
 
     fun activeBackFromRight(): Boolean {
         val gesture = display?.transitionState as? NavigationEventTransitionState.InProgress
-        return gesture?.latestEvent?.swipeEdge == NavigationEvent.EDGE_RIGHT
+        return !nativeEntryActive() && gesture?.latestEvent?.swipeEdge == NavigationEvent.EDGE_RIGHT
     }
 
     fun holdExit(edge: Int) {
         // The dispatcher goes idle before NavDisplay disposes the outgoing scene.
         previewKey = null
-        departure = display?.currentInfo?.scene?.let { Exit(it.key, slideDirection(edge)) }
+        departure = if (nativeEntryActive()) null
+        else display?.currentInfo?.scene?.let { Exit(it.key, slideDirection(edge)) }
     }
 
     override fun SceneDecoratorStrategyScope<T>.decorateScene(scene: Scene<T>): Scene<T> =
@@ -104,7 +144,9 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
         val motion: BackGestureDecorator<T>,
     ) : Scene<T> by page {
         override val content: @Composable () -> Unit = {
-            DisposableEffect(motion, key) {
+            val nativeTransition = LocalNavAnimatedContentScope.current.transition
+            DisposableEffect(motion, key, nativeTransition) {
+                motion.nativeTransitions[key] = nativeTransition
                 motion.mounted.add(key)
                 val state = motion.display
                 if (state?.transitionState is NavigationEventTransitionState.InProgress &&
@@ -112,11 +154,16 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
                 ) motion.previewKey = key
                 onDispose {
                     motion.mounted.remove(key)
+                    motion.nativeTransitions.remove(key)
+                    motion.sceneOffsets.remove(key)
+                    if (motion.nativeEntryOwner == key) motion.nativeEntryOwner = null
                     if (motion.previewKey == key) motion.previewKey = null
                     if (motion.departure?.key == key) motion.departure = null
                 }
             }
-            PlayerCoverScene(Modifier.fillMaxSize().graphicsLayer {
+            PlayerCoverScene(Modifier.fillMaxSize().onGloballyPositioned {
+                motion.recordSceneOffset(key, it)
+            }.graphicsLayer {
                 val state = motion.display
                 val gesture = state?.transitionState as? NavigationEventTransitionState.InProgress
                 val exit = motion.departure
@@ -127,7 +174,7 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
                 }
                 translationX = if (exit?.key == key) exit.direction * size.width
                 // NavDisplay needs a frame to compose the destination and both cover anchors.
-                else if (gesture == null || target == null || target !in motion.mounted) 0f else {
+                else if (gesture == null || motion.nativeEntryActive() || target == null || target !in motion.mounted) 0f else {
                     val event = gesture.latestEvent
                     val progress = event.progress.coerceIn(0f, 1f)
                     val offset = when {

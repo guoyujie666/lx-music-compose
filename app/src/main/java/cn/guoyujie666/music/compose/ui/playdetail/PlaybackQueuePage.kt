@@ -68,6 +68,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
+import cn.guoyujie666.music.compose.ui.theme.LocalAppUiScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -260,7 +261,7 @@ internal fun PlaybackQueueSheet(
             sorting = sorting,
             onSortingChange = onSortingChange,
             rowSettings = rowSettings,
-            modifier = Modifier.height((LocalConfiguration.current.screenHeightDp * .72f).dp),
+            modifier = Modifier.height((LocalConfiguration.current.screenHeightDp * .72f * 100f / LocalAppUiScale.current).dp),
         )
     }
 }

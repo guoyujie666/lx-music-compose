@@ -31,9 +31,7 @@ import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.PagerDefaults
 import androidx.wear.compose.foundation.pager.PagerState
 import androidx.wear.compose.material3.AnimatedPage
-import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.Dialog
-import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.HorizontalPagerScaffold
 import androidx.wear.compose.material3.MaterialTheme
@@ -48,6 +46,7 @@ import androidx.wear.compose.material3.TimeTextDefaults
 import androidx.wear.compose.material3.timeTextCurvedText
 import androidx.wear.compose.material3.timeTextSeparator
 import cn.guoyujie666.music.compose.wear.settings.WearScreenType
+import io.github.guoyujie666.wearsquare.AdaptiveEdgeButton
 import io.github.guoyujie666.wearsquare.AdaptiveHorizontalPageIndicator
 import io.github.guoyujie666.wearsquare.ExpressiveScrollIndicator
 
@@ -235,14 +234,18 @@ internal fun WearEdgeButton(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {
-    if (LocalConfiguration.current.isScreenRound) {
-        EdgeButton(onClick, modifier, buttonSize, enabled, content = content)
-    } else {
-        Button(
+    // Square lists deliberately disable curved item scaling, but this edge action
+    // follows the actual accessibility preference, just like cover transitions.
+    val reduceMotion = LocalSystemReduceMotion.current ?: LocalReduceMotion.current
+    CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+        // Auto uses WearScreenLayout's overridden LocalConfiguration, including the
+        // one restored by WearDialog in its separate window. The library delegates
+        // round devices to AndroidX and adapts the intrinsic edge slot on squares.
+        AdaptiveEdgeButton(
             onClick = onClick,
+            modifier = modifier,
+            buttonSize = buttonSize,
             enabled = enabled,
-            modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            shape = RoundedCornerShape(14.dp),
             content = content,
         )
     }

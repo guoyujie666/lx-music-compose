@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -30,6 +31,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.navigation3.runtime.NavEntry
@@ -370,6 +372,122 @@ class HorizontalBackGestureUiTest {
         compose.runOnIdle { assertEquals(listOf("home"), stack.toList()) }
     }
 
+    @Test fun interruptedDetailRightEdgeCancelsWithoutLayerCrossing() =
+        checkInterruptedDetail(shared = false, edge = NavigationEvent.EDGE_RIGHT, commit = false)
+
+    @Test fun interruptedDetailRightEdgeCommitsWithoutLayerCrossing() =
+        checkInterruptedDetail(shared = false, edge = NavigationEvent.EDGE_RIGHT, commit = true)
+
+    @Test fun interruptedSharedDetailRightEdgeNeverExposesGap() =
+        checkInterruptedDetail(shared = true, edge = NavigationEvent.EDGE_RIGHT, commit = false)
+
+    @Test fun interruptedSharedDetailLeftEdgeStillCancelsNormally() =
+        checkInterruptedDetail(shared = true, edge = NavigationEvent.EDGE_LEFT, commit = false)
+
+    private fun checkInterruptedDetail(shared: Boolean, edge: Int, commit: Boolean) {
+        val stack = mutableStateListOf("home")
+        val system = TestBackInput()
+        lateinit var motion: BackGestureDecorator<String>
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
+                motion = remember { BackGestureDecorator<String>() }
+                val back: () -> Unit = { stack.removeAt(stack.lastIndex) }
+                val scene = rememberSceneState(
+                    entries = stack.map { key -> NavEntry(key) {
+                        Box(Modifier.fillMaxSize()
+                            .background(if (key == "home") Color.Blue else Color.Red)
+                            .testTag(key)
+                            .then(if (key == "home") Modifier.clickable { stack.add("other") } else Modifier))
+                    } },
+                    sceneStrategies = listOf(SinglePaneSceneStrategy()),
+                    sceneDecoratorStrategies = listOf(motion),
+                    onBack = back,
+                )
+                val display = rememberBackGestureState(
+                    SceneInfo(scene.currentScene), scene.previousScenes.map { SceneInfo(it) },
+                    canGoBack = stack.size > 1, predictiveBackEnabled = true,
+                    onGestureStarted = { motion.beginGesture() },
+                    onGestureCommitted = motion::holdExit,
+                    onBack = back,
+                )
+                SideEffect { motion.display = display; motion.shared = shared }
+                Box(Modifier.fillMaxSize().background(Color.Black).testTag("viewport")) {
+                    NavDisplay(
+                        sceneState = scene, navigationEventState = display,
+                        transitionEffects = NavDisplayTransitionEffects(dimAmount = 0f, blockInputDuringTransition = true),
+                        transitionSpec = {
+                            if (shared) slidePages(-1, true) else defaultTransitionSpec<String>().invoke(this)
+                        },
+                        popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+                        predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+                    )
+                }
+            }
+        }
+        compose.runOnIdle { owner.navigationEventDispatcher.addInput(system) }
+        compose.mainClock.autoAdvance = false
+        val viewport = compose.onNodeWithTag("viewport")
+        fun frame(count: Int = 1) {
+            repeat(count) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
+        }
+        fun redFraction(leadingRight: Boolean = true): Float {
+            val image = viewport.captureToImage().toPixelMap()
+            val row = (0 until image.width).map { image[it, image.height / 2] }
+            assertTrue("Unpainted gap or mixed layers", row.all { it == Color.Blue || it == Color.Red })
+            val split = if (leadingRight) row.dropWhile { it == Color.Blue }
+                else row.dropWhile { it == Color.Red }
+            assertTrue("The two scenes intersect or swap layer order",
+                split.all { it == if (leadingRight) Color.Red else Color.Blue })
+            return row.count { it == Color.Red }.toFloat() / row.size
+        }
+        fun pushPartial() {
+            compose.onNodeWithTag("home").performClick()
+            frame(4)
+            val fraction = redFraction()
+            assertTrue("Must interrupt actual partial entry, not a settled detail: $fraction", fraction in .01f.. .99f)
+        }
+        fun start(progress: Float) {
+            compose.runOnIdle { system.start(edge, progress) }
+            frame(4)
+        }
+        pushPartial()
+        val before = redFraction()
+        start(.25f)
+        val during = redFraction()
+        // A right-edge swipe must not drag over the forward scene a second time.
+        // Interruption reverses the active entry direction instead.
+        assertTrue("Animation did not move back toward home: before=$before during=$during", during <= before + .12f)
+        assertEquals("Dock travel uses actual visible fraction of native entry", 1f - during,
+            motion.visibleBackProgress()!!, .08f)
+        compose.runOnIdle { system.progress(edge, .65f) }
+        frame(5)
+        assertTrue(redFraction() < during)
+        if (commit) {
+            compose.runOnIdle { system.complete() }
+            frame(45)
+            assertEquals(0f, redFraction(), .002f)
+            compose.runOnIdle { assertEquals(listOf("home"), stack.toList()) }
+        } else {
+            compose.runOnIdle { system.cancel() }
+            frame(4) // Cancel rollback itself is interrupted by another swipe.
+            start(.40f)
+            redFraction()
+            compose.runOnIdle { system.cancel() }
+            frame(45)
+            assertEquals(1f, redFraction(), .002f)
+            compose.runOnIdle { assertEquals(listOf("home", "other"), stack.toList()) }
+            // Once settled, right-edge back must still reveal Home at the right.
+            start(.40f)
+            val ordinary = redFraction(leadingRight = edge != NavigationEvent.EDGE_RIGHT)
+            assertEquals(.60f, ordinary, .03f)
+            compose.runOnIdle { system.complete() }
+            frame(45)
+            assertEquals(0f, redFraction(), .002f)
+            compose.runOnIdle { assertEquals(listOf("home"), stack.toList()) }
+        }
+        compose.runOnIdle { owner.navigationEventDispatcher.removeInput(system) }
+    }
+
     @Test
     fun horizontalChildKeepsItsDragAndVerticalSwipeDoesNotPop() {
         var pops = 0
@@ -432,9 +550,13 @@ class HorizontalBackGestureUiTest {
     }
 
     private class TestBackInput : NavigationEventInput() {
-        fun start(edge: Int = NavigationEvent.EDGE_LEFT) {
+        fun start(edge: Int = NavigationEvent.EDGE_LEFT, progress: Float = .3f) {
             dispatchOnBackStarted(NavigationEvent(swipeEdge = edge))
-            dispatchOnBackProgressed(NavigationEvent(progress = 0.3f, swipeEdge = edge))
+            progress(edge, progress)
+        }
+
+        fun progress(edge: Int, fraction: Float) {
+            dispatchOnBackProgressed(NavigationEvent(progress = fraction, swipeEdge = edge))
         }
 
         fun cancel() = dispatchOnBackCancelled()

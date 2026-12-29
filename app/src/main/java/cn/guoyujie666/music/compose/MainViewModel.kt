@@ -31,6 +31,7 @@ class MainViewModel @Inject constructor(
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
     val appearanceMode = settingsManager.appearanceModeFlow
     val appFontSize = settingsManager.appFontSizeFlow
+    val appUiScale = settingsManager.appUiScaleFlow
     val backGestures = settingsManager.backGesturesFlow
     val themeColors = settingsManager.themeColorsFlow
     val currentMusicInfo = player.currentMusicInfo

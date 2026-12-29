@@ -15,8 +15,11 @@ data class WindowLayoutInfo(
 @Composable
 fun rememberWindowLayoutInfo(): WindowLayoutInfo {
     val configuration = LocalConfiguration.current
-    val width = configuration.screenWidthDp
-    val height = configuration.screenHeightDp
+    // Configuration describes the physical Android dp viewport. Responsive
+    // layout thresholds should use the app's logical dp after scaling.
+    val scale = LocalAppUiScale.current / 100f
+    val width = configuration.screenWidthDp / scale
+    val height = configuration.screenHeightDp / scale
     val type = when {
         width >= 840 -> WindowLayoutType.EXPANDED
         width >= 600 -> WindowLayoutType.MEDIUM

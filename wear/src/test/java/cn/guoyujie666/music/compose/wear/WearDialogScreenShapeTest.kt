@@ -61,7 +61,7 @@ class WearDialogScreenShapeTest {
             done.assertIsDisplayed()
             val image = done.captureToImage().toPixelMap()
             // This is the real update dialog action: its native curved EdgeButton
-            // paints a different silhouette from our rectangular filled Button.
+            // paints a different silhouette from the library's adaptive rectangular EdgeButton.
             val rows = (0 until image.height).map { y ->
                 (0 until image.width).count { x ->
                     val color = image[x, y]

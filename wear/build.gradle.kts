@@ -136,7 +136,7 @@ dependencies {
     implementation("com.google.zxing:core:3.5.4")
 
     // Wear Compose Material 3, Horologist Material 3, Ongoing Activity & ProtoLayout Material 3 Tile (no phone Material3)
-    implementation("io.github.guoyujie666:wear-compose-m3-square:0.1.1")
+    implementation("io.github.guoyujie666:wear-compose-m3-square:0.1.2")
     val wearCompose = "1.7.2"
     implementation("androidx.wear.compose:compose-foundation:$wearCompose")
     implementation("androidx.wear.compose:compose-material3:$wearCompose")
