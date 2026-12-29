@@ -1,10 +1,13 @@
 package cn.guoyujie666.music.compose.wear.download
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -21,10 +24,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
@@ -36,7 +44,6 @@ import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
-import androidx.wear.compose.material3.LinearProgressIndicator
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.ListSubHeader
@@ -73,6 +80,49 @@ internal fun qualityLabelRes(quality: Quality): Int = when (quality) {
 }
 
 internal val wearDownloadQualityOptions = cn.guoyujie666.music.compose.core.player.playbackQualityOptions
+
+// Wear M3's default track uses surfaceContainer, which is also the download card's
+// background. Some renderers also lose its stroked lines but still show the end dot.
+// Keep the native dimensions, round ends and stop dot using filled primitives instead.
+@Composable
+private fun DownloadProgressIndicator(progress: Float, modifier: Modifier = Modifier) {
+    val fraction = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+    val indicator = MaterialTheme.colorScheme.primary
+    val track = indicator.copy(alpha = .24f)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Canvas(modifier.height(12.dp).padding(horizontal = 2.dp).progressSemantics(fraction)) {
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
+        val stroke = minOf(size.height, size.width)
+        val top = (size.height - stroke) / 2f
+        val trackRadius = CornerRadius(stroke / 2f, stroke / 2f)
+        drawRoundRect(
+            color = track,
+            topLeft = Offset(0f, top),
+            size = Size(size.width, stroke),
+            cornerRadius = trackRadius,
+        )
+        val filled = if (fraction > 0f) stroke + (size.width - stroke) * fraction else 0f
+        if (filled > 0f) {
+            drawRoundRect(
+                color = indicator,
+                topLeft = Offset(if (rtl) size.width - filled else 0f, top),
+                size = Size(filled, stroke),
+                cornerRadius = trackRadius,
+            )
+        }
+        val dotRadius = minOf(2.dp.toPx(), stroke / 2f)
+        val dotMargin = 4.dp.toPx()
+        val dotCenter = size.width - dotRadius - dotMargin
+        val dotScale = ((dotCenter - dotRadius - filled) / dotMargin).coerceIn(0f, 1f)
+        if (dotScale > 0f) {
+            drawCircle(
+                color = indicator.copy(alpha = indicator.alpha * dotScale),
+                radius = dotRadius * dotScale,
+                center = Offset(if (rtl) size.width - dotCenter else dotCenter, size.height / 2f),
+            )
+        }
+    }
+}
 
 @Composable
 internal fun WearDownloadScreen(
@@ -125,9 +175,10 @@ internal fun WearDownloadScreen(
                         icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
                         label = { Text(stringResource(R.string.download_policy_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         secondaryLabel = {
+                            val qualityName = stringResource(qualityLabelRes(uiState.policy.quality))
                             Text(
                                 buildString {
-                                    append(uiState.policy.quality)
+                                    append(qualityName)
                                     if (uiState.policy.wifiOnly) append(" · Wi-Fi")
                                 },
                                 maxLines = 1,
@@ -222,7 +273,7 @@ internal fun WearDownloadScreen(
                                 )
                             }
                             Text(
-                                text = "$statusLabel · ${task.quality}",
+                                text = "$statusLabel · ${stringResource(qualityLabelRes(task.quality))}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (task.status == DownloadTaskStatuses.ERROR) {
                                     MaterialTheme.colorScheme.error
@@ -233,9 +284,9 @@ internal fun WearDownloadScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (task.status == DownloadTaskStatuses.RUN || task.status == DownloadTaskStatuses.WAITING) {
-                                LinearProgressIndicator(
-                                    progress = { task.progress.coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth(),
+                                DownloadProgressIndicator(
+                                    progress = task.progress,
+                                    modifier = Modifier.fillMaxWidth().testTag("wear-download-progress-${task.id}"),
                                 )
                             }
                         }

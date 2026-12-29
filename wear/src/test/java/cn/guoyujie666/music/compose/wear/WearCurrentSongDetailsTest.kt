@@ -41,6 +41,8 @@ class WearCurrentSongDetailsTest {
     private val sync = mutableStateOf(WearSyncUiState())
     private val pending = mutableStateOf<WearCoverFlowPending?>(null)
     private val favorites = mutableListOf<MusicInfo>()
+    private val commentTargets = mutableListOf<MusicInfo?>()
+    private val switchedSong = mutableStateOf<MusicInfo?>(null)
     private val actions = mutableListOf<WearPlaybackAction>()
     private var cancelled = 0
     private val pages get() = ui.onNodeWithTag("wear-current-song-pages")
@@ -54,7 +56,11 @@ class WearCurrentSongDetailsTest {
             onPlayLocalTracks = { _, _, _ -> false },
             playlistCallbacks = WearPlaylistCallbacks(onToggleLove = { favorites.add(it) },
                 onCancelCoverFlow = { cancelled++; pending.value = null }),
-            phase3State = WearPhase3State(coverFlowPending = pending.value),
+            phase3State = WearPhase3State(coverFlowPending = pending.value, sourceSwitchOrigin = switchedSong.value),
+            phase3Callbacks = WearPhase3Callbacks(
+                onSelectCommentSong = { commentTargets.add(it) },
+                onStartSourceSwitch = { switchedSong.value = it },
+            ),
             phase5State = WearPhase5State(sync = sync.value),
         )
     }
@@ -104,6 +110,33 @@ class WearCurrentSongDetailsTest {
         // Original horizontal pager remains functional after vertical gestures.
         ui.onRoot().performTouchInput { swipeRight(startX = width*.3f, endX = width*.92f) }
         ui.onNodeWithTag("wear-browse-home").assertIsDisplayed()
+    }
+
+    @Test fun moreOnlyContainsPlaybackToolsAndSongActionsRemainInDetails() {
+        mount()
+        player.performClick()
+        ui.onNodeWithTag("wear-player-options").assertExists()
+        val moreList = ui.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("wear-player-options")))
+        moreList.performScrollToNode(hasText("Seek & speed"))
+        moreList.performScrollToNode(hasText("Sleep timer"))
+        for (label in listOf("Favorite", "Add to playlist", "Comments", "Switch quality", "Switch source", "Play mode")) {
+            assertTrue("Unexpected More row: $label", runCatching { moreList.performScrollToNode(hasText(label)) }.isFailure)
+        }
+        back()
+        player.assertIsDisplayed()
+        ui.onNodeWithContentDescription("List loop").performClick()
+        ui.runOnIdle { assertEquals(listOf(WearPlaybackAction.CyclePlayMode), actions) }
+        down(); detail.assertIsDisplayed()
+        detailList.performScrollToNode(hasText("Comments"))
+        ui.onNodeWithText("Comments").performClick()
+        ui.onNodeWithTag("wear-comments").assertExists()
+        ui.runOnIdle { assertEquals(listOf(song), commentTargets) }
+        back(); detail.assertIsDisplayed()
+        detailList.performScrollToNode(hasText("Switch source"))
+        ui.onNodeWithText("Switch source").performClick()
+        ui.onNodeWithTag("wear-source-switch").assertExists()
+        ui.runOnIdle { assertEquals(song, switchedSong.value) }
+        back(); detail.assertIsDisplayed()
     }
 
     @Test fun openDetailFollowsTrackButNoTrackReturnsToPlayerAndUnknownRemoteIsNotLocal() {

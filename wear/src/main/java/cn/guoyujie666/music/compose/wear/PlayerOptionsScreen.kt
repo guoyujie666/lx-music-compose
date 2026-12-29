@@ -16,12 +16,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Comment
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.HighQuality
-import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -55,13 +51,12 @@ import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
-import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
-import cn.guoyujie666.music.compose.wear.download.qualityLabelRes
+import cn.guoyujie666.music.compose.core.player.SleepTimerState
 import com.google.android.horologist.audio.OutputSwitcher
 import com.google.android.horologist.audio.SystemAudioRepository
 import com.google.android.horologist.audio.ui.VolumeUiState
@@ -74,18 +69,22 @@ import kotlin.math.roundToInt
 @Composable
 internal fun PlayerOptionsScreen(
     playback: WearPlaybackState,
-    onPlaybackAction: ((WearPlaybackAction) -> Unit)?,
-    isCurrentLoved: Boolean = false,
-    onToggleLoveCurrent: () -> Unit = {},
-    onAddCurrentToPlaylist: () -> Unit = {},
-    onOpenComments: () -> Unit = {},
-    onOpenSourceSwitch: () -> Unit = {},
-    onOpenQuality: (() -> Unit)? = null,
+    onOpenSeekSpeed: () -> Unit = {},
+    onOpenSleepTimer: () -> Unit = {},
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
+    val timerSub = when (val timer = playback.sleepTimer) {
+        SleepTimerState.Off -> null
+        SleepTimerState.WaitingForTrack -> stringResource(R.string.sleep_timer_waiting_track)
+        is SleepTimerState.CountingDown -> stringResource(
+            R.string.sleep_timer_remaining,
+            formatSleepRemaining(timer.remainingSeconds),
+        )
+    }
 
     ScreenScaffold(
+        modifier = Modifier.testTag("wear-player-options"),
         scrollState = state,
         scrollIndicator = { CaptureAwareScrollIndicator(state) },
     ) { padding ->
@@ -104,99 +103,28 @@ internal fun PlayerOptionsScreen(
                     transformation = SurfaceTransformation(spec),
                 ) { Text(stringResource(R.string.more_options)) }
             }
-            if (playback.currentTrack != null) {
-                item {
-                    FilledTonalButton(
-                        onClick = onToggleLoveCurrent,
-                        modifier = Modifier.fillMaxWidth()
-                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                            .transformedHeight(this, spec),
-                        transformation = SurfaceTransformation(spec),
-                        colors = if (isCurrentLoved) {
-                            ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.primary,
-                                iconColor = MaterialTheme.colorScheme.primary,
-                            )
-                        } else {
-                            ButtonDefaults.filledTonalButtonColors()
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = if (isCurrentLoved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = null,
-                            )
-                        },
-                        label = {
-                            Text(
-                                stringResource(if (isCurrentLoved) R.string.song_unlike else R.string.song_like),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                    )
-                }
-                item {
-                    FilledTonalButton(
-                        onClick = onAddCurrentToPlaylist,
-                        modifier = Modifier.fillMaxWidth()
-                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                            .transformedHeight(this, spec),
-                        transformation = SurfaceTransformation(spec),
-                        icon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
-                        label = { Text(stringResource(R.string.song_add_to_playlist), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    )
-                }
-                item {
-                    FilledTonalButton(
-                        onClick = onOpenComments,
-                        modifier = Modifier.fillMaxWidth()
-                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                            .transformedHeight(this, spec),
-                        transformation = SurfaceTransformation(spec),
-                        icon = { Icon(Icons.AutoMirrored.Rounded.Comment, contentDescription = null) },
-                        label = { Text(stringResource(R.string.comments_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    )
-                }
-                if (onOpenQuality != null) {
-                    item {
-                        FilledTonalButton(
-                            onClick = onOpenQuality,
-                            modifier = Modifier.fillMaxWidth()
-                                .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                                .transformedHeight(this, spec),
-                            transformation = SurfaceTransformation(spec),
-                            icon = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },
-                            label = { Text(stringResource(R.string.switch_quality)) },
-                            secondaryLabel = {
-                                Text(stringResource(playback.currentQuality?.let(::qualityLabelRes) ?: R.string.quality_unknown))
-                            },
-                        )
-                    }
-                }
-                item {
-                    FilledTonalButton(
-                        onClick = onOpenSourceSwitch,
-                        modifier = Modifier.fillMaxWidth()
-                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                            .transformedHeight(this, spec),
-                        transformation = SurfaceTransformation(spec),
-                        icon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
-                        label = { Text(stringResource(R.string.source_switch_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    )
-                }
-            }
             item {
                 FilledTonalButton(
-                    onClick = { onPlaybackAction?.invoke(WearPlaybackAction.CyclePlayMode) },
-                    enabled = onPlaybackAction != null,
+                    onClick = onOpenSeekSpeed,
                     modifier = Modifier.fillMaxWidth()
                         .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
-                    icon = { Icon(playModeIcon(playback.playMode), contentDescription = null) },
-                    label = { Text(stringResource(R.string.play_mode_label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text(stringResource(playModeLabelRes(playback.playMode)), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    icon = { Icon(Icons.Rounded.Speed, contentDescription = null) },
+                    label = { Text(stringResource(R.string.menu_seek_speed), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("%.2fx".format(playback.playbackSpeed), maxLines = 1) },
+                )
+            }
+            item {
+                FilledTonalButton(
+                    onClick = onOpenSleepTimer,
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    icon = { Icon(Icons.Rounded.Timer, contentDescription = null) },
+                    label = { Text(stringResource(R.string.menu_sleep_timer), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = timerSub?.let { sub -> { Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
                 )
             }
 

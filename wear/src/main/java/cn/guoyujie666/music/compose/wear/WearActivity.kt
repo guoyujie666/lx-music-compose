@@ -260,9 +260,7 @@ class WearActivity : ComponentActivity() {
                     onRetryComments = commentController::retry,
                     onStartSourceSwitch = ::startSourceSwitch,
                     onSelectAlternativeSource = { alt -> playOnlineSongsAsync(listOf(alt), 0) },
-                    onPlaySearchSong = { songs, index ->
-                        playOnlineSongsAsync(songs, index, recordTrial = true, useTrialQueue = true)
-                    },
+                    onPlaySearchSong = ::playSearchSongs,
                     onPlayTrialSong = { songs, index -> playOnlineSongsAsync(songs, index, recordTrial = true) },
                     onPlayOnlineSongs = { songs, index -> playOnlineSongsAsync(songs, index) },
                     onAddOnlinePlayNext = ::addOnlinePlayNextAsync,
@@ -426,12 +424,23 @@ class WearActivity : ComponentActivity() {
         songs: List<MusicInfo>,
         startIndex: Int,
         recordTrial: Boolean = false,
-        useTrialQueue: Boolean = false,
     ) {
         val target = songs.getOrNull(startIndex) ?: return
         coverFlowPlayback.cancel()
         onlinePlayJob?.cancel()
-        onlinePlayJob = submitSong(target, songs, startIndex, recordTrial, useTrialQueue)
+        onlinePlayJob = submitSong(target, songs, startIndex, recordTrial)
+    }
+
+    private fun playSearchSongs(songs: List<MusicInfo>, index: Int) {
+        if (index !in songs.indices) return
+        onlinePlayJob?.cancel()
+        openNowPlaying = false
+        // Search point-play targets the watch (as before). Switch the presentation
+        // now so the pending selection and spinner cannot be hidden by remote mode.
+        if (syncController.uiState.value.target == PlaybackTarget.Phone) {
+            syncController.setTarget(PlaybackTarget.Watch)
+        }
+        coverFlowPlayback.startSearch(songs, index)
     }
 
     private fun playCoverFlowSongs(songs: List<MusicInfo>, index: Int, track: WearTrack, recordTrial: Boolean) {
@@ -452,6 +461,7 @@ class WearActivity : ComponentActivity() {
         val song = selection.song
         val selected = if (song.isLocal) null else {
             val resolved = withTimeoutOrNull(45_000L) { streams.resolveSong(song) }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (resolved == WearResolveUrlResult.NoCustomSource) {
                 needsCustomSourcePrompt = true
                 return false
@@ -459,6 +469,7 @@ class WearActivity : ComponentActivity() {
             if (resolved !is WearResolveUrlResult.Resolved) return false
             resolved.queueItemFor(song)
         }
+        val atTop = settingsController.uiState.value.trialSongsAtTop
         val queue = withContext(Dispatchers.Default) {
             val target = selected ?: song.toQueueItem()
             val coverUri = selection.track.artworkUri?.takeIf(String::isNotBlank)
@@ -466,14 +477,18 @@ class WearActivity : ComponentActivity() {
                 target.buildUpon().setMediaMetadata(target.mediaMetadata.buildUpon()
                     .setArtworkUri(Uri.parse(coverUri)).build()).build()
             } else target
-            buildWearQueue(selection.songs, selection.index, withArtwork)
+            val (songs, index) = selection.queueSelection(atTop, libraryController::trialQueue)
+            buildWearQueue(songs, index, withArtwork)
         } ?: return false
         if (withTimeoutOrNull(3_000L) { player.state.first { it.isReady } } == null) return false
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (syncController.uiState.value.target != PlaybackTarget.Watch) return false
         val item = queue.items[queue.index]
         if (!player.playItems(queue.items, queue.index)) return false
-        if (selection.recordTrial) recordTrialPlay(song)
+        if (selection.recordTrial) {
+            if (selection.useTrialQueue) libraryController.recordTrialPlay(song, atTop)
+            else recordTrialPlay(song)
+        }
         if (selected != null) onlineSongs = onlineSongs + (item.mediaId to (item.onlineSong() ?: song))
 
         // A MediaController connection is not a prepared audio stream. Keep loading visible
@@ -515,7 +530,6 @@ class WearActivity : ComponentActivity() {
         songs: List<MusicInfo>? = null,
         startIndex: Int = 0,
         recordTrial: Boolean = false,
-        useTrialQueue: Boolean = false,
     ) = lifecycleScope.launch {
         val playNext = songs == null
         if (!playNext && !song.isLocal) Toast.makeText(this@WearActivity, R.string.loading, Toast.LENGTH_SHORT).show()
@@ -539,10 +553,7 @@ class WearActivity : ComponentActivity() {
             val accepted = if (songs == null) {
                 player.addPlayNext(item)
             } else {
-                val atTop = settingsController.uiState.value.trialSongsAtTop
-                val source = if (useTrialQueue) libraryController.trialQueue(song, atTop) else songs
-                val index = if (!useTrialQueue) startIndex else if (atTop) 0 else source.lastIndex
-                val queue = buildWearQueue(source, index, item)
+                val queue = buildWearQueue(songs, startIndex, item)
                 queue != null && player.playItems(queue.items, queue.index)
             }
             if (accepted) {

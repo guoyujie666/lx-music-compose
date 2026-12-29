@@ -157,8 +157,6 @@ class WearScreenshotTest {
             onOpenLocalLibrary = {},
             onOpenQueue = {},
             onOpenFilePicker = {},
-            onOpenSleepTimer = {},
-            onOpenSeekSpeed = {},
             onOpenMore = {},
             onOpenVolume = {},
             initialPage = 0,
@@ -173,8 +171,6 @@ class WearScreenshotTest {
             onOpenLocalLibrary = {},
             onOpenQueue = {},
             onOpenFilePicker = {},
-            onOpenSleepTimer = {},
-            onOpenSeekSpeed = {},
             onOpenMore = {},
             onOpenVolume = {},
             initialPage = 1,
@@ -205,8 +201,6 @@ class WearScreenshotTest {
             onOpenLocalLibrary = {},
             onOpenQueue = {},
             onOpenFilePicker = {},
-            onOpenSleepTimer = {},
-            onOpenSeekSpeed = {},
             onOpenMore = {},
             onOpenVolume = {},
             lyricsState = cn.guoyujie666.music.compose.wear.lyrics.WearLyricsUiState(
@@ -247,8 +241,6 @@ class WearScreenshotTest {
             onOpenLocalLibrary = {},
             onOpenQueue = {},
             onOpenFilePicker = {},
-            onOpenSleepTimer = {},
-            onOpenSeekSpeed = {},
             onOpenMore = {},
             onOpenVolume = {},
             initialPage = 2,
@@ -258,8 +250,7 @@ class WearScreenshotTest {
     @Test
     fun p1_06_playerOptions() = captureWear("p1_06_player_options") {
         PlayerOptionsScreen(
-            playback = activePlayback.copy(playMode = WearPlayMode.Random),
-            onPlaybackAction = {},
+            playback = activePlayback.copy(sleepTimer = SleepTimerState.CountingDown(1540L)),
         )
     }
 
@@ -1250,8 +1241,6 @@ class WearScreenshotTest {
             onOpenLocalLibrary = {},
             onOpenQueue = {},
             onOpenFilePicker = {},
-            onOpenSleepTimer = {},
-            onOpenSeekSpeed = {},
             onOpenMore = {},
             onOpenVolume = {},
             playbackTarget = cn.guoyujie666.music.compose.wearsync.PlaybackTarget.Phone,

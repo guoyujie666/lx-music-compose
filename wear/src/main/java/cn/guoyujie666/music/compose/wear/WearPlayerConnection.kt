@@ -206,8 +206,8 @@ internal class WearPlayerConnection(private val context: Context) {
             } else {
                 player.prepareAndPlay()
             }
-            WearPlaybackAction.Previous -> if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem() else Unit
-            WearPlaybackAction.Next -> if (player.hasNextMediaItem()) player.seekToNextMediaItem() else Unit
+            WearPlaybackAction.Previous -> player.skipTrackAndPlay(next = false)
+            WearPlaybackAction.Next -> player.skipTrackAndPlay(next = true)
             is WearPlaybackAction.SeekTo -> {
                 val maxDuration = player.duration.coerceAtLeast(0L)
                 val target = if (maxDuration > 0L) action.positionMs.coerceIn(0L, maxDuration) else action.positionMs.coerceAtLeast(0L)
@@ -247,14 +247,6 @@ internal class WearPlayerConnection(private val context: Context) {
             SessionCommand(WearPlaybackService.CMD_SET_PLAY_MODE, Bundle.EMPTY),
             Bundle().apply { putString(WearPlaybackService.ARG_PLAY_MODE, mode.name) },
         )
-    }
-
-    private fun Player.prepareAndPlay() {
-        when (playbackState) {
-            Player.STATE_IDLE -> prepare()
-            Player.STATE_ENDED -> seekToDefaultPosition()
-        }
-        play()
     }
 
     private fun refresh() {
@@ -312,6 +304,26 @@ internal class WearPlayerConnection(private val context: Context) {
         player.repeatMode == Player.REPEAT_MODE_ALL -> WearPlayMode.ListLoop
         else -> WearPlayMode.ListOrder
     }
+}
+
+/** Explicit track selection in the app should start the selected track, even when paused. */
+internal fun Player.skipTrackAndPlay(next: Boolean) {
+    if (next) {
+        if (!hasNextMediaItem()) return
+        seekToNextMediaItem()
+    } else {
+        if (!hasPreviousMediaItem()) return
+        seekToPreviousMediaItem()
+    }
+    prepareAndPlay()
+}
+
+private fun Player.prepareAndPlay() {
+    when (playbackState) {
+        Player.STATE_IDLE -> prepare()
+        Player.STATE_ENDED -> seekToDefaultPosition()
+    }
+    play()
 }
 
 private fun MediaItem.toWearTrack() = WearTrack(

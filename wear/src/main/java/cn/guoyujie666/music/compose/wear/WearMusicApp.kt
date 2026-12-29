@@ -611,7 +611,7 @@ internal fun WearMusicApp(
             val mediaId = displayedId
             displayPlayback.currentOnlineSong?.takeIf { it.id == mediaId }?.let { return it }
             // A phone media ID (especially a MediaStore URI) is not a watch-local file.
-            if (isPhoneRemote) return current.toLocalMusicInfoFallback(mediaId, localFile = false)
+            if (isPhoneRemote) return null
             val fromKnownOnline = mediaId?.let { phase3State.knownOnlineSongs[it] }
             if (fromKnownOnline != null) return fromKnownOnline
             val fromPlaylists = mediaId?.let { id ->
@@ -682,8 +682,6 @@ internal fun WearMusicApp(
                         onOpenLocalLibrary = { open(LocalLibraryRoute) },
                         onOpenQueue = { open(QueueRoute) },
                         onOpenFilePicker = { open(FilePickerRoute()) },
-                        onOpenSleepTimer = { open(SleepTimerRoute) },
-                        onOpenSeekSpeed = { open(SeekSpeedRoute) },
                         onOpenMore = { open(PlayerOptionsRoute) },
                         onOpenVolume = { open(PlayerVolumeRoute) },
                         onOpenPlaylists = { open(PlaylistListRoute) },
@@ -718,25 +716,10 @@ internal fun WearMusicApp(
                     )
                 }
                 entry<PlayerOptionsRoute> {
-                    val currentMusic = currentTrackAsMusicInfo()
                     PlayerOptionsScreen(
                         playback = displayPlayback,
-                        onPlaybackAction = displayAction,
-                        isCurrentLoved = playlistState.isLoved(currentMusic?.id),
-                        onOpenQuality = if (!isPhoneRemote && currentMusic?.isLocal == false) {
-                            { open(SongQualityRoute) }
-                        } else null,
-                        onToggleLoveCurrent = { currentMusic?.let(playlistCallbacks.onToggleLove) },
-                        onAddCurrentToPlaylist = {
-                            if (currentMusic != null) {
-                                pendingPlaylistSongs = listOf(currentMusic)
-                                open(PickPlaylistRoute(isMove = false, sourceListId = null))
-                            }
-                        },
-                        onOpenComments = { openCommentsFor(currentMusic) },
-                        onOpenSourceSwitch = {
-                            if (currentMusic != null) openSourceSwitchFor(currentMusic)
-                        },
+                        onOpenSeekSpeed = { open(SeekSpeedRoute) },
+                        onOpenSleepTimer = { open(SleepTimerRoute) },
                     )
                 }
                 entry<SongQualityRoute> {
@@ -1137,7 +1120,13 @@ internal fun WearMusicApp(
                         onSwitchTab = phase3Callbacks.onSwitchSearchTab,
                         onCycleSource = phase3Callbacks.onCycleSearchSource,
                         onClearHistory = phase3Callbacks.onClearSearchHistory,
-                        onPlaySong = phase3Callbacks.onPlaySearchSong,
+                        onPlaySong = { songs, index ->
+                            if (index in songs.indices) {
+                                phase3Callbacks.onPlaySearchSong(songs, index)
+                                openPlaylistPlayer = true
+                                popToPlayer()
+                            }
+                        },
                         onPlayNext = phase3Callbacks.onAddOnlinePlayNext,
                         onOpenSongDetail = { song ->
                             inspectedSong = song
@@ -1458,8 +1447,6 @@ internal fun WearTopLevelPager(
     onOpenLocalLibrary: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenFilePicker: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
-    onOpenSeekSpeed: () -> Unit,
     onOpenMore: () -> Unit,
     onOpenVolume: () -> Unit,
     onOpenPlaylists: () -> Unit = {},
@@ -1528,8 +1515,6 @@ internal fun WearTopLevelPager(
                     onOpenLocalLibrary = onOpenLocalLibrary,
                     onOpenQueue = onOpenQueue,
                     onOpenFilePicker = onOpenFilePicker,
-                    onOpenSleepTimer = onOpenSleepTimer,
-                    onOpenSeekSpeed = onOpenSeekSpeed,
                     onOpenPlaylists = onOpenPlaylists,
                     onOpenBackup = onOpenBackup,
                     onOpenDiscover = onOpenDiscover,

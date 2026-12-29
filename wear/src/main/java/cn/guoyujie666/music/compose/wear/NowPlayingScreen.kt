@@ -93,18 +93,8 @@ internal fun NowPlayingScreen(
     // while a remote phone prepares its new position. Keep only this item's
     // previously known duration; never borrow from a different track or queue row.
     val presentedPlayback = rememberSeekPlayback(playback, playbackTarget, coverFlowPending != null)
-    val trackPosition = remember(presentedPlayback.currentTrack, presentedPlayback.positionMs, presentedPlayback.durationMs) {
-        val duration = presentedPlayback.durationMs
-        val progress = presentedPlayback.progress
-        if (playback.currentTrack != null && duration > 0L && progress != null) {
-            TrackPositionUiModel.Actual(
-                percent = progress,
-                duration = duration.milliseconds,
-                position = presentedPlayback.positionMs.coerceIn(0L, duration).milliseconds,
-            )
-        } else {
-            TrackPositionUiModel.Hidden
-        }
+    val trackPosition = remember(presentedPlayback, coverFlowPending) {
+        presentedPlayback.playerTrackPositionModel(coverFlowPending)
     }
     val enabled = playback.currentTrack != null && onPlaybackAction != null && coverFlowPending == null
 
@@ -143,7 +133,27 @@ internal fun NowPlayingScreen(
                 controlButtons = {
                     val toggle: () -> Unit = { onPlaybackAction?.invoke(WearPlaybackAction.TogglePlaying) }
                     if (coverFlowPending != null) {
-                        PendingCoverFlowControls(coverFlowPending, onRetryCoverFlow, onCancelCoverFlow)
+                        NonReadyPlayerControls(
+                            loading = coverFlowPending.loading,
+                            trackPosition = trackPosition,
+                            action = if (coverFlowPending.loading) onCancelCoverFlow else onRetryCoverFlow,
+                            label = stringResource(if (coverFlowPending.loading) R.string.action_cancel else R.string.retry),
+                            status = if (coverFlowPending.loading) stringResource(R.string.loading)
+                                else coverFlowPending.error ?: stringResource(R.string.playback_failed),
+                            pendingSelection = true,
+                        )
+                    } else if (playback.currentTrack != null && playback.isBuffering && playback.error == null) {
+                        NonReadyPlayerControls(
+                            loading = true,
+                            trackPosition = trackPosition,
+                            action = toggle,
+                            label = stringResource(R.string.pause),
+                            status = stringResource(R.string.loading),
+                            pendingSelection = false,
+                            centerEnabled = enabled,
+                            previous = if (enabled && playback.canSkipPrevious) ({ onPlaybackAction?.invoke(WearPlaybackAction.Previous); Unit }) else null,
+                            next = if (enabled && playback.canSkipNext) ({ onPlaybackAction?.invoke(WearPlaybackAction.Next); Unit }) else null,
+                        )
                     } else AnimatedMediaControlButtons(
                         modifier = Modifier.size(width = 196.dp, height = 70.dp),
                         onPlayButtonClick = toggle,
@@ -191,6 +201,19 @@ internal fun NowPlayingScreen(
     }
 }
 
+/** New selection has no position yet; retain only a genuine known same-track seek position. */
+internal fun WearPlaybackState.playerTrackPositionModel(pending: WearCoverFlowPending?): TrackPositionUiModel {
+    if (pending != null) return if (pending.loading) TrackPositionUiModel.Actual.ZERO else TrackPositionUiModel.Hidden
+    if (currentTrack == null) return TrackPositionUiModel.Hidden
+    val fraction = progress
+    return if (durationMs > 0L && fraction != null) {
+        TrackPositionUiModel.Actual(
+            percent = fraction, duration = durationMs.milliseconds,
+            position = positionMs.coerceIn(0L, durationMs).milliseconds,
+        )
+    } else if (isBuffering && error == null) TrackPositionUiModel.Actual.ZERO else TrackPositionUiModel.Hidden
+}
+
 internal data class WearSeekIdentity(val mediaId: String, val queueIndex: Int?)
 
 internal fun WearPlaybackState.seekIdentity(): WearSeekIdentity? =
@@ -221,22 +244,25 @@ private fun rememberSeekPlayback(
     else playback
 }
 
-/** Use the same Horologist slots/constraints as the regular media buttons.
- * No extra row or overlay: pending loading occupies exactly the center button. */
+/** Same Horologist button slots as normal playback. Only the center glyph changes. */
 @Composable
-private fun PendingCoverFlowControls(
-    pending: WearCoverFlowPending, onRetry: () -> Unit, onCancel: () -> Unit,
+private fun NonReadyPlayerControls(
+    loading: Boolean,
+    trackPosition: TrackPositionUiModel,
+    action: () -> Unit,
+    label: String,
+    status: String,
+    pendingSelection: Boolean,
+    centerEnabled: Boolean = true,
+    previous: (() -> Unit)? = null,
+    next: (() -> Unit)? = null,
 ) {
-    val action = if (pending.loading) onCancel else onRetry
-    val label = stringResource(if (pending.loading) R.string.action_cancel else R.string.retry)
-    val status = if (pending.loading) stringResource(R.string.loading)
-        else pending.error ?: stringResource(R.string.playback_failed)
     val untouched = remember { mutableStateOf(false) }
     ButtonGroupLayout(
         modifier = Modifier.size(width = 196.dp, height = 70.dp),
         leftButton = { interaction ->
             AnimatedSeekToPreviousButton(
-                onClick = {}, enabled = false,
+                onClick = { previous?.invoke() }, enabled = previous != null,
                 modifier = Modifier.weight(1f).animateWidth(interaction).fillMaxSize(),
                 interactionSource = interaction,
                 buttonPadding = PaddingValues(horizontal = 3.dp, vertical = 6.dp),
@@ -247,22 +273,22 @@ private fun PendingCoverFlowControls(
             AnimatedPlayPauseProgressButton(
                 onPlayClick = action,
                 onPauseClick = action,
-                enabled = true,
+                enabled = centerEnabled,
                 playing = false,
-                trackPositionUiModel = TrackPositionUiModel.Hidden,
+                trackPositionUiModel = trackPosition,
                 interactionSource = interaction,
                 isAnyButtonPressed = untouched,
                 rotateProgressIndicator = remember { emptyFlow<Unit>() },
                 modifier = Modifier.weight(.5f).minWidth(middleSize).animateWidth(interaction)
                     .requiredHeight(middleSize)
-                    .testTag("wear-cover-flow-pending-control").semantics {
+                    .testTag(if (pendingSelection) "wear-cover-flow-pending-control" else "wear-buffering-player-control").semantics {
                         contentDescription = label
                         stateDescription = status
                     },
             ) {
-                if (pending.loading) {
+                if (loading) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(24.dp).testTag("wear-cover-flow-loading"),
+                        modifier = Modifier.size(24.dp).testTag(if (pendingSelection) "wear-cover-flow-loading" else "wear-buffering-player-loading"),
                         colors = ProgressIndicatorDefaults.colors(
                             indicatorColor = LocalContentColor.current,
                             trackColor = LocalContentColor.current.copy(alpha = .18f),
@@ -276,7 +302,7 @@ private fun PendingCoverFlowControls(
         },
         rightButton = { interaction ->
             AnimatedSeekToNextButton(
-                onClick = {}, enabled = false,
+                onClick = { next?.invoke() }, enabled = next != null,
                 modifier = Modifier.weight(1f).animateWidth(interaction).fillMaxSize(),
                 interactionSource = interaction,
                 buttonPadding = PaddingValues(horizontal = 3.dp, vertical = 6.dp),

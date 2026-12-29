@@ -41,7 +41,7 @@ class WearSongQualityTest {
         currentMediaId = track.id, currentOnlineSong = track, currentQuality = quality, isReady = true,
     )
 
-    @Test fun optionsShowActualQualityAndOnlyOfferVerifiedStreams() {
+    @Test fun detailsShowActualQualityAndOnlyOfferVerifiedStreams() {
         val playback = mutableStateOf(playing(song, "128k"))
         val probes = mutableListOf<String>()
         var selected: Triple<String, String, String?>? = null
@@ -68,8 +68,10 @@ class WearSongQualityTest {
                 phase3Callbacks = callbacks,
             )
         }
-        ui.onNodeWithContentDescription("More options").performClick()
-        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Switch quality"))
+        ui.onNodeWithTag("wear-current-song-pages").performTouchInput { swipeDown(startY = height * .25f, endY = height * .86f) }
+        ui.onNodeWithTag("wear-song-detail").assertExists()
+        val detail = ui.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("wear-song-detail")))
+        detail.performScrollToNode(hasText("Switch quality"))
         ui.runOnIdle { assertTrue(probes.isEmpty()) }
         ui.onNode(hasText("Switch quality") and hasText("128k Standard")).performClick()
         ui.onNodeWithText("128k Standard").assertIsSelected()
@@ -79,7 +81,8 @@ class WearSongQualityTest {
         ui.onNodeWithText("12.3 MB", substring = true).assertExists()
         ui.onNodeWithText("FLAC Lossless").performClick()
         ui.runOnIdle { assertEquals(Triple(song.id, "flac", url), selected) }
-        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Switch quality"))
+        ui.onNodeWithTag("wear-song-detail").assertExists()
+        detail.performScrollToNode(hasText("Switch quality"))
         ui.onNode(hasText("Switch quality") and hasText("FLAC Lossless")).assertExists()
     }
 

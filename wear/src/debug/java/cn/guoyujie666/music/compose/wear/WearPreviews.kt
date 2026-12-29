@@ -67,8 +67,6 @@ private fun BrowsePreview() {
             onOpenLocalLibrary = {},
             onOpenQueue = {},
             onOpenFilePicker = {},
-            onOpenSleepTimer = {},
-            onOpenSeekSpeed = {},
         )
     }
 }

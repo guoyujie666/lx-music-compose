@@ -13,8 +13,6 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -38,7 +36,6 @@ import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
-import cn.guoyujie666.music.compose.core.player.SleepTimerState
 import cn.guoyujie666.music.compose.wearsync.PlaybackTarget
 
 @Composable
@@ -47,8 +44,6 @@ internal fun WearHomeBrowseScreen(
     onOpenLocalLibrary: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenFilePicker: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
-    onOpenSeekSpeed: () -> Unit,
     onOpenPlaylists: () -> Unit = {},
     onOpenBackup: () -> Unit = {},
     onOpenDiscover: () -> Unit = {},
@@ -63,14 +58,6 @@ internal fun WearHomeBrowseScreen(
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
-    val timerSub = when (val timer = playback.sleepTimer) {
-        SleepTimerState.Off -> null
-        SleepTimerState.WaitingForTrack -> stringResource(R.string.sleep_timer_waiting_track)
-        is SleepTimerState.CountingDown -> stringResource(
-            R.string.sleep_timer_remaining,
-            formatSleepRemaining(timer.remainingSeconds),
-        )
-    }
 
     ScreenScaffold(
         modifier = Modifier.testTag("wear-browse-home"),
@@ -228,30 +215,6 @@ internal fun WearHomeBrowseScreen(
                     transformation = SurfaceTransformation(spec),
                     icon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
                     label = { Text(stringResource(R.string.menu_files), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-            }
-            item {
-                FilledTonalButton(
-                    onClick = onOpenSeekSpeed,
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    icon = { Icon(Icons.Rounded.Speed, contentDescription = null) },
-                    label = { Text(stringResource(R.string.menu_seek_speed), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text("%.2fx".format(playback.playbackSpeed), maxLines = 1) },
-                )
-            }
-            item {
-                FilledTonalButton(
-                    onClick = onOpenSleepTimer,
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    icon = { Icon(Icons.Rounded.Timer, contentDescription = null) },
-                    label = { Text(stringResource(R.string.menu_sleep_timer), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = timerSub?.let { sub -> { Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
                 )
             }
             item {
