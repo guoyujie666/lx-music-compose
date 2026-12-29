@@ -406,16 +406,20 @@ class LrcParser @Inject constructor() {
         if (matches.isNotEmpty()) {
             val words = mutableListOf<LyricWord>()
             val plainText = StringBuilder()
+            var hasInvalidWordTiming = false
             for (match in matches) {
                 val startTime = parseSafeTimeMs(match.groupValues[1])
                 val duration = parseSafeTimeMs(match.groupValues[2])
                 val wordText = match.groupValues[3]
                 if (startTime != null && duration != null) {
                     words.add(LyricWord(text = wordText, startTime = startTime, duration = duration))
+                } else if (wordText.isNotEmpty()) {
+                    hasInvalidWordTiming = true
                 }
                 plainText.append(wordText)
             }
-            return Pair(plainText.toString(), words.takeIf { it.isNotEmpty() })
+            val finalWords = if (hasInvalidWordTiming) null else words.takeIf { it.isNotEmpty() }
+            return Pair(plainText.toString(), finalWords)
         }
 
         val enhanced = ENHANCED_LRC_WORD_REGEX.findAll(rawText).toList()
@@ -497,6 +501,7 @@ class LrcParser @Inject constructor() {
             if (yrcTags.isNotEmpty()) {
                 val words = mutableListOf<LyricWord>()
                 val sb = StringBuilder()
+                var hasInvalidWordTiming = false
                 val prefix = body.substring(0, yrcTags[0].range.first)
                 if (prefix.isNotEmpty()) {
                     sb.append(prefix)
@@ -513,11 +518,14 @@ class LrcParser @Inject constructor() {
                     val dur = parseSafeTimeMs(tag.groupValues[2])?.coerceAtLeast(30L)
                     if (absStart != null && dur != null) {
                         words.add(LyricWord(text = txt, startTime = (absStart - lineStart).coerceAtLeast(0L), duration = dur))
+                    } else {
+                        hasInvalidWordTiming = true
                     }
                 }
                 val text = sb.toString().trim()
                 if (text.isNotEmpty()) {
-                    lines.add(LyricLine(timeMs = lineStart, text = text, words = words.takeIf { it.isNotEmpty() }))
+                    val finalWords = if (hasInvalidWordTiming) null else words.takeIf { it.isNotEmpty() }
+                    lines.add(LyricLine(timeMs = lineStart, text = text, words = finalWords))
                 }
                 continue
             }
@@ -526,6 +534,7 @@ class LrcParser @Inject constructor() {
             if (qrcTags.isNotEmpty()) {
                 val words = mutableListOf<LyricWord>()
                 val sb = StringBuilder()
+                var hasInvalidWordTiming = false
                 var cursor = 0
                 for (tag in qrcTags) {
                     val txt = body.substring(cursor, tag.range.first)
@@ -537,13 +546,15 @@ class LrcParser @Inject constructor() {
                     if (absStart != null && dur != null) {
                         val relStart = if (absStart >= lineStart) absStart - lineStart else absStart
                         words.add(LyricWord(text = txt, startTime = relStart.coerceAtLeast(0L), duration = dur))
+                    } else {
+                        hasInvalidWordTiming = true
                     }
                 }
                 if (cursor < body.length) {
                     val tail = body.substring(cursor)
                     if (tail.isNotEmpty()) {
                         sb.append(tail)
-                        if (words.isNotEmpty()) {
+                        if (!hasInvalidWordTiming && words.isNotEmpty()) {
                             val last = words.last()
                             words[words.lastIndex] = last.copy(text = last.text + tail)
                         }
@@ -551,7 +562,8 @@ class LrcParser @Inject constructor() {
                 }
                 val text = sb.toString().trim()
                 if (text.isNotEmpty()) {
-                    lines.add(LyricLine(timeMs = lineStart, text = text, words = words.takeIf { it.isNotEmpty() }))
+                    val finalWords = if (hasInvalidWordTiming) null else words.takeIf { it.isNotEmpty() }
+                    lines.add(LyricLine(timeMs = lineStart, text = text, words = finalWords))
                 }
             }
         }

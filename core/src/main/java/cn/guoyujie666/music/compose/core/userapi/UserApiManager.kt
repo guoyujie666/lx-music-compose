@@ -95,9 +95,18 @@ class UserApiManager @Inject constructor(
     // Coroutine scope for HTTP requests from scripts
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Track pending HTTP requests from scripts (requestKey → Job for cancellation)
-    private data class PendingHttpRequest(val engine: QuickJsEngine, val job: Job)
-    private val pendingHttpRequests = ConcurrentHashMap<String, PendingHttpRequest>()
+    // Track pending HTTP requests from scripts, scoped per (engine identity, requestKey)
+    private class PendingHttpRequestKey(
+        val engine: QuickJsEngine,
+        val requestKey: String,
+    ) {
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is PendingHttpRequestKey && engine === other.engine && requestKey == other.requestKey)
+
+        override fun hashCode(): Int =
+            31 * System.identityHashCode(engine) + requestKey.hashCode()
+    }
+    private val pendingHttpRequests = ConcurrentHashMap<PendingHttpRequestKey, Job>()
 
     // Track script load time to handle init window for UnhandledPromiseRejectionException
     private val loadTimeByApi = ConcurrentHashMap<String, Long>()
@@ -107,9 +116,9 @@ class UserApiManager @Inject constructor(
         val iterator = pendingHttpRequests.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
-            if (entry.value.engine === engine) {
+            if (entry.key.engine === engine) {
                 if (pendingHttpRequests.remove(entry.key, entry.value)) {
-                    cancelled.add(entry.value.job)
+                    cancelled.add(entry.value)
                 }
             }
         }
@@ -324,13 +333,13 @@ class UserApiManager @Inject constructor(
                     }
                 }
             }
-            val pending = PendingHttpRequest(engine, job)
+            val pendingKey = PendingHttpRequestKey(engine, requestKey)
             var replacedJob: Job? = null
             val registered = synchronized(engineStateLock) {
                 if (!isCurrentEngine()) {
                     false
                 } else {
-                    replacedJob = pendingHttpRequests.put(requestKey, pending)?.job
+                    replacedJob = pendingHttpRequests.put(pendingKey, job)
                     true
                 }
             }
@@ -341,7 +350,7 @@ class UserApiManager @Inject constructor(
             }
             job.invokeOnCompletion {
                 synchronized(engineStateLock) {
-                    pendingHttpRequests.remove(requestKey, pending)
+                    pendingHttpRequests.remove(pendingKey, job)
                 }
             }
             job.start()
@@ -349,13 +358,9 @@ class UserApiManager @Inject constructor(
 
         // === Cancel HTTP request ===
         engine.onCancelRequest = { requestKey: String ->
+            val pendingKey = PendingHttpRequestKey(engine, requestKey)
             val toCancel = synchronized(engineStateLock) {
-                val existing = pendingHttpRequests[requestKey]
-                if (existing != null && existing.engine === engine && pendingHttpRequests.remove(requestKey, existing)) {
-                    existing.job
-                } else {
-                    null
-                }
+                pendingHttpRequests.remove(pendingKey)
             }
             toCancel?.cancel()
         }
@@ -643,7 +648,7 @@ class UserApiManager @Inject constructor(
             registeredSourceIds.values.toList().forEach { sourceRegistry.unregister(it) }
             activeEngines.clear()
             registeredSourceIds.clear()
-            jobsToCancel = pendingHttpRequests.values.map { it.job }
+            jobsToCancel = pendingHttpRequests.values.toList()
             pendingHttpRequests.clear()
             loadTimeByApi.clear()
             _status.value = UserApiStatus(status = false)

@@ -236,7 +236,7 @@ class TtmlLyricParserTest {
             <tt xmlns="http://www.w3.org/ns/ttml">
               <body>
                 <div begin="00:10.000" end="00:40.000">
-                  <p begin="00:15.000" end="00:22.000">
+                  <p begin="00:15.000" end="00:30.000">
                     <span begin="00:00.500" end="00:02.000">Later</span> <span begin="00:12.000" end="00:14.000">still</span>
                   </p>
                 </div>
@@ -254,9 +254,64 @@ class TtmlLyricParserTest {
         assertEquals(2, line.words!!.size)
         assertEquals(500L, line.words!![0].startTime)
         assertEquals(1_500L, line.words!![0].duration)
-        // 12s relative to p begin (25s) -> abs 37s, relStart 12_000ms
+        // 12s relative to p begin (25s) -> abs 37s, relStart 12_000ms (within p end 40s)
         assertEquals(12_000L, line.words!![1].startTime)
         assertEquals(2_000L, line.words!![1].duration)
+    }
+
+    @Test
+    fun handlesEndOnlyParagraphImplicitBeginAndClampsWordsToParentBounds() {
+        val ttml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body>
+                <p end="00:05.000">Intro only end</p>
+                <div begin="00:10.000" end="00:30.000">
+                  <p end="00:04.000">Div end only</p>
+                  <p>
+                    <span begin="00:02.000" end="00:04.000">Implicit</span> <span begin="00:05.000" end="00:07.000">origin</span>
+                  </p>
+                  <p begin="00:15.000" end="00:22.000">
+                    <span begin="00:00.500" end="00:02.000">In</span> <span begin="00:04.000" end="00:09.000">clamped</span> <span begin="00:12.000" end="00:14.000">outside</span>
+                  </p>
+                </div>
+              </body>
+            </tt>
+        """.trimIndent()
+
+        val parsed = parser.parse(ttml)
+        assertEquals(4, parsed.lines.size)
+
+        // 1. Root end-only paragraph starts at 0ms
+        assertEquals(0L, parsed.lines[0].timeMs)
+        assertEquals("Intro only end", parsed.lines[0].text)
+
+        // 2. Div end-only paragraph inherits div begin (10s)
+        assertEquals(10_000L, parsed.lines[1].timeMs)
+        assertEquals("Div end only", parsed.lines[1].text)
+
+        // 3. Untimed <p> under div(10s): child spans relative to 10s -> 12s and 15s (NOT double-added to 14s)
+        val implicitLine = parsed.lines[2]
+        assertEquals(12_000L, implicitLine.timeMs)
+        assertEquals("Implicit origin", implicitLine.text)
+        assertEquals(2, implicitLine.words?.size)
+        assertEquals(0L, implicitLine.words!![0].startTime)
+        assertEquals(2_000L, implicitLine.words!![0].duration)
+        assertEquals(3_000L, implicitLine.words!![1].startTime)
+        assertEquals(2_000L, implicitLine.words!![1].duration)
+
+        // 4. Parent <p> is [25s, 30s] (clamped by div end 30s):
+        //    - "In": [25.5s, 27s] -> relStart 500, dur 1500
+        //    - "clamped": raw [29s, 34s] -> clamped to [29s, 30s], relStart 4000, dur 1000
+        //    - "outside": raw [37s, 39s] >= 30s -> clipped out completely
+        val clampedLine = parsed.lines[3]
+        assertEquals(25_000L, clampedLine.timeMs)
+        assertEquals("In clamped", clampedLine.text)
+        assertEquals(2, clampedLine.words?.size)
+        assertEquals(500L, clampedLine.words!![0].startTime)
+        assertEquals(1_500L, clampedLine.words!![0].duration)
+        assertEquals(4_000L, clampedLine.words!![1].startTime)
+        assertEquals(1_000L, clampedLine.words!![1].duration)
     }
 
     @Test
@@ -321,20 +376,23 @@ class TtmlLyricParserTest {
         assertEquals(2, qrcParsed.lines[0].words?.size)
 
         val huge = "999999999999999999999999999999"
-        val overflowYrc = "[$huge,1000]($huge,$huge,0)bad\n[1000,2000](1000,$huge,0)safe"
+        val overflowYrc = "[$huge,1000]($huge,$huge,0)bad\n[1000,2000](1000,300,0)A($huge,300,0)B(1600,300,0)C"
         val overflowYrcParsed = parser.parse(overflowYrc)
         assertEquals(1, overflowYrcParsed.lines.size)
-        assertEquals("safe", overflowYrcParsed.lines[0].text)
+        assertEquals("ABC", overflowYrcParsed.lines[0].text)
+        assertEquals(null, overflowYrcParsed.lines[0].words)
 
-        val overflowQrc = "[1000,2000]safe($huge,$huge)"
+        val overflowQrc = "[1000,2000]A(1000,300)B($huge,300)C(1600,300)"
         val overflowQrcParsed = parser.parse(overflowQrc)
         assertEquals(1, overflowQrcParsed.lines.size)
-        assertEquals("safe", overflowQrcParsed.lines[0].text)
+        assertEquals("ABC", overflowQrcParsed.lines[0].text)
+        assertEquals(null, overflowQrcParsed.lines[0].words)
 
-        val overflowLx = "[00:01.00]<$huge,$huge>safe"
+        val overflowLx = "[00:01.00]<0,300>A<$huge,300>B<600,300>C"
         val overflowLxParsed = parser.parse(overflowLx)
         assertEquals(1, overflowLxParsed.lines.size)
-        assertEquals("safe", overflowLxParsed.lines[0].text)
+        assertEquals("ABC", overflowLxParsed.lines[0].text)
+        assertEquals(null, overflowLxParsed.lines[0].words)
 
         assertEquals(null, TtmlLyricParser.parseTimeMs("${huge}s"))
         assertEquals(null, TtmlLyricParser.parseTimeMs("$huge:00:00.000"))

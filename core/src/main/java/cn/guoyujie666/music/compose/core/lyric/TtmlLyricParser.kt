@@ -283,21 +283,30 @@ object TtmlLyricParser {
             val resolvedEnd: Long?
             if (isSeq) {
                 resolvedBegin = seqCursor + (rawBegin ?: 0L)
-                resolvedEnd = rawEnd?.let { seqCursor + it }
+                val rawResolvedEnd = rawEnd?.let { seqCursor + it }
                     ?: rawDur?.let { resolvedBegin + it }
                     ?: containerEndMs
+                resolvedEnd = clampEnd(rawResolvedEnd, containerEndMs)
                 seqCursor = resolvedEnd ?: resolvedBegin
             } else {
                 resolvedBegin = when {
                     rawBegin != null -> parOffset + rawBegin
-                    rawDur != null -> containerBeginMs
+                    rawDur != null || rawEnd != null -> containerBeginMs
                     else -> null
                 }
-                resolvedEnd = when {
+                val rawResolvedEnd = when {
                     rawEnd != null -> parOffset + rawEnd
                     rawDur != null && resolvedBegin != null -> resolvedBegin + rawDur
                     else -> containerEndMs
                 }
+                resolvedEnd = clampEnd(rawResolvedEnd, containerEndMs)
+            }
+
+            if (resolvedBegin != null && containerEndMs != null && resolvedBegin >= containerEndMs) {
+                continue
+            }
+            if (resolvedBegin != null && resolvedEnd != null && resolvedEnd < resolvedBegin) {
+                continue
             }
 
             if (local == "div") {
@@ -322,7 +331,7 @@ object TtmlLyricParser {
                     pEl = el,
                     resolvedBeginMs = resolvedBegin,
                     resolvedEndMs = resolvedEnd,
-                    containerOriginMs = if (absoluteTiming && !isSeq) 0L else containerBeginMs,
+                    containerOriginMs = containerBeginMs,
                     absoluteTiming = absoluteTiming,
                     tickRate = tickRate,
                     frameRate = frameRate,
@@ -356,6 +365,19 @@ object TtmlLyricParser {
         return false
     }
 
+    private data class BgElement(
+        val element: Element,
+        val originMs: Long,
+        val endMs: Long?,
+        val hasExplicitTiming: Boolean,
+    )
+
+    private fun clampEnd(endMs: Long?, limitEndMs: Long?): Long? = when {
+        endMs == null -> limitEndMs
+        limitEndMs == null -> endMs
+        else -> minOf(endMs, limitEndMs)
+    }
+
     private fun emitParagraph(
         pEl: Element,
         resolvedBeginMs: Long?,
@@ -372,14 +394,14 @@ object TtmlLyricParser {
         val role = resolveSingerRole(attr(pEl, "agent"), agents)
         val pKey = attr(pEl, "key")
 
-        val lineStartMs = resolvedBeginMs
-            ?: findEarliestSpanBegin(pEl, tickRate, frameRate)?.let { it + containerOriginMs }
-            ?: return
+        // Use the paragraph's own resolved begin or its parent container's origin as the
+        // timing reference so child spans never double-add an implicit begin offset.
+        val pOriginMs = resolvedBeginMs ?: containerOriginMs
         val lineEndMs = resolvedEndMs
 
         var inlineTranslation: String? = null
         var inlineRomaji: String? = null
-        val bgElements = mutableListOf<Triple<Element, Long, Long?>>()
+        val bgElements = mutableListOf<BgElement>()
         val segments = mutableListOf<Segment>()
 
         fun walkMain(
@@ -432,39 +454,57 @@ object TtmlLyricParser {
                                 val rawBgBegin = parseTimeMs(attr(el, "begin"), tickRate, frameRate)
                                 val rawBgEnd = parseTimeMs(attr(el, "end"), tickRate, frameRate)
                                 val rawBgDur = parseTimeMs(attr(el, "dur"), tickRate, frameRate)
-                                val bgBegin = when {
+                                val hasExplicitBgTiming = rawBgBegin != null || rawBgEnd != null || rawBgDur != null
+                                val rawBgStart = when {
                                     isSeq -> seqCursor + (rawBgBegin ?: 0L)
                                     rawBgBegin != null -> parOffset + rawBgBegin
-                                    else -> findEarliestSpanBegin(el, tickRate, frameRate)?.let { it + parOffset } ?: parentBeginMs
+                                    else -> parentBeginMs
                                 }
-                                val bgEnd = when {
+                                val rawBgStop = when {
                                     isSeq && rawBgEnd != null -> seqCursor + rawBgEnd
                                     rawBgEnd != null -> parOffset + rawBgEnd
-                                    rawBgDur != null -> bgBegin + rawBgDur
+                                    rawBgDur != null -> rawBgStart + rawBgDur
                                     else -> parentEndMs
                                 }
-                                if (isSeq) seqCursor = bgEnd ?: bgBegin
-                                bgElements.add(Triple(el, bgBegin, bgEnd))
+                                val clampedBgEnd = clampEnd(rawBgStop, parentEndMs)
+                                if (isSeq) seqCursor = clampedBgEnd ?: rawBgStart
+                                if (parentEndMs != null && rawBgStart >= parentEndMs) continue
+                                if (clampedBgEnd != null && clampedBgEnd < rawBgStart) continue
+                                if (rawBgStart < parentBeginMs && clampedBgEnd != null && clampedBgEnd <= parentBeginMs) continue
+                                val clampedBgStart = maxOf(rawBgStart, parentBeginMs)
+                                bgElements.add(BgElement(el, clampedBgStart, clampedBgEnd, hasExplicitBgTiming))
                             }
                             else -> {
                                 val rawBegin = parseTimeMs(attr(el, "begin"), tickRate, frameRate)
                                 val rawEnd = parseTimeMs(attr(el, "end"), tickRate, frameRate)
                                 val rawDur = parseTimeMs(attr(el, "dur"), tickRate, frameRate)
-                                val hasTiming = rawBegin != null || rawDur != null || (isSeq && rawEnd != null)
+                                val hasTiming = rawBegin != null || rawDur != null || rawEnd != null
 
                                 val spanBegin: Long?
                                 val spanEnd: Long?
                                 if (isSeq && hasTiming) {
-                                    spanBegin = seqCursor + (rawBegin ?: 0L)
-                                    spanEnd = rawEnd?.let { seqCursor + it }
-                                        ?: rawDur?.let { spanBegin + it }
+                                    val rawSpanBegin = seqCursor + (rawBegin ?: 0L)
+                                    val rawSpanEnd = rawEnd?.let { seqCursor + it }
+                                        ?: rawDur?.let { rawSpanBegin + it }
                                         ?: parentEndMs
-                                    seqCursor = spanEnd ?: spanBegin
+                                    val clampedEnd = clampEnd(rawSpanEnd, parentEndMs)
+                                    seqCursor = clampedEnd ?: rawSpanBegin
+                                    if (parentEndMs != null && rawSpanBegin >= parentEndMs) continue
+                                    if (clampedEnd != null && clampedEnd < rawSpanBegin) continue
+                                    if (rawSpanBegin < parentBeginMs && clampedEnd != null && clampedEnd <= parentBeginMs) continue
+                                    spanBegin = maxOf(rawSpanBegin, parentBeginMs)
+                                    spanEnd = clampedEnd
                                 } else if (hasTiming) {
-                                    spanBegin = if (rawBegin != null) parOffset + rawBegin else parentBeginMs
-                                    spanEnd = rawEnd?.let { parOffset + it }
-                                        ?: rawDur?.let { spanBegin + it }
+                                    val rawSpanBegin = if (rawBegin != null) parOffset + rawBegin else parentBeginMs
+                                    val rawSpanEnd = rawEnd?.let { parOffset + it }
+                                        ?: rawDur?.let { rawSpanBegin + it }
                                         ?: parentEndMs
+                                    val clampedEnd = clampEnd(rawSpanEnd, parentEndMs)
+                                    if (parentEndMs != null && rawSpanBegin >= parentEndMs) continue
+                                    if (clampedEnd != null && clampedEnd < rawSpanBegin) continue
+                                    if (rawSpanBegin < parentBeginMs && clampedEnd != null && clampedEnd <= parentBeginMs) continue
+                                    spanBegin = maxOf(rawSpanBegin, parentBeginMs)
+                                    spanEnd = clampedEnd
                                 } else {
                                     spanBegin = null
                                     spanEnd = null
@@ -498,33 +538,40 @@ object TtmlLyricParser {
         }
 
         val pMode = (attr(pEl, "timeContainer") ?: "par").lowercase()
-        walkMain(pEl, lineStartMs, lineEndMs, pMode, depth = 0)
+        walkMain(pEl, pOriginMs, lineEndMs, pMode, depth = 0)
 
-        val (finalText, finalWords) = buildTextAndWords(segments, lineStartMs, lineEndMs)
+        val lineStartMs = resolvedBeginMs
+            ?: segments.filterIsInstance<Segment.Timed>().minOfOrNull { it.absStart }
         val translation = inlineTranslation ?: pKey?.let { translationsByKey[it] }
         val romaji = inlineRomaji ?: pKey?.let { romajiByKey[it] }
 
-        if (finalText.isNotEmpty()) {
-            out.add(
-                LyricLine(
-                    timeMs = lineStartMs,
-                    text = finalText,
-                    translation = translation,
-                    romaji = romaji,
-                    words = finalWords,
-                    singerRole = role,
-                    isBackgroundVocal = false,
+        var emittedMain = false
+        if (lineStartMs != null) {
+            val (finalText, finalWords) = buildTextAndWords(segments, lineStartMs, lineEndMs)
+            if (finalText.isNotEmpty()) {
+                out.add(
+                    LyricLine(
+                        timeMs = lineStartMs,
+                        text = finalText,
+                        translation = translation,
+                        romaji = romaji,
+                        words = finalWords,
+                        singerRole = role,
+                        isBackgroundVocal = false,
+                    )
                 )
-            )
+                emittedMain = true
+            }
         }
 
-        val bgFallbackTrans = if (finalText.isEmpty()) translation else null
-        val bgFallbackRoma = if (finalText.isEmpty()) romaji else null
-        for ((bgEl, bgStart, bgEnd) in bgElements) {
+        val bgFallbackTrans = if (!emittedMain) translation else null
+        val bgFallbackRoma = if (!emittedMain) romaji else null
+        for (bg in bgElements) {
             emitBackgroundVocal(
-                bgEl = bgEl,
-                bgStart = bgStart,
-                bgEnd = bgEnd,
+                bgEl = bg.element,
+                bgOriginMs = bg.originMs,
+                bgEnd = bg.endMs,
+                hasExplicitBgTiming = bg.hasExplicitTiming,
                 role = role,
                 absoluteTiming = absoluteTiming,
                 fallbackTranslation = bgFallbackTrans,
@@ -538,8 +585,9 @@ object TtmlLyricParser {
 
     private fun emitBackgroundVocal(
         bgEl: Element,
-        bgStart: Long,
+        bgOriginMs: Long,
         bgEnd: Long?,
+        hasExplicitBgTiming: Boolean,
         role: SingerRole,
         absoluteTiming: Boolean,
         fallbackTranslation: String?,
@@ -588,21 +636,33 @@ object TtmlLyricParser {
                                 val rawBegin = parseTimeMs(attr(el, "begin"), tickRate, frameRate)
                                 val rawEnd = parseTimeMs(attr(el, "end"), tickRate, frameRate)
                                 val rawDur = parseTimeMs(attr(el, "dur"), tickRate, frameRate)
-                                val hasTiming = rawBegin != null || rawDur != null || (isSeq && rawEnd != null)
+                                val hasTiming = rawBegin != null || rawDur != null || rawEnd != null
 
                                 val spanBegin: Long?
                                 val spanEnd: Long?
                                 if (isSeq && hasTiming) {
-                                    spanBegin = seqCursor + (rawBegin ?: 0L)
-                                    spanEnd = rawEnd?.let { seqCursor + it }
-                                        ?: rawDur?.let { spanBegin + it }
+                                    val rawSpanBegin = seqCursor + (rawBegin ?: 0L)
+                                    val rawSpanEnd = rawEnd?.let { seqCursor + it }
+                                        ?: rawDur?.let { rawSpanBegin + it }
                                         ?: parentEndMs
-                                    seqCursor = spanEnd ?: spanBegin
+                                    val clampedEnd = clampEnd(rawSpanEnd, parentEndMs)
+                                    seqCursor = clampedEnd ?: rawSpanBegin
+                                    if (parentEndMs != null && rawSpanBegin >= parentEndMs) continue
+                                    if (clampedEnd != null && clampedEnd < rawSpanBegin) continue
+                                    if (rawSpanBegin < parentBeginMs && clampedEnd != null && clampedEnd <= parentBeginMs) continue
+                                    spanBegin = maxOf(rawSpanBegin, parentBeginMs)
+                                    spanEnd = clampedEnd
                                 } else if (hasTiming) {
-                                    spanBegin = if (rawBegin != null) parOffset + rawBegin else parentBeginMs
-                                    spanEnd = rawEnd?.let { parOffset + it }
-                                        ?: rawDur?.let { spanBegin + it }
+                                    val rawSpanBegin = if (rawBegin != null) parOffset + rawBegin else parentBeginMs
+                                    val rawSpanEnd = rawEnd?.let { parOffset + it }
+                                        ?: rawDur?.let { rawSpanBegin + it }
                                         ?: parentEndMs
+                                    val clampedEnd = clampEnd(rawSpanEnd, parentEndMs)
+                                    if (parentEndMs != null && rawSpanBegin >= parentEndMs) continue
+                                    if (clampedEnd != null && clampedEnd < rawSpanBegin) continue
+                                    if (rawSpanBegin < parentBeginMs && clampedEnd != null && clampedEnd <= parentBeginMs) continue
+                                    spanBegin = maxOf(rawSpanBegin, parentBeginMs)
+                                    spanEnd = clampedEnd
                                 } else {
                                     spanBegin = null
                                     spanEnd = null
@@ -632,13 +692,19 @@ object TtmlLyricParser {
         }
 
         val bgMode = (attr(bgEl, "timeContainer") ?: "par").lowercase()
-        walkBg(bgEl, bgStart, bgEnd, bgMode, depth = 0)
+        walkBg(bgEl, bgOriginMs, bgEnd, bgMode, depth = 0)
 
-        val (text, bgWords) = buildTextAndWords(segments, bgStart, bgEnd)
+        val actualBgStart = if (hasExplicitBgTiming) {
+            bgOriginMs
+        } else {
+            segments.filterIsInstance<Segment.Timed>().minOfOrNull { it.absStart } ?: bgOriginMs
+        }
+
+        val (text, bgWords) = buildTextAndWords(segments, actualBgStart, bgEnd)
         if (text.isNotEmpty()) {
             out.add(
                 LyricLine(
-                    timeMs = bgStart,
+                    timeMs = actualBgStart,
                     text = text,
                     translation = bgTrans ?: fallbackTranslation,
                     romaji = bgRoma ?: fallbackRomaji,
@@ -710,12 +776,20 @@ object TtmlLyricParser {
                     if (isFirst) txt = txt.trimStart()
                     if (isLast) txt = txt.trimEnd()
                     if (txt.isEmpty()) continue
+                    val clampedStart = maxOf(seg.absStart, lineStartMs)
+                    if (lineEndMs != null && clampedStart >= lineEndMs) continue
                     val nextTimedStart = nextTimedStartAfter(compacted, idx)
-                    val absEnd = seg.absEnd ?: nextTimedStart ?: lineEndMs ?: (seg.absStart + 250L)
-                    val relStart = (seg.absStart - lineStartMs).coerceAtLeast(0L)
-                    val dur = (absEnd - seg.absStart).coerceAtLeast(30L)
+                    val rawAbsEnd = seg.absEnd ?: nextTimedStart ?: lineEndMs ?: (clampedStart + 250L)
+                    val absEnd = clampEnd(rawAbsEnd, lineEndMs) ?: rawAbsEnd
+                    val relStart = clampedStart - lineStartMs
+                    val dur = if (lineEndMs != null) {
+                        val maxDur = (lineEndMs - clampedStart).coerceAtLeast(0L)
+                        (absEnd - clampedStart).coerceAtLeast(minOf(30L, maxDur)).coerceAtMost(maxDur)
+                    } else {
+                        (absEnd - clampedStart).coerceAtLeast(30L)
+                    }
                     words.add(LyricWord(text = txt, startTime = relStart, duration = dur))
-                    cursorAbsMs = maxOf(cursorAbsMs, seg.absStart + dur)
+                    cursorAbsMs = maxOf(cursorAbsMs, clampedStart + dur)
                 }
                 is Segment.Untimed -> {
                     var txt = seg.text
@@ -723,12 +797,18 @@ object TtmlLyricParser {
                     if (isLast) txt = txt.trimEnd()
                     if (txt.isEmpty()) continue
                     val nextTimedStart = nextTimedStartAfter(compacted, idx)
-                    val absStart = cursorAbsMs
-                    val absEnd = nextTimedStart ?: lineEndMs ?: (absStart + 250L)
+                    val absStart = if (lineEndMs != null) minOf(cursorAbsMs, lineEndMs) else cursorAbsMs
+                    val rawAbsEnd = nextTimedStart ?: lineEndMs ?: (absStart + 250L)
+                    val absEnd = clampEnd(rawAbsEnd, lineEndMs) ?: rawAbsEnd
                     val relStart = (absStart - lineStartMs).coerceAtLeast(0L)
-                    val dur = (absEnd - absStart).coerceAtLeast(30L)
+                    val dur = if (lineEndMs != null) {
+                        val maxDur = (lineEndMs - absStart).coerceAtLeast(0L)
+                        (absEnd - absStart).coerceAtLeast(minOf(30L, maxDur)).coerceAtMost(maxDur)
+                    } else {
+                        (absEnd - absStart).coerceAtLeast(30L)
+                    }
                     words.add(LyricWord(text = txt, startTime = relStart, duration = dur))
-                    cursorAbsMs = maxOf(cursorAbsMs, absEnd)
+                    cursorAbsMs = maxOf(cursorAbsMs, absStart + dur)
                 }
                 Segment.Space -> Unit
             }
@@ -750,16 +830,6 @@ object TtmlLyricParser {
             if (s is Segment.Timed) return s.absStart
         }
         return null
-    }
-
-    private fun findEarliestSpanBegin(root: Element, tickRate: Long, frameRate: Double): Long? {
-        var min: Long? = null
-        for (span in findAllDescendants(root, "span")) {
-            if (attr(span, "role")?.lowercase() in setOf("x-translation", "x-roman", "x-romaji")) continue
-            val t = parseTimeMs(attr(span, "begin"), tickRate, frameRate)
-            if (t != null && (min == null || t < min)) min = t
-        }
-        return min
     }
 
     private fun resolveSingerRole(agentId: String?, agents: Map<String, AgentInfo>): SingerRole {
