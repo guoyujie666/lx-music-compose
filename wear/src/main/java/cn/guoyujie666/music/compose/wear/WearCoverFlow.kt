@@ -1,6 +1,11 @@
 package cn.guoyujie666.music.compose.wear
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,7 +38,10 @@ import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -230,6 +238,7 @@ private fun WearCoverGallery(
             verticalAlignment = Alignment.CenterVertically,
         ) { index ->
             val cover = queue[index]
+            val centered = index == selected
             val label = stringResource(R.string.cover_flow_open, cover.title)
             // Offset is sampled in the GPU layer, not by decomposing the whole playlist every frame.
             val reference = artworkLookup.reference(songs.getOrNull(index), cover.coverRef())
@@ -253,7 +262,7 @@ private fun WearCoverGallery(
                         alpha = 1f - .29f * distance
                     }
                     .onGloballyPositioned { bounds[0] = it.boundsInRoot() }
-                    .testTag("wear-flow-card-$index").semantics { contentDescription = label }
+                    .testTag("wear-flow-card-$index").semantics { contentDescription = label; this.selected = centered }
                     .clickable(enabled = accepting && canOpen, role = Role.Button) {
                         if (index != pager.settledPage || pager.isScrollInProgress) moveTo(index)
                         else if (latestQueue.getOrNull(index) == cover) {
@@ -266,35 +275,72 @@ private fun WearCoverGallery(
                     },
             )
         }
+        // Each line is keyed by what it displays, not by the selected row
+        // identity. Two consecutive tracks by one artist leave the artist
+        // absolutely still. Selection and the playing marker stay tied to the
+        // pager's actual occurrence, including duplicate IDs/titles.
+        val animateCaption = accepting && !wearCoverReduceMotion()
         Column(Modifier.align(Alignment.TopCenter).offset(y = top + coverSize + 3.dp).fillMaxWidth(.73f),
             horizontalAlignment = Alignment.CenterHorizontally) {
             val current = selected == currentIndex
             val status = stringResource(if (isPlaying) R.string.track_status_playing else R.string.track_status_paused)
             Row(
-                modifier = Modifier.fillMaxWidth().testTag("wear-flow-title").semantics(mergeDescendants = true) {
-                    if (current) stateDescription = status
-                },
+                modifier = Modifier.fillMaxWidth().testTag("wear-flow-title")
+                    .semantics(mergeDescendants = true) { if (current) stateDescription = status },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
-                if (current) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp).testTag("wear-flow-play-marker"),
-                    )
-                    Spacer(Modifier.width(3.dp))
+                // Reserve the marker's tiny slot even when hidden so marker
+                // state changes never shift an unchanged title's position.
+                Box(Modifier.width(17.dp), contentAlignment = Alignment.CenterStart) {
+                    if (current) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp).testTag("wear-flow-play-marker"),
+                        )
+                    }
                 }
-                Text(track.title, modifier = Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.titleSmall, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
+                CoverFlowCaptionLine(track.title, animateCaption, "title", Modifier.weight(1f)) { text, modifier ->
+                    Text(text, modifier = modifier, style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.width(17.dp))
             }
-            Text(track.artist, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
+            CoverFlowCaptionLine(track.artist, animateCaption, "artist", Modifier.fillMaxWidth()) { text, modifier ->
+                Text(text, modifier = modifier, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         Box(Modifier.align(Alignment.BottomCenter)) {
             FlowDetailsButton(accepting, onBrowse)
         }
+    }
+}
+
+
+/** Each line changes independently, using the same fade/scale language as
+ * PlayingTrackInfo, with a shorter transition for fast crown scrolling. */
+@Composable
+private fun CoverFlowCaptionLine(
+    value: String, animate: Boolean, line: String, modifier: Modifier,
+    text: @Composable (String, Modifier) -> Unit,
+) {
+    Box(modifier.testTag("wear-flow-caption-$line"), contentAlignment = Alignment.Center) {
+        if (animate) {
+            AnimatedContent(
+                targetState = value,
+                transitionSpec = {
+                    (fadeIn(tween(125, delayMillis = 45)) +
+                        scaleIn(tween(170), initialScale = .94f)) togetherWith fadeOut(tween(95))
+                },
+                contentAlignment = Alignment.Center,
+                label = "coverFlow-$line",
+            ) { shown ->
+                val semantic = if (shown == value) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() }
+                text(shown, semantic)
+            }
+        } else text(value, Modifier)
     }
 }

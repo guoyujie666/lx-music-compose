@@ -86,10 +86,23 @@ internal fun WearScreenLayout(type: WearScreenType, isWatch: Boolean, content: @
 
 @Composable
 internal fun WearDialog(visible: Boolean, onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
+    val shape = if (LocalConfiguration.current.isScreenRound) WearScreenType.Round else WearScreenType.Square
     val flatLists = LocalReduceMotion.current
-    CompositionLocalProvider(LocalReduceMotion provides (LocalSystemReduceMotion.current ?: flatLists)) {
+    val systemReduceMotion = LocalSystemReduceMotion.current ?: flatLists
+    CompositionLocalProvider(LocalReduceMotion provides systemReduceMotion) {
         Dialog(visible = visible, onDismissRequest = onDismissRequest) {
-            CompositionLocalProvider(LocalReduceMotion provides flatLists) {
+            // Compose creates a separate Android window and installs its own
+            // LocalConfiguration. Keep that window's dimensions, density,
+            // locale and IME configuration, but restore the chosen screen shape.
+            val windowConfiguration = LocalConfiguration.current
+            val dialogConfiguration = remember(windowConfiguration, shape) {
+                windowConfiguration.forScreenType(shape)
+            }
+            CompositionLocalProvider(
+                LocalConfiguration provides dialogConfiguration,
+                LocalSystemReduceMotion provides systemReduceMotion,
+                LocalReduceMotion provides flatLists,
+            ) {
                 WearPageBackground(content)
             }
         }

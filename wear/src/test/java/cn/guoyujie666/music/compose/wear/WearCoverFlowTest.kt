@@ -10,6 +10,9 @@ import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.toArgb
+import androidx.wear.compose.foundation.LocalReduceMotion
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -57,7 +60,7 @@ class WearCoverFlowTest {
     private var cancellations = 0
     private var retries = 0
 
-    private fun content(openLists: Boolean = true) {
+    private fun content(openLists: Boolean = true, reduceMotion: Boolean = false) {
         tile.value = if (openLists) LxWearTileService.TARGET_PLAYLISTS else null
         val art = List(5) { i ->
             Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
@@ -66,7 +69,7 @@ class WearCoverFlowTest {
             }.asImageBitmap()
         }
         ui.setContent {
-            CompositionLocalProvider(LocalWearArtworkOverride provides { key ->
+            CompositionLocalProvider(LocalReduceMotion provides reduceMotion, LocalWearArtworkOverride provides { key ->
                 key?.removePrefix("art:")?.toIntOrNull()?.let(art::getOrNull)
             }) {
                 WearMusicApp(
@@ -124,6 +127,95 @@ class WearCoverFlowTest {
         gallery.assertDoesNotExist()
         ui.onNodeWithContentDescription("More options").assertIsDisplayed()
         ui.runOnIdle { assertEquals(listOf(songs to chosen), submitted); assertTrue(actions.isEmpty()) }
+    }
+
+    @Test fun centeredCaptionAnimatesWhilePausedAndRapidReverseDoesNotChangeSong() =
+        checkCaptionTransition(reduceMotion = false)
+
+    @Test fun reducedMotionShowsCenteredCaptionWithoutTextTransition() =
+        checkCaptionTransition(reduceMotion = true)
+
+    private fun checkCaptionTransition(reduceMotion: Boolean) {
+        val rows = songs.mapIndexed { i, song ->
+            when (i) {
+                1 -> song.copy(singer = songs[0].singer)
+                3 -> song.copy(name = songs[2].name)
+                else -> song
+            }
+        }
+        library.value = library.value.copy(songsByListId = mapOf(ListIds.LOVE to rows))
+        content(reduceMotion = reduceMotion); choose()
+        val caption = ui.onNodeWithTag("wear-flow-title")
+        fun pixels(line: String): List<Int> {
+            val image = ui.onNodeWithTag("wear-flow-caption-$line", useUnmergedTree = true).captureToImage().toPixelMap()
+            return buildList {
+                for (y in 0 until image.height) for (x in 0 until image.width) add(image[x, y].toArgb())
+            }
+        }
+        val artist = pixels("artist")
+        caption.assertTextContains("List song 0")
+        ui.mainClock.autoAdvance = false
+        ui.onNodeWithTag("wear-flow-card-1").performClick()
+        var first: List<Int>? = null
+        repeat(45) {
+            ui.mainClock.advanceTimeByFrame()
+            if (first == null && ui.onAllNodes(hasTestTag("wear-flow-title") and hasText("List song 1"))
+                    .fetchSemanticsNodes().size == 1) {
+                first = pixels("title")
+            }
+            assertEquals("same artist caption must remain visually unchanged", artist, pixels("artist"))
+        }
+        caption.assertTextContains("List song 1")
+        val settled = pixels("title")
+        assertNotNull("caption never reached the selected song", first)
+        assertEquals("caption transition during accessibility reduce motion=$reduceMotion",
+            reduceMotion, settled == first)
+        // Next song has a different artist; sample both independently.
+        ui.onNodeWithTag("wear-flow-card-2").performClick()
+        var firstArtist: List<Int>? = null
+        var firstTitle: List<Int>? = null
+        repeat(45) {
+            ui.mainClock.advanceTimeByFrame()
+            if (firstArtist == null && ui.onAllNodes(hasTestTag("wear-flow-title") and hasText("List song 2"))
+                    .fetchSemanticsNodes().size == 1) {
+                firstArtist = pixels("artist")
+                firstTitle = pixels("title")
+            }
+        }
+        assertNotNull(firstArtist)
+        assertEquals(reduceMotion, firstArtist == pixels("artist"))
+        assertEquals(reduceMotion, firstTitle == pixels("title"))
+        // Reverse the direction twice before animations finish. The caption
+        // must settle on the real centered row, not on outdated title/artist.
+        ui.onNodeWithTag("wear-flow-card-1").performClick()
+        ui.mainClock.advanceTimeBy(64)
+        ui.onNodeWithTag("wear-flow-card-2").performClick()
+        ui.mainClock.advanceTimeBy(64)
+        ui.mainClock.autoAdvance = true
+        ui.waitForIdle()
+        val centered = rows.indices.single {
+            ui.onAllNodes(hasTestTag("wear-flow-card-$it") and isSelected()).fetchSemanticsNodes().size == 1
+        }
+        caption.assertTextContains(rows[centered].name)
+        ui.onNodeWithText(rows[centered].singer).assertIsDisplayed()
+        // An interrupted pager may choose either adjacent snap target; the
+        // caption must agree with that target. Move to row 2 only if needed.
+        if (centered != 2) {
+            ui.onNodeWithTag("wear-flow-card-2").performClick()
+            ui.waitForIdle()
+        }
+        caption.assertTextContains("List song 2")
+        val title = pixels("title")
+        ui.mainClock.autoAdvance = false
+        ui.onNodeWithTag("wear-flow-card-3").performClick()
+        repeat(45) {
+            ui.mainClock.advanceTimeByFrame()
+            assertEquals("same title must remain visually unchanged", title, pixels("title"))
+        }
+        ui.mainClock.autoAdvance = true
+        ui.onNodeWithText("Artist 3").assertIsDisplayed()
+        caption.assertTextContains("List song 2")
+        ui.runOnIdle { assertTrue(submitted.isEmpty()); assertTrue(actions.isEmpty()) }
     }
 
     @Test fun downSwipeCancelsOrReturnsToSamePlaylistRow_withoutChangingPlayback() {
