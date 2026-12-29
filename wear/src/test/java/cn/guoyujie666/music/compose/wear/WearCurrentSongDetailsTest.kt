@@ -163,6 +163,15 @@ class WearCurrentSongDetailsTest {
         node.fetchSemanticsNode().layoutInfo.coordinates.positionInRoot().y
 
     @Test fun lowerRowAndItsRealPageIndicatorTravelTogetherAndCancelSnapsWithoutResidualOffset() {
+        assertRowAndIndicatorTravelTogether()
+    }
+
+    @Config(sdk = [35], qualifiers = "en-rUS-w200dp-h240dp-notround-xhdpi")
+    @Test fun rectangularPlayerIndicatorTravelsWithTheRowAndSnapsBack() {
+        assertRowAndIndicatorTravelTogether()
+    }
+
+    private fun assertRowAndIndicatorTravelTogether() {
         mount()
         val indicator = ui.onNodeWithTag("wear-horizontal-indicator", useUnmergedTree = true)
         val y = rootY(player)
@@ -253,6 +262,18 @@ class WearCurrentSongDetailsTest {
             }
             assertTrue("$form missing opaque track", count(Color.Magenta) > 3)
             assertTrue("$form missing thumb", count(Color.Cyan) > 3)
+            if (form == WearScreenType.Square) {
+                // At 227dp wide the library uses a 6dp stroke, inset 2dp from
+                // the end edge. Unlike the old overlapping lines, there is an
+                // actual open interval between the bright thumb and the track.
+                val x = image.width - (5 * ui.density.density).toInt()
+                val ys = image.height / 5 until image.height * 4 / 5
+                val thumb = ys.filter { image[x, it].toArgb() == Color.Cyan.toArgb() }
+                val track = ys.filter { image[x, it].toArgb() == Color.Magenta.toArgb() }
+                assertTrue("expressive thumb and track must share the right-edge axis", thumb.isNotEmpty() && track.isNotEmpty())
+                val closest = thumb.minOf { a -> track.minOf { b -> kotlin.math.abs(a - b) } }
+                assertTrue("expected a gap, not an overlapping M2-style thumb", closest > 2)
+            }
             list.performTouchInput { up() }
         }
     }

@@ -1,14 +1,12 @@
 package cn.guoyujie666.music.compose.wear
 
 import android.content.res.Configuration
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -20,14 +18,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.wear.compose.material3.ScrollIndicatorColors
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.GestureInclusion
 import androidx.wear.compose.foundation.LocalReduceMotion
@@ -40,12 +35,9 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.Dialog
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.EdgeButtonSize
-import androidx.wear.compose.material3.HorizontalPageIndicator
 import androidx.wear.compose.material3.HorizontalPagerScaffold
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.PageIndicatorDefaults
 import androidx.wear.compose.material3.RevealState
-import androidx.wear.compose.material3.ScrollIndicator
 import androidx.wear.compose.material3.ScrollIndicatorDefaults
 import androidx.wear.compose.material3.SwipeToReveal
 import androidx.wear.compose.material3.SwipeToRevealScope
@@ -56,6 +48,8 @@ import androidx.wear.compose.material3.TimeTextDefaults
 import androidx.wear.compose.material3.timeTextCurvedText
 import androidx.wear.compose.material3.timeTextSeparator
 import cn.guoyujie666.music.compose.wear.settings.WearScreenType
+import io.github.guoyujie666.wearsquare.AdaptiveHorizontalPageIndicator
+import io.github.guoyujie666.wearsquare.ExpressiveScrollIndicator
 
 internal val LocalWatchWindow = staticCompositionLocalOf { true }
 private val LocalSystemReduceMotion = staticCompositionLocalOf<Boolean?> { null }
@@ -193,7 +187,9 @@ internal fun WearHorizontalPager(
     HorizontalPagerScaffold(
         pagerState = state,
         pageIndicator = {
-            if (round) HorizontalPageIndicator(state, Modifier.testTag("wear-horizontal-indicator")) else FlatPageIndicator(state)
+            if (round || state.pageCount > 1) {
+                AdaptiveHorizontalPageIndicator(state, Modifier.testTag("wear-horizontal-indicator"))
+            }
         },
     ) {
         HorizontalPager(state = state, gestureInclusion = gestureInclusion, userScrollEnabled = userScrollEnabled) { page ->
@@ -207,27 +203,6 @@ internal fun WearHorizontalPager(
     }
 }
 
-@Composable
-private fun FlatPageIndicator(state: PagerState) {
-    val count = state.pageCount
-    if (count < 2) return
-    val visible = count.coerceAtMost(6)
-    val selected = PageIndicatorDefaults.selectedColor
-    val unselected = PageIndicatorDefaults.unselectedColor
-    Canvas(
-        Modifier.testTag("wear-horizontal-indicator").padding(bottom = 3.dp)
-            .background(PageIndicatorDefaults.backgroundColor, RoundedCornerShape(50))
-            .size(width = (visible * 7 + 2).dp, height = 8.dp),
-    ) {
-        val progress = (state.currentPage + state.currentPageOffsetFraction).coerceIn(0f, count - 1f)
-        val start = (progress - (visible - 1) / 2f).coerceIn(0f, (count - visible).toFloat())
-        val step = if (layoutDirection == LayoutDirection.Rtl) -7.dp.toPx() else 7.dp.toPx()
-        fun position(index: Float) = Offset(center.x + (index - (visible - 1) / 2f) * step, center.y)
-        repeat(visible) { drawCircle(unselected, 2.dp.toPx(), position(it.toFloat())) }
-        drawCircle(selected, 2.dp.toPx(), position(progress - start))
-    }
-}
-
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun CaptureAwareScrollIndicator(
@@ -236,36 +211,7 @@ internal fun CaptureAwareScrollIndicator(
     modifier: Modifier = Modifier,
 ) {
     if (LocalScrollCaptureInProgress.current) return
-    if (LocalConfiguration.current.isScreenRound) {
-        ScrollIndicator(state = state, modifier = modifier, colors = colors)
-    } else {
-        FlatScrollIndicator(state, colors, modifier)
-    }
-}
-
-@Composable
-private fun FlatScrollIndicator(state: TransformingLazyColumnState, colors: ScrollIndicatorColors, modifier: Modifier) {
-    Canvas(modifier.padding(end = 3.dp).size(width = 3.dp, height = 50.dp)) {
-        if (!state.canScrollBackward && !state.canScrollForward) return@Canvas
-        val layout = state.layoutInfo
-        val first = layout.visibleItems.firstOrNull() ?: return@Canvas
-        val last = layout.visibleItems.last()
-        // Include content padding so the thumb reaches both ends even on the centered lyrics list.
-        val top = if (first.index == 0) layout.beforeContentPadding else 0
-        val bottom = if (last.index == layout.totalItemsCount - 1) layout.afterContentPadding else 0
-        val start = first.index + ((top - first.offset).toFloat() /
-            (first.transformedHeight + top).coerceAtLeast(1)).coerceIn(0f, 1f)
-        val end = last.index + ((layout.viewportSize.height - last.offset).toFloat() /
-            (last.transformedHeight + bottom).coerceAtLeast(1)).coerceIn(0f, 1f)
-        val visible = end - start
-        val progress = (start / (layout.totalItemsCount - visible).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
-        val track = size.height - size.width
-        val thumb = track * (visible / layout.totalItemsCount).coerceIn(0.15f, 0.8f)
-        val origin = Offset(center.x, size.width / 2)
-        val offset = origin + Offset(0f, progress * (track - thumb))
-        drawLine(colors.trackColor, origin, origin + Offset(0f, track), size.width, StrokeCap.Round)
-        drawLine(colors.indicatorColor, offset, offset + Offset(0f, thumb), size.width, StrokeCap.Round)
-    }
+    ExpressiveScrollIndicator(state = state, modifier = modifier, colors = colors)
 }
 
 @Composable
