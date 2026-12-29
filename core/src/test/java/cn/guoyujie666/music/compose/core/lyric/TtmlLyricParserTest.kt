@@ -156,7 +156,7 @@ class TtmlLyricParserTest {
     fun preservesMixedUntimedTextAlongsideTimedSpansInTtml() {
         val ttml = """
             <?xml version="1.0" encoding="UTF-8"?>
-            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word">
               <body>
                 <div>
                   <p begin="00:01.000" end="00:06.000">
