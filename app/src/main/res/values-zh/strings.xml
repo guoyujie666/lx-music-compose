@@ -12,4 +12,6 @@
     <string name="media_mode_repeat_all">列表循环</string>
     <string name="media_playlist_channel">歌单选择</string>
     <string name="media_playlist_prompt">点击选择要添加这首歌的歌单。</string>
+    <string name="media_playlist_notification_permission">允许歌单选择通知</string>
+    <string name="media_playlist_notification_permission_desc">从系统媒体控件添加到歌单时，显示可点击的选择提示。</string>
 </resources>

@@ -115,12 +115,12 @@ class PhoneMediaSessionActionsTest {
                 shadowOf(Looper.getMainLooper()).idle()
                 assertEquals(expected, modes.value)
                 val expectedButton = phoneMediaButtonPreferences(context, expected, true).last()
-                assertEquals(expectedButton.icon, button(SESSION_CYCLE_PLAY_MODE).icon)
+                assertEquals(expectedButton.iconResId, button(SESSION_CYCLE_PLAY_MODE).iconResId)
                 assertEquals(expectedButton.displayName, button(SESSION_CYCLE_PLAY_MODE).displayName)
             }
             modes.value = MusicToggleModes.SINGLE_LOOP
             shadowOf(Looper.getMainLooper()).idle()
-            assertEquals(CommandButton.ICON_REPEAT_ONE, button(SESSION_CYCLE_PLAY_MODE).icon)
+            assertEquals(R.drawable.ic_media_order_repeat_one, button(SESSION_CYCLE_PLAY_MODE).iconResId)
 
             // Controller extras must not select a foreign track. Capture the
             // actual active logical song before the next stream is selected.
@@ -206,12 +206,112 @@ class PhoneMediaSessionActionsTest {
         }
     }
 
+    @Test fun eachModePublishesDistinctEnabledCustomVectorThroughMedia3LegacyProjection() {
+        val player = mockk<PlayerController>(relaxed = true)
+        val callback = PhoneMediaSessionCallback(player, { first }, { SessionResult(SessionResult.RESULT_SUCCESS) })
+        val stub = StubPlayer()
+        val session = MediaLibrarySession.Builder(context, stub, callback)
+            .setId(UUID.randomUUID().toString())
+            .setMediaButtonPreferences(phoneMediaButtonPreferences(context, MusicToggleModes.LIST_LOOP, true))
+            .build()
+        var notificationController: MediaController? = null
+        try {
+            // The actual MediaNotificationManager controller uses this exact
+            // connection hint. The real connection projects callback-granted
+            // custom commands into the platform session, as the service does.
+            notificationController = await(MediaController.Builder(context, session.token)
+                .setConnectionHints(Bundle().apply { putBoolean("androidx.media3.session.MediaNotificationManager", true) })
+                .buildAsync())
+            shadowOf(Looper.getMainLooper()).idle()
+            // Robolectric ShadowMediaController.getPlaybackState only returns its
+            // local test-set field, not the MediaSession token's real binder state.
+            // Exercise the actual Media3 1.11.1 legacy projection immediately
+            // before it publishes to the Android session instead; do not inject
+            // synthetic icons/state into that shadow.
+            val impl = MediaSession::class.java.getDeclaredField("impl").apply {
+                isAccessible = true
+            }.get(session)
+            val implClass = Class.forName("androidx.media3.session.MediaSessionImpl")
+            val legacy = implClass.getDeclaredField("sessionLegacyStub").apply {
+                isAccessible = true
+            }.get(impl)
+            val wrapper = implClass.getDeclaredMethod("getPlayerWrapper").apply {
+                isAccessible = true
+            }.invoke(impl)
+            val project = legacy.javaClass.getDeclaredMethod(
+                "createPlaybackStateCompat", wrapper.javaClass,
+            ).apply { isAccessible = true }
+            val resources = mutableListOf<Int>()
+            for (mode in MusicToggleModes.all) {
+                val buttons = phoneMediaButtonPreferences(context, mode, true)
+                val button = buttons.last()
+                assertTrue(button.isEnabled)
+                assertEquals(CommandButton.ICON_UNDEFINED, button.icon)
+                assertNotEquals(0, button.iconResId)
+                assertNotNull(context.getDrawable(button.iconResId))
+                session.setMediaButtonPreferences(buttons)
+                shadowOf(Looper.getMainLooper()).idle()
+                val projected = project.invoke(legacy, wrapper) as androidx.media3.session.legacy.PlaybackStateCompat
+                val native = projected.playbackState
+                val custom = native.customActions.firstOrNull { it.action == SESSION_CYCLE_PLAY_MODE }
+                assertNotNull("Media3 legacy projected custom action for $mode", custom)
+                assertEquals(button.iconResId, custom!!.icon)
+                assertEquals(button.displayName, custom.name)
+                resources += custom.icon
+            }
+            assertEquals(MusicToggleModes.all.size, resources.toSet().size)
+            assertEquals(R.drawable.list_arrow_24, resources[MusicToggleModes.all.indexOf(MusicToggleModes.LIST)])
+        } finally {
+            notificationController?.release()
+            session.release()
+            stub.release()
+        }
+    }
+
+    @Test fun trustedSystemControllerCommandUsesPickerPromptAndUntrustedImpersonatorIsRejected() {
+        val player = mockk<PlayerController>(relaxed = true)
+        val callback = PhoneMediaSessionCallback(player, { first }) {
+            MediaPlaylistPickerAction.requestUserSelection(context, it)
+        }
+        val stub = StubPlayer()
+        val session = MediaLibrarySession.Builder(context, stub, callback)
+            .setId(UUID.randomUUID().toString()).build()
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        val manager = application.getSystemService(NotificationManager::class.java)
+        shadowOf(application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        try {
+            val systemUi = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+                "com.android.systemui", 812, 1000, 0, 0, true, Bundle.EMPTY, true,
+            )
+            val impostor = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+                "com.android.systemui", 812, 12345, 0, 0, false, Bundle.EMPTY, false,
+            )
+            val command = SessionCommand(SESSION_ADD_TO_PLAYLIST, Bundle.EMPTY)
+            assertTrue(callback.onConnect(session, systemUi).availableSessionCommands.contains(command))
+            assertEquals(SessionResult.RESULT_ERROR_PERMISSION_DENIED,
+                callback.onCustomCommand(session, impostor, command, Bundle.EMPTY).get().resultCode)
+            assertEquals(SessionResult.RESULT_SUCCESS,
+                callback.onCustomCommand(session, systemUi, command, Bundle.EMPTY).get().resultCode)
+            val posted = requireNotNull(shadowOf(manager).getNotification(MediaPlaylistPickerAction.PICKER_NOTIFICATION_ID))
+            assertEquals(first, MediaPlaylistPickerAction.readSnapshot(shadowOf(posted.contentIntent).savedIntent))
+        } finally {
+            manager.cancel(MediaPlaylistPickerAction.PICKER_NOTIFICATION_ID)
+            MediaPlaylistPickerAction.takeDeferredPicker()
+            session.release()
+            stub.release()
+        }
+    }
+
     @Test fun customCommandFallbackIsASeparateUserTappableNotificationAndHonorsPermission() {
         val application = ApplicationProvider.getApplicationContext<Application>()
         val manager = application.getSystemService(NotificationManager::class.java)
         shadowOf(application).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         assertEquals(SessionResult.RESULT_ERROR_PERMISSION_DENIED, MediaPlaylistPickerAction.requestUserSelection(context, first).resultCode)
         assertNull(shadowOf(manager).getNotification(MediaPlaylistPickerAction.PICKER_NOTIFICATION_ID))
+        // The exact requested track survives notification denial; opening the
+        // normal app can consume it once, even if playback has since changed.
+        assertEquals(first, MediaPlaylistPickerAction.readSnapshot(MediaPlaylistPickerAction.takeDeferredPicker()))
+        assertNull(MediaPlaylistPickerAction.takeDeferredPicker())
 
         shadowOf(application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val result = MediaPlaylistPickerAction.requestUserSelection(context, first)
@@ -224,6 +324,10 @@ class PhoneMediaSessionActionsTest {
         assertTrue(shadowOf(pending).isActivity)
         assertTrue(pending.isImmutable)
         assertEquals(first, MediaPlaylistPickerAction.readSnapshot(shadowOf(pending).savedIntent))
+        assertEquals(android.app.Notification.VISIBILITY_PUBLIC, notification.visibility)
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, manager.getNotificationChannel(MediaPlaylistPickerAction.PICKER_CHANNEL_ID).importance)
+        MediaPlaylistPickerAction.clearDeferredPicker(shadowOf(pending).savedIntent)
+        assertNull(MediaPlaylistPickerAction.takeDeferredPicker())
         manager.cancel(MediaPlaylistPickerAction.PICKER_NOTIFICATION_ID)
     }
 }

@@ -2,6 +2,7 @@
 
 package cn.guoyujie666.music.compose.ui.home.tabs
 
+import android.os.Build
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -65,6 +66,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import cn.guoyujie666.music.compose.core.player.MediaPlaylistPickerAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -219,6 +222,18 @@ private fun PlayerSettings(viewModel: SettingsViewModel, playerViewModel: Player
             delay(1_500L)
         }
     }
+    val context = LocalContext.current
+    var notificationsEnabled by remember(context) {
+        mutableStateOf(MediaPlaylistPickerAction.canPostPickerNotification(context))
+    }
+    // Permission is requested only on an explicit setting tap. Returning from
+    // system settings updates the row without any unsolicited permission prompt.
+    LifecycleResumeEffect(context) {
+        notificationsEnabled = MediaPlaylistPickerAction.canPostPickerNotification(context)
+        onPauseOrDispose { }
+    }
+    val notificationPermissionTitle = stringResource(R.string.media_playlist_notification_permission)
+    val notificationPermissionDescription = stringResource(R.string.media_playlist_notification_permission_desc)
     val audioOffloadTitle = t("setting_audio_offload")
     val audioOffloadDescription = t("setting_audio_offload_desc")
     SettingsGroup("播放") {
@@ -237,6 +252,23 @@ private fun PlayerSettings(viewModel: SettingsViewModel, playerViewModel: Player
         toggle(audioOffloadTitle, audioOffloadDescription, settings.isEnableAudioOffload) { viewModel.update { copy(isEnableAudioOffload = it) } }
         toggle("歌词翻译", checked = settings.isShowLyricTranslation) { viewModel.update { copy(isShowLyricTranslation = it) } }
         toggle("通知栏显示封面", checked = settings.isShowNotificationImage) { viewModel.update { copy(isShowNotificationImage = it) } }
+        if (!notificationsEnabled) {
+            action(notificationPermissionTitle, notificationPermissionDescription) {
+                val manager = context.getSystemService(android.app.NotificationManager::class.java)
+                val appEnabled = androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+                val channelBlocked = Build.VERSION.SDK_INT >= 26 && appEnabled &&
+                    manager.getNotificationChannel(MediaPlaylistPickerAction.PICKER_CHANNEL_ID)?.importance == android.app.NotificationManager.IMPORTANCE_NONE
+                val intent = when {
+                    channelBlocked -> Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, MediaPlaylistPickerAction.PICKER_CHANNEL_ID)
+                    Build.VERSION.SDK_INT >= 26 -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                }
+                context.startActivity(intent)
+            }
+        }
         toggle("自动清空已播放列表", checked = settings.isAutoCleanPlayedList) { viewModel.update { copy(isAutoCleanPlayedList = it) } }
         toggle("蓝牙歌词", "蓝牙设备上显示当前歌词", settings.isShowBluetoothLyric) { viewModel.update { copy(isShowBluetoothLyric = it) } }
     }

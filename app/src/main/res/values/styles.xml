@@ -8,8 +8,10 @@
         <item name="android:windowIsTranslucent">false</item>
     </style>
     <style name="Theme.LxMusic.PlaylistPicker" parent="Theme.LxMusic">
-        <item name="android:windowIsTranslucent">true</item>
+        <!-- System entry can authenticate on the lockscreen. Never show
+             another Activity behind a translucent picker window. -->
+        <item name="android:windowIsTranslucent">false</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowBackground">@color/launch_surface</item>
     </style>
 </resources>

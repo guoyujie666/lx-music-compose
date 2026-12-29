@@ -33,11 +33,11 @@ internal fun phoneMediaButtonPreferences(
     playlistAvailable: Boolean,
 ): List<CommandButton> {
     val (modeIcon, modeLabel) = when (mode) {
-        MusicToggleModes.RANDOM -> CommandButton.ICON_SHUFFLE_ON to R.string.media_mode_shuffle
-        MusicToggleModes.LIST -> CommandButton.ICON_REPEAT_OFF to R.string.media_mode_sequential
-        MusicToggleModes.SINGLE_LOOP -> CommandButton.ICON_REPEAT_ONE to R.string.media_mode_repeat_one
-        MusicToggleModes.NONE -> CommandButton.ICON_BLOCK to R.string.media_mode_no_switch
-        else -> CommandButton.ICON_REPEAT_ALL to R.string.media_mode_repeat_all
+        MusicToggleModes.RANDOM -> R.drawable.ic_media_order_shuffle to R.string.media_mode_shuffle
+        MusicToggleModes.LIST -> R.drawable.list_arrow_24 to R.string.media_mode_sequential
+        MusicToggleModes.SINGLE_LOOP -> R.drawable.ic_media_order_repeat_one to R.string.media_mode_repeat_one
+        MusicToggleModes.NONE -> R.drawable.ic_media_order_no_switch to R.string.media_mode_no_switch
+        else -> R.drawable.ic_media_order_repeat_all to R.string.media_mode_repeat_all
     }
     return listOf(
         CommandButton.Builder(CommandButton.ICON_PLAYLIST_ADD)
@@ -46,7 +46,10 @@ internal fun phoneMediaButtonPreferences(
             .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
             .setEnabled(playlistAvailable)
             .build(),
-        CommandButton.Builder(modeIcon)
+        // System UI must not reinterpret sequential as a gray disabled repeat icon.
+        // Explicit custom vectors have distinct silhouettes independent of tint.
+        CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setCustomIconResId(modeIcon)
             .setSessionCommand(SessionCommand(SESSION_CYCLE_PLAY_MODE, Bundle.EMPTY))
             // The icon and accessible label describe the CURRENT playback mode.
             .setDisplayName(context.getString(R.string.media_play_mode, context.getString(modeLabel)))
