@@ -332,6 +332,8 @@
     <string name="setting_show_real_source_names_desc">Use platform names instead of aliases</string>
 
     <string name="setting_cover_colors">Dynamic cover tint</string>
+    <string name="setting_fluid_background">Fluid background (experimental)</string>
+    <string name="setting_fluid_background_hint">Animate cover colors on the player and lyrics pages while playing</string>
     <string name="setting_share_background">Cover background everywhere</string>
     <string name="setting_screen_type">Screen shape</string>
     <string name="screen_type_auto">Auto</string>

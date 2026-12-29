@@ -329,6 +329,8 @@
     <string name="setting_show_real_source_names_desc">用平台名代替别名</string>
 
     <string name="setting_cover_colors">封面动态取色</string>
+    <string name="setting_fluid_background">流体背景（实验性）</string>
+    <string name="setting_fluid_background_hint">播放时，播放器和歌词页的封面色彩缓缓流动</string>
     <string name="setting_share_background">全局封面背景</string>
     <string name="setting_screen_type">屏幕类型</string>
     <string name="screen_type_auto">自动</string>

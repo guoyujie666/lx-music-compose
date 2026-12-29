@@ -29,10 +29,13 @@ fun PlayerArtworkMesh(
     phaseNanos: () -> Long,
     modifier: Modifier = Modifier,
     foreground: Color = if (surface.luminance() < .5f) Color.White else Color.Black,
+    compact: Boolean = false,
 ) {
     val white = remember { Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.WHITE) } }
     val paint = remember { Paint(Paint.FILTER_BITMAP_FLAG) }
-    val mesh = remember(palette) { palette?.takeIf { it.size == 9 }?.let(::ArtworkMeshGeometry) }
+    val mesh = remember(palette, compact) { palette?.takeIf { it.size == 9 }?.let {
+        ArtworkMeshGeometry(it, if (compact) 12 else MESH_SUBDIVISIONS)
+    } }
     // Unlike the default album blur, use only a neutral black/white scrim here.
     // A color-picked surface would otherwise mask the palette and moving gradients.
     val neutral = if (surface.luminance() < .5f) Color.Black else Color.White
@@ -54,7 +57,7 @@ fun PlayerArtworkMesh(
                         geometry.update(phaseNanos(), size.width, size.height)
                         drawIntoCanvas { canvas ->
                             canvas.nativeCanvas.drawBitmapMesh(
-                                white, MESH_SUBDIVISIONS, MESH_SUBDIVISIONS,
+                                white, geometry.subdivisions, geometry.subdivisions,
                                 geometry.vertices, 0, geometry.vertexColors, 0, paint,
                             )
                         }

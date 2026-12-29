@@ -1,6 +1,7 @@
 package cn.guoyujie666.music.compose.wear
 
 import android.content.Context
+import androidx.compose.ui.graphics.asAndroidBitmap
 import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
@@ -43,6 +44,7 @@ class WearCoverFlowTest {
         queue = tracks, currentQueueIndex = 1, currentMediaId = tracks[1].mediaId, currentTrack = tracks[1], isReady = true,
     ))
     private val enabled = mutableStateOf(true)
+    private val fluid = mutableStateOf(false)
     private val target = mutableStateOf(PlaybackTarget.Watch)
     private val gallery get() = ui.onNodeWithTag("wear-flow-gallery")
 
@@ -60,12 +62,19 @@ class WearCoverFlowTest {
     private var cancellations = 0
     private var retries = 0
 
-    private fun content(openLists: Boolean = true, reduceMotion: Boolean = false) {
+    private fun content(openLists: Boolean = true, reduceMotion: Boolean = false, meshFixture: Boolean = false) {
         tile.value = if (openLists) LxWearTileService.TARGET_PLAYLISTS else null
         val art = List(5) { i ->
             Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
                 eraseColor(intArrayOf(0xff954579.toInt(), 0xff227bbb.toInt(), 0xff2aaa6b.toInt(),
                     0xffd67d28.toInt(), 0xff5948a0.toInt())[i])
+                if (meshFixture) {
+                    val samples = intArrayOf(0xffb3564d.toInt(), 0xff645dba.toInt(), 0xff24476b.toInt(),
+                        0xffaf6d35.toInt(), 0xff46759d.toInt(), 0xff287668.toInt(),
+                        0xffa34f85.toInt(), 0xff9b7844.toInt(), 0xff453b77.toInt())
+                    for (y in 0 until height) for (x in 0 until width)
+                        setPixel(x, y, samples[y * 3 / height * 3 + x * 3 / width])
+                }
             }.asImageBitmap()
         }
         ui.setContent {
@@ -90,7 +99,7 @@ class WearCoverFlowTest {
                         onRetryCoverFlow = { retries++; pending.value = pending.value?.copy(loading = true, error = null) },
                     ),
                     phase3State = WearPhase3State(coverFlowPending = pending.value),
-                    phase4State = WearPhase4State(settings = WearSettingsUiState(coverFlowEnabled = enabled.value), tileLaunchTarget = tile.value),
+                    phase4State = WearPhase4State(settings = WearSettingsUiState(coverFlowEnabled = enabled.value, fluidBackgroundEnabled = fluid.value), tileLaunchTarget = tile.value),
                     phase4Callbacks = WearPhase4Callbacks(onConsumeTileLaunchTarget = { tile.value = null }),
                     phase5State = WearPhase5State(sync = WearSyncUiState(target = target.value)),
                 )
@@ -309,6 +318,46 @@ class WearCoverFlowTest {
         assertTrue(controller().uiState.value.coverFlowEnabled)
         toggle.performClick().assertIsOff()
         assertFalse(controller().uiState.value.coverFlowEnabled)
+    }
+
+    @Test fun fluidSettingTogglesAndSurvivesControllerRecreation() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = SettingsManager(context)
+        val cache = WearPlaybackCacheManager(context, settings)
+        fun controller() = WearSettingsController(context, settings, cache)
+        val live = controller()
+        ui.setContent {
+            val value by live.uiState.collectAsState()
+            WearMusicScaffold(isWatch = true) {
+                WearAppearanceSettingsScreen(value, {}, {}, {}, {}, onToggleFluidBackground = live::setFluidBackgroundEnabled)
+            }
+        }
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(4)
+        val toggle = ui.onNodeWithTag("wear-fluid-background-setting")
+        toggle.assertIsOff().performClick().assertIsOn()
+        assertTrue(controller().uiState.value.fluidBackgroundEnabled)
+        toggle.performClick().assertIsOff()
+        assertFalse(controller().uiState.value.fluidBackgroundEnabled)
+    }
+
+    @Test fun playerAndLyricsRespectFluidSwitchAndMissingCover() {
+        content(openLists = false, reduceMotion = true, meshFixture = true)
+        val mesh = ui.onNodeWithTag("wear-player-fluid-background", useUnmergedTree = true)
+        mesh.assertDoesNotExist()
+        ui.runOnIdle { fluid.value = true }
+        mesh.assertIsDisplayed()
+        val pixels = mesh.captureToImage().asAndroidBitmap()
+        assertNotEquals(pixels.getPixel(pixels.width / 4, pixels.height / 2),
+            pixels.getPixel(3 * pixels.width / 4, pixels.height / 2))
+        val evidence = java.io.File("build/reports/fluid-background/player.png")
+        evidence.parentFile?.mkdirs()
+        evidence.outputStream().use { ui.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        ui.onRoot().performTouchInput { swipeLeft() }
+        ui.waitForIdle()
+        mesh.assertIsDisplayed()
+        ui.runOnIdle { state.value = WearPlaybackState(isReady = true) }
+        ui.mainClock.advanceTimeBy(1000)
+        mesh.assertDoesNotExist()
     }
 
     @Test fun openingFavoritesFromTileWaitsForTheFirstLibrarySnapshot() {

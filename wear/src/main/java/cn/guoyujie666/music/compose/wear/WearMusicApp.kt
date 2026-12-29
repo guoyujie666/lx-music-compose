@@ -444,6 +444,7 @@ internal data class WearPhase4Callbacks(
     val onToggleCoverColors: (Boolean) -> Unit = {},
     val onToggleShareBackground: (Boolean) -> Unit = {},
     val onToggleCoverFlow: (Boolean) -> Unit = {},
+    val onToggleFluidBackground: (Boolean) -> Unit = {},
     val onSetPlayerCrownMode: (WearPlayerCrownMode) -> Unit = {},
     val onToggleBatteryPercent: (Boolean) -> Unit = {},
     val onSelectScreenType: (WearScreenType) -> Unit = {},
@@ -699,6 +700,7 @@ internal fun WearMusicApp(
                         onNowPlayingShown = { openPlaylistPlayer = false; phase3Callbacks.onNowPlayingShown() },
                         playbackTarget = phase5State.sync.target,
                         playerCrownMode = phase4State.settings.playerCrownMode,
+                        fluidBackgroundEnabled = phase4State.settings.fluidBackgroundEnabled,
                         playerRouteVisible = backStack.lastOrNull() == PlayerRoute && coverFlight == null,
                         remoteVolumePercent = phase5State.sync.remotePlayback.volumePercent,
                         onSetRemoteVolume = phase5Callbacks.onSetRemoteVolume,
@@ -1324,6 +1326,7 @@ internal fun WearMusicApp(
                         onToggleCoverColors = phase4Callbacks.onToggleCoverColors,
                         onToggleShareBackground = phase4Callbacks.onToggleShareBackground,
                         onToggleCoverFlow = phase4Callbacks.onToggleCoverFlow,
+                        onToggleFluidBackground = phase4Callbacks.onToggleFluidBackground,
                         onToggleBatteryPercent = phase4Callbacks.onToggleBatteryPercent,
                         onSelectScreenType = phase4Callbacks.onSelectScreenType,
                         onSelectAppearanceMode = phase4Callbacks.onSelectAppearanceMode,
@@ -1481,6 +1484,7 @@ internal fun WearTopLevelPager(
     onCancelCoverFlow: () -> Unit = {},
     playerCrownMode: WearPlayerCrownMode = WearPlayerCrownMode.AudioVolume,
     playerRouteVisible: Boolean = true,
+    fluidBackgroundEnabled: Boolean = false,
     remoteVolumePercent: Int = 70,
     onSetRemoteVolume: (Int) -> Unit = {},
     currentSongDetails: MusicInfo? = null,
@@ -1511,6 +1515,12 @@ internal fun WearTopLevelPager(
         onPageVisible = onDetailPageVisible,
         actions = currentSongActions,
     ) { rowAtRest ->
+        // One motion clock for the visible pager, not one per precomposed page.
+        val fluid = if (fluidBackgroundEnabled) rememberWearFluidBackground(
+            appearance = appearance,
+            artworkKey = playback.currentTrack?.artworkUri ?: playback.currentMediaId,
+            active = playback.isPlaying && playerRouteVisible && rowAtRest && pagerState.currentPage != 0,
+        ) else null
         WearHorizontalPager(pagerState, userScrollEnabled = playerRouteVisible && rowAtRest) { page ->
             when (page) {
                 0 -> WearHomeBrowseScreen(
@@ -1533,6 +1543,7 @@ internal fun WearTopLevelPager(
                     activeUserApiName = activeUserApiName,
                 )
                 1 -> NowPlayingScreen(
+                    fluid = fluid,
                     appearance = appearance,
                     playback = playback,
                     onPlaybackAction = onPlaybackAction,
@@ -1549,6 +1560,7 @@ internal fun WearTopLevelPager(
                     onOpenLibrary = onOpenLocalLibrary,
                 )
                 else -> WearLyricsScreen(
+                    fluid = fluid,
                     appearance = appearance,
                     playback = playback,
                     lyricsState = lyricsState,

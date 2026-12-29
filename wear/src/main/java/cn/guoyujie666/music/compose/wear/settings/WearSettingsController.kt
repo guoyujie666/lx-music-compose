@@ -50,6 +50,7 @@ internal data class WearSettingsUiState(
     val coverColorsEnabled: Boolean = true,
     val shareBackground: Boolean = false,
     val coverFlowEnabled: Boolean = false,
+    val fluidBackgroundEnabled: Boolean = false,
     val showBatteryPercent: Boolean = false,
     val playerCrownMode: WearPlayerCrownMode = WearPlayerCrownMode.AudioVolume,
     val appearanceMode: AppearanceMode = AppearanceMode.Dark,
@@ -73,6 +74,7 @@ internal class WearSettingsController @Inject constructor(
             screenType = WearScreenType.fromKey(prefs.getString(KEY_SCREEN_TYPE, null)),
             audioOffloadEnabled = isAudioOffloadEnabled(),
             coverFlowEnabled = prefs.getBoolean(KEY_COVER_FLOW, false),
+            fluidBackgroundEnabled = prefs.getBoolean(KEY_FLUID_BACKGROUND, false),
             showBatteryPercent = prefs.getBoolean(KEY_SHOW_BATTERY_PERCENT, false),
             playerCrownMode = WearPlayerCrownMode.fromKey(prefs.getString(KEY_PLAYER_CROWN_MODE, null)),
             autoSkipFailedTrack = prefs.getBoolean(KEY_AUTO_SKIP_FAILED, true),
@@ -164,6 +166,11 @@ internal class WearSettingsController @Inject constructor(
         _uiState.update { it.copy(showBatteryPercent = enabled) }
     }
 
+    fun setFluidBackgroundEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FLUID_BACKGROUND, enabled).apply()
+        _uiState.update { it.copy(fluidBackgroundEnabled = enabled) }
+    }
+
     fun setCoverFlowEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_COVER_FLOW, enabled).apply()
         _uiState.update { it.copy(coverFlowEnabled = enabled) }
@@ -218,6 +225,7 @@ internal class WearSettingsController @Inject constructor(
 
     companion object {
         internal const val PREFS_NAME = "wear_extra_settings"
+        private const val KEY_FLUID_BACKGROUND = "fluid_player_background"
         private const val KEY_COVER_FLOW = "cover_flow_enabled"
         private const val KEY_SHOW_BATTERY_PERCENT = "show_battery_percent"
         private const val KEY_PLAYER_CROWN_MODE = "player_crown_mode"

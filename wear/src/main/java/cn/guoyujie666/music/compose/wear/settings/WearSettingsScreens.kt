@@ -409,6 +409,7 @@ internal fun WearAppearanceSettingsScreen(
     onToggleShareBackground: (Boolean) -> Unit = {},
     onToggleCoverFlow: (Boolean) -> Unit = {},
     onToggleBatteryPercent: (Boolean) -> Unit = {},
+    onToggleFluidBackground: (Boolean) -> Unit = {},
 ) {
     val state = rememberTransformingLazyColumnState()
     // Recreate transformed surfaces when motion changes, retaining the scroll anchor.
@@ -467,6 +468,18 @@ internal fun WearAppearanceSettingsScreen(
                         transformation = SurfaceTransformation(spec),
                         label = { Text(stringResource(R.string.cover_flow_setting)) },
                         secondaryLabel = { Text(stringResource(R.string.cover_flow_setting_hint)) },
+                    )
+                }
+                item {
+                    SwitchButton(
+                        checked = uiState.fluidBackgroundEnabled,
+                        onCheckedChange = onToggleFluidBackground,
+                        modifier = Modifier.fillMaxWidth().testTag("wear-fluid-background-setting")
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        label = { Text(stringResource(R.string.setting_fluid_background)) },
+                        secondaryLabel = { Text(stringResource(R.string.setting_fluid_background_hint)) },
                     )
                 }
                 item {

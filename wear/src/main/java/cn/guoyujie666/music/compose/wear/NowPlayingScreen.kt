@@ -79,6 +79,7 @@ internal fun NowPlayingScreen(
     onOpenVolume: () -> Unit,
     onOpenLibrary: () -> Unit,
     appearance: WearPlayerAppearance = rememberWearPlayerAppearance(playback),
+    fluid: WearFluidBackground? = null,
     coverFlowPending: WearCoverFlowPending? = null,
     onRetryCoverFlow: () -> Unit = {},
     onCancelCoverFlow: () -> Unit = {},
@@ -182,9 +183,7 @@ internal fun NowPlayingScreen(
                     )
                 },
                 background = {
-                    if (LocalWearBackdrop.current == null) {
-                        WearPlayerBackdrop(appearance, Modifier.matchParentSize())
-                    }
+                    WearPlaybackPageBackdrop(appearance, fluid, Modifier.matchParentSize())
                 },
             )
         }

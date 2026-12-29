@@ -14,6 +14,23 @@ class ArtworkMeshGeometryTest {
         assertNull(sampleMeshColors(IntArray(36), 6, 6))
     }
 
+    @Test fun compactWearMeshSharesFullMeshMotionAndColorsAtEverySharedVertex() {
+        val full = ArtworkMeshGeometry(palette)
+        val wear = ArtworkMeshGeometry(palette, 12)
+        assertEquals(169, wear.vertexColors.size)
+        for (phase in listOf(0L, 870_000_000L, 8_500_000_000L)) {
+            wear.update(phase, 366f, 448f)
+            full.update(phase, 366f, 448f)
+            for (y in 0..12) for (x in 0..12) {
+                val a = 13 * y + x
+                val b = 25 * 2 * y + 2 * x
+                assertEquals(full.vertexColors[b], wear.vertexColors[a])
+                assertEquals(full.vertices[2*b], wear.vertices[2*a], 0.001f)
+                assertEquals(full.vertices[2*b+1], wear.vertices[2*a+1], 0.001f)
+            }
+        }
+    }
+
     @Test fun preservesCornersAndPaletteAtAllNineControls() {
         val mesh = ArtworkMeshGeometry(palette)
         val n = MESH_SUBDIVISIONS + 1

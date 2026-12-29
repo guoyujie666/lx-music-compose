@@ -34,10 +34,11 @@ internal const val MESH_SUBDIVISIONS = 24 // two 12-segment patches per dimensio
 internal const val MESH_LOOP_NANOS = 360_000_000_000L
 
 /** Primitive arrays are retained by each mesh. Only position data changes each frame. */
-internal class ArtworkMeshGeometry(palette: List<Int>) {
+internal class ArtworkMeshGeometry(palette: List<Int>, val subdivisions: Int = MESH_SUBDIVISIONS) {
+    init { require(subdivisions >= 2 && subdivisions % 2 == 0) }
     private val colors = enhanceMeshPalette(palette)
-    private val axisSize = MESH_SUBDIVISIONS + 1
-    private val half = MESH_SUBDIVISIONS / 2
+    private val axisSize = subdivisions + 1
+    private val half = subdivisions / 2
     private val controls = FloatArray(18)
     val vertices = FloatArray(axisSize * axisSize * 2)
     // Fine tessellation plus smoothstep color interpolation makes patch boundaries soft.
@@ -73,10 +74,10 @@ internal class ArtworkMeshGeometry(palette: List<Int>) {
         point(7, bottomX, 1f)
         point(8, 1f, 1f)
         var index = 0
-        for (y in 0..MESH_SUBDIVISIONS) {
+        for (y in 0..subdivisions) {
             val cy = (y / half).coerceAtMost(1)
             val v = (y - cy * half).toFloat() / half
-            for (x in 0..MESH_SUBDIVISIONS) {
+            for (x in 0..subdivisions) {
                 val cx = (x / half).coerceAtMost(1)
                 val u = (x - cx * half).toFloat() / half
                 val i = 2 * (cy * 3 + cx)

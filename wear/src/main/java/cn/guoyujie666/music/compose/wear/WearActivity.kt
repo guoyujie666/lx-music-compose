@@ -322,6 +322,7 @@ class WearActivity : ComponentActivity() {
                     onToggleCoverColors = settingsController::setCoverColorsEnabled,
                     onToggleShareBackground = settingsController::setShareBackground,
                     onToggleCoverFlow = settingsController::setCoverFlowEnabled,
+                    onToggleFluidBackground = settingsController::setFluidBackgroundEnabled,
                     onSetPlayerCrownMode = settingsController::setPlayerCrownMode,
                     onToggleBatteryPercent = settingsController::setShowBatteryPercent,
                     onSelectScreenType = settingsController::setScreenType,
