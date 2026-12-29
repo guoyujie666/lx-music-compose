@@ -73,6 +73,8 @@ import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearTrackCover
 import cn.guoyujie666.music.compose.wear.WearTrackRow
 import cn.guoyujie666.music.compose.wear.WearQualityBadge
+import cn.guoyujie666.music.compose.wear.WearSourceSubtitle
+import cn.guoyujie666.music.compose.wear.aggregateSearchSourceBadge
 import cn.guoyujie666.music.compose.wear.onlineSearchQualityBadge
 import cn.guoyujie666.music.compose.wear.library.WearTextInputDialog
 import cn.guoyujie666.music.compose.wear.library.toWearTrack
@@ -352,6 +354,7 @@ internal fun WearSearchScreen(
                         OnlineTrackSwipeRow(
                             song = song,
                             qualityBadge = song.onlineSearchQualityBadge(),
+                            sourceBadge = aggregateSearchSourceBadge(uiState.source, song.source),
                             isCurrent = currentMediaId != null && currentMediaId == song.id,
                             isPlaying = isPlaying,
                             transformation = SurfaceTransformation(spec),
@@ -398,6 +401,7 @@ internal fun WearSearchScreen(
                     items(uiState.listResults, key = { "${it.source}_${it.id}" }) { item ->
                         SongListCardRow(
                             item = item,
+                            sourceBadge = aggregateSearchSourceBadge(uiState.source, item.source),
                             onClick = { onOpenSongList(item) },
                             transformation = SurfaceTransformation(spec),
                             modifier = Modifier
@@ -922,6 +926,7 @@ private fun SongListCardRow(
     onClick: () -> Unit,
     transformation: SurfaceTransformation,
     modifier: Modifier = Modifier,
+    sourceBadge: String? = null,
 ) {
     val sub = buildList {
         if (item.author.isNotBlank()) add(item.author)
@@ -935,8 +940,10 @@ private fun SongListCardRow(
         contentPadding = PaddingValues(start = 8.dp, top = 6.dp, end = 14.dp, bottom = 6.dp),
         icon = { WearTrackCover(artworkUri = item.pic, size = 36.dp) },
         label = { Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        secondaryLabel = sub.takeIf(String::isNotBlank)?.let { s ->
-            { Text(s, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        secondaryLabel = when {
+            sourceBadge != null -> ({ WearSourceSubtitle(sourceBadge, sub) })
+            sub.isNotBlank() -> ({ Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+            else -> null
         },
     )
 }
@@ -953,6 +960,7 @@ private fun OnlineTrackSwipeRow(
     scope: kotlinx.coroutines.CoroutineScope,
     modifier: Modifier = Modifier,
     qualityBadge: WearQualityBadge? = null,
+    sourceBadge: String? = null,
 ) {
     val revealState = rememberRevealState()
     val triggerPlayNext: () -> Unit = {
@@ -996,6 +1004,7 @@ private fun OnlineTrackSwipeRow(
         WearTrackRow(
             track = song.toWearTrack(),
             qualityBadge = qualityBadge,
+            sourceBadge = sourceBadge,
             onClick = onPlay,
             isCurrent = isCurrent,
             isPlaying = isCurrent && isPlaying,

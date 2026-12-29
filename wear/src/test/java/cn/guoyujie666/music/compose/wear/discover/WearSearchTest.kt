@@ -1,5 +1,10 @@
 package cn.guoyujie666.music.compose.wear.discover
 
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -19,6 +24,7 @@ import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.core.model.MusicQualityType
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.onlineSearchQualityBadge
+import cn.guoyujie666.music.compose.wear.aggregateSearchSourceBadge
 import cn.guoyujie666.music.compose.core.music.SongListItem
 import cn.guoyujie666.music.compose.wear.WearMusicScaffold
 import kotlinx.coroutines.delay
@@ -106,6 +112,77 @@ class WearSearchTest {
         list.performScrollToNode(hasText(rows.first().name))
         compose.onNodeWithText(rows.first().name).performClick()
         compose.runOnIdle { assertEquals(rows.first(), played) }
+    }
+
+    @Test
+    fun sourceLabelsMatchPhoneOnlyForAggregateSearch() {
+        val sources = KnownSources.allOnline.zip(listOf("KW", "KG", "QQ", "WY", "MG"))
+        for ((source, label) in sources) {
+            assertEquals(label, aggregateSearchSourceBadge(KnownSources.ALL, source))
+            assertEquals(null, aggregateSearchSourceBadge(source, source))
+        }
+        for (source in listOf("", KnownSources.ALL, KnownSources.LOCAL, "unknown")) {
+            assertEquals(null, aggregateSearchSourceBadge(KnownSources.ALL, source))
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w192dp-h400dp-notround-xhdpi")
+    fun aggregateSongRowsShowBothBadgesAndSingleSourceHidesOnlyProvider() {
+        val rows = KnownSources.allOnline.map { source ->
+            result("Long song name from $source", "flac24bit").copy(source = source)
+        }
+        val state = mutableStateOf(WearSearchUiState(query = "Song", searched = true, songResults = rows))
+        showSearch(state)
+        val list = compose.onNode(hasScrollToIndexAction())
+        for ((song, label) in rows.zip(listOf("KW", "KG", "QQ", "WY", "MG"))) {
+            val match = hasText(song.name) and hasText(label) and hasText("24bit")
+            list.performScrollToNode(match)
+            compose.onNode(match).assertExists()
+        }
+        val song = rows.first()
+        compose.runOnIdle {
+            state.value = state.value.copy(source = song.source, songResults = listOf(song))
+        }
+        list.performScrollToNode(hasText(song.name))
+        compose.onNode(hasText(song.name) and hasText("24bit")).assertExists()
+        compose.onNode(hasText(song.name) and hasText("KW")).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w192dp-h400dp-notround-xhdpi")
+    fun aggregatePlaylistShowsProviderEvenWithoutAuthorAndHidesForSingleSource() {
+        val item = SongListItem("playlist", "Sample playlist", source = KnownSources.TX)
+        val state = mutableStateOf(WearSearchUiState(
+            query = "Playlist", searched = true, listResults = listOf(item),
+            tab = WearSearchTab.SongLists,
+        ))
+        showSearch(state)
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText(item.name))
+        compose.onNode(hasText(item.name) and hasText("QQ")).assertExists()
+        compose.runOnIdle { state.value = state.value.copy(source = KnownSources.TX) }
+        compose.onNodeWithText(item.name).assertExists()
+        compose.onNode(hasText(item.name) and hasText("QQ")).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w227dp-h227dp-round-xhdpi")
+    fun roundAggregateSourceBadgePreview() {
+        val rows = listOf(
+            result("星光", "flac24bit").copy(source = KnownSources.TX, singer = "示例歌手"),
+            result("微风", "flac").copy(source = KnownSources.WY, singer = "示例歌手"),
+            result("远方", "320k").copy(source = KnownSources.KW, singer = "示例歌手"),
+        )
+        showSearch(mutableStateOf(WearSearchUiState(query = "示例", searched = true, songResults = rows)))
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToIndex(3)
+        compose.onNode(hasText("星光") and hasText("QQ") and hasText("24bit")).assertExists()
+        val evidence = java.io.File("build/reports/source-badge/round-search.png")
+        evidence.parentFile?.mkdirs()
+        evidence.outputStream().use {
+            compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
     }
 
     @Test

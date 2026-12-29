@@ -53,6 +53,7 @@ import androidx.wear.compose.material3.LocalTextStyle
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
+import cn.guoyujie666.music.compose.core.model.KnownSources
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
@@ -88,6 +89,7 @@ internal fun WearTrackRow(
     transformation: SurfaceTransformation? = null,
     localQuality: WearLocalAudioQuality? = null,
     qualityBadge: WearQualityBadge? = localQuality?.let { WearQualityBadge(it) },
+    sourceBadge: String? = null,
 ) {
     val activeStatusLabel = stringResource(
         if (isPlaying) R.string.track_status_playing else R.string.track_status_paused,
@@ -134,6 +136,7 @@ internal fun WearTrackRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     WearStatusDot(isPlaying = isPlaying)
+                    sourceBadge?.let { WearSourceBadge(it) }
                     Text(
                         text = track.artist.ifBlank { activeStatusLabel },
                         maxLines = 1,
@@ -141,12 +144,53 @@ internal fun WearTrackRow(
                     )
                 }
             })
+            sourceBadge != null -> ({ WearSourceSubtitle(sourceBadge, track.artist) })
             track.artist.isNotBlank() -> ({
                 Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
             })
             else -> null
         },
     )
+}
+
+/** Match the phone's compact provider abbreviations, not the display-name preference. */
+internal fun aggregateSearchSourceBadge(searchSource: String, resultSource: String): String? =
+    if (searchSource != KnownSources.ALL) null else when (resultSource) {
+        KnownSources.KW -> "KW"
+        KnownSources.KG -> "KG"
+        KnownSources.TX -> "QQ"
+        KnownSources.WY -> "WY"
+        KnownSources.MG -> "MG"
+        else -> null
+    }
+
+@Composable
+private fun WearSourceBadge(label: String) {
+    val colors = MaterialTheme.colorScheme
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        color = colors.onSecondaryContainer,
+        modifier = Modifier.testTag("wear-search-source-badge")
+            .background(colors.secondaryContainer, RoundedCornerShape(4.dp))
+            .padding(horizontal = 4.dp),
+    )
+}
+
+/** Use the subtitle line so source and quality badges never compete for title marquee width. */
+@Composable
+internal fun WearSourceSubtitle(sourceBadge: String, subtitle: String) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WearSourceBadge(sourceBadge)
+        if (subtitle.isNotBlank()) {
+            Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }
 
 /** Reserve the short colored badge outside the title's marquee viewport. */
