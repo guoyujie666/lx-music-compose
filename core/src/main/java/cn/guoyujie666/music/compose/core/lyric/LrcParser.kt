@@ -34,7 +34,8 @@ data class LyricLine(
     val translation: String? = null,   // Translation text (if available)
     val romaji: String? = null,        // Romaji text (if available)
     val words: List<LyricWord>? = null,  // Word-level timing (null = line mode, no per-word data)
-    val singerRole: SingerRole = SingerRole.Unknown  // Role for duet/chorus songs
+    val singerRole: SingerRole = SingerRole.Unknown, // Role for duet/chorus songs
+    val isBackgroundVocal: Boolean = false,          // Background / harmony vocal (e.g. TTML ttm:role="x-bg")
 )
 
 /** Parsed lyric data ready for display */
@@ -71,6 +72,22 @@ class LrcParser @Inject constructor() {
 
         // Word-level timing tag: <startMs,durationMs> (lxlrc / word-by-word format)
         private val WORD_TAG_REGEX = Regex("""<(\d+),(\d+)>([^<]*)""")
+
+        // Enhanced LRC word timing tag: <mm:ss.xx> or <mm:ss.xxx>
+        private val ENHANCED_LRC_WORD_REGEX = Regex("""<(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?>([^<]*)""")
+
+        // YRC line format: [lineStartMs,lineDurationMs](wordStartMs,wordDurationMs,0)word...
+        private val YRC_LINE_REGEX = Regex("""^\[(\d+),(\d+)\](.+)$""")
+        private val YRC_WORD_REGEX = Regex("""\((\d+),(\d+),\d+\)([^(]*)""")
+
+        // QRC word format: word(startMs,durationMs)
+        private val QRC_WORD_REGEX = Regex("""([^()]+)\((\d+),(\d+)\)""")
+
+        // SRT / WebVTT cue timing line: 00:01:02,340 --> 00:01:05,120
+        private val SRT_CUE_REGEX = Regex("""^(\d{1,2}:)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->\s*(\d{1,2}:)?(\d{1,2}):(\d{2})[.,](\d{1,3})""")
+
+        /** Supported sidecar lyric file extensions ordered by fidelity. */
+        val SUPPORTED_LYRIC_EXTENSIONS = listOf("ttml", "xml", "lrc", "yrc", "qrc", "srt", "vtt")
 
         // Verify standard LRC format
         private fun verifyLrc(content: String): Boolean {
@@ -161,6 +178,25 @@ class LrcParser @Inject constructor() {
      * @param rLrc Romaji lyrics (optional)
      */
     fun parse(lrc: String, tLrc: String? = null, rLrc: String? = null, lxLrc: String? = null): ParsedLyric {
+        if (TtmlLyricParser.isTtml(lrc)) {
+            val ttml = TtmlLyricParser.parse(lrc)
+            if (ttml.lines.isNotEmpty()) {
+                return mergeAuxIntoParsed(ttml, tLrc, rLrc)
+            }
+        }
+        if (isSrtOrVtt(lrc)) {
+            val srt = parseSrtOrVtt(lrc)
+            if (srt.lines.isNotEmpty()) {
+                return mergeAuxIntoParsed(srt, tLrc, rLrc)
+            }
+        }
+        if (isYrcOrQrc(lrc)) {
+            val yrcQrc = parseYrcOrQrc(lrc)
+            if (yrcQrc.lines.isNotEmpty()) {
+                return mergeAuxIntoParsed(yrcQrc, tLrc, rLrc)
+            }
+        }
+
         val meta = mutableMapOf<String, String>()
         val timeTextPairs = mutableListOf<Pair<Long, String>>()
         val seenTimes = mutableSetOf<Long>()
@@ -240,7 +276,7 @@ class LrcParser @Inject constructor() {
 
         val offset = meta["offset"]?.toLongOrNull() ?: 0L
         val lines = timeTextPairs.mapIndexed { idx, (time, text) ->
-            val (plainText, inlineWords) = parseWords(text)
+            val (plainText, inlineWords) = parseWords(text, lineTimeMs = time)
             // Prefer word data from lxLrc (decoded word timing) over inline tags
             val words = wordDataByTime[time] ?: inlineWords
             LyricLine(
@@ -352,25 +388,179 @@ class LrcParser @Inject constructor() {
     /**
      * Parse word-level timing tags from a lyric line's text.
      *
-     * lxlrc format: <startMs,durationMs>word1<startMs,durationMs>word2...
+     * Supports both:
+     * - lxlrc format: <startMs,durationMs>word1<startMs,durationMs>word2...
+     * - Enhanced LRC format: <mm:ss.xx>word1<mm:ss.xx>word2...
      * Returns (plainText without tags, list of words with timing, or null if no tags found).
      */
-    private fun parseWords(rawText: String): Pair<String, List<LyricWord>?> {
+    private fun parseWords(rawText: String, lineTimeMs: Long = 0L): Pair<String, List<LyricWord>?> {
         val matches = WORD_TAG_REGEX.findAll(rawText).toList()
-        if (matches.isEmpty()) return Pair(rawText, null)
-
-        val words = mutableListOf<LyricWord>()
-        val plainText = StringBuilder()
-
-        for (match in matches) {
-            val startTime = match.groupValues[1].toLong()
-            val duration = match.groupValues[2].toLong()
-            val wordText = match.groupValues[3]
-            words.add(LyricWord(text = wordText, startTime = startTime, duration = duration))
-            plainText.append(wordText)
+        if (matches.isNotEmpty()) {
+            val words = mutableListOf<LyricWord>()
+            val plainText = StringBuilder()
+            for (match in matches) {
+                val startTime = match.groupValues[1].toLong()
+                val duration = match.groupValues[2].toLong()
+                val wordText = match.groupValues[3]
+                words.add(LyricWord(text = wordText, startTime = startTime, duration = duration))
+                plainText.append(wordText)
+            }
+            return Pair(plainText.toString(), words.takeIf { it.isNotEmpty() })
         }
 
-        return Pair(plainText.toString(), words.takeIf { it.isNotEmpty() })
+        val enhanced = ENHANCED_LRC_WORD_REGEX.findAll(rawText).toList()
+        if (enhanced.isEmpty()) return Pair(rawText, null)
+
+        val timedSegments = enhanced.map { m ->
+            val fraction = m.groupValues[3]
+            val fracMs = when (fraction.length) {
+                0 -> 0L
+                1 -> fraction.toLong() * 100L
+                2 -> fraction.toLong() * 10L
+                else -> fraction.substring(0, 3).toLong()
+            }
+            val absMs = m.groupValues[1].toLong() * 60_000L + m.groupValues[2].toLong() * 1_000L + fracMs
+            absMs to m.groupValues[4]
+        }
+        val prefixText = rawText.substring(0, enhanced.first().range.first)
+        val words = mutableListOf<LyricWord>()
+        val plainText = StringBuilder()
+        if (prefixText.isNotEmpty()) {
+            val firstDur = (timedSegments.first().first - lineTimeMs).coerceAtLeast(80L)
+            words.add(LyricWord(text = prefixText, startTime = 0L, duration = firstDur))
+            plainText.append(prefixText)
+        }
+        for (i in timedSegments.indices) {
+            val (absStart, wordText) = timedSegments[i]
+            if (wordText.isEmpty()) continue
+            val nextStart = timedSegments.getOrNull(i + 1)?.first
+            val relStart = (absStart - lineTimeMs).coerceAtLeast(0L)
+            val dur = if (nextStart != null) (nextStart - absStart).coerceAtLeast(30L) else 350L
+            words.add(LyricWord(text = wordText, startTime = relStart, duration = dur))
+            plainText.append(wordText)
+        }
+        return Pair(plainText.toString().trim(), words.takeIf { it.isNotEmpty() })
+    }
+
+    private fun mergeAuxIntoParsed(parsed: ParsedLyric, tLrc: String?, rLrc: String?): ParsedLyric {
+        if (tLrc.isNullOrBlank() && rLrc.isNullOrBlank()) return parsed
+        val translations = parseTimeTaggedLines(tLrc)
+        val romaji = parseTimeTaggedLines(rLrc)
+        if (translations.isEmpty() && romaji.isEmpty()) return parsed
+        fun findClosest(map: Map<Long, String>, targetMs: Long): String? =
+            map.asSequence()
+                .filter { (k, _) -> kotlin.math.abs(k - targetMs) <= 120L }
+                .minByOrNull { (k, _) -> kotlin.math.abs(k - targetMs) }?.value
+        return parsed.copy(
+            lines = parsed.lines.map { line ->
+                line.copy(
+                    translation = line.translation ?: findClosest(translations, line.timeMs),
+                    romaji = line.romaji ?: findClosest(romaji, line.timeMs),
+                )
+            }
+        )
+    }
+
+    private fun isYrcOrQrc(content: String): Boolean {
+        var hits = 0
+        for (line in content.lineSequence().take(40)) {
+            val t = line.trim()
+            if (YRC_LINE_REGEX.matches(t) && (YRC_WORD_REGEX.containsMatchIn(t) || QRC_WORD_REGEX.containsMatchIn(t))) {
+                if (++hits >= 1) return true
+            }
+        }
+        return false
+    }
+
+    private fun parseYrcOrQrc(content: String): ParsedLyric {
+        val lines = mutableListOf<LyricLine>()
+        for (rawLine in content.lines()) {
+            val trimmed = rawLine.trim()
+            val m = YRC_LINE_REGEX.matchEntire(trimmed) ?: continue
+            val lineStart = m.groupValues[1].toLongOrNull() ?: continue
+            val body = m.groupValues[3]
+            val yrcMatches = YRC_WORD_REGEX.findAll(body).toList()
+            if (yrcMatches.isNotEmpty()) {
+                val words = mutableListOf<LyricWord>()
+                val sb = StringBuilder()
+                for (wm in yrcMatches) {
+                    val absStart = wm.groupValues[1].toLong()
+                    val dur = wm.groupValues[2].toLong().coerceAtLeast(30L)
+                    val txt = wm.groupValues[3]
+                    if (txt.isEmpty()) continue
+                    words.add(LyricWord(text = txt, startTime = (absStart - lineStart).coerceAtLeast(0L), duration = dur))
+                    sb.append(txt)
+                }
+                val text = sb.toString().trim()
+                if (text.isNotEmpty()) {
+                    lines.add(LyricLine(timeMs = lineStart, text = text, words = words.takeIf { it.isNotEmpty() }))
+                }
+                continue
+            }
+            val qrcMatches = QRC_WORD_REGEX.findAll(body).toList()
+            if (qrcMatches.isNotEmpty()) {
+                val words = mutableListOf<LyricWord>()
+                val sb = StringBuilder()
+                for (wm in qrcMatches) {
+                    val txt = wm.groupValues[1]
+                    val absStart = wm.groupValues[2].toLong()
+                    val dur = wm.groupValues[3].toLong().coerceAtLeast(30L)
+                    if (txt.isEmpty()) continue
+                    val relStart = if (absStart >= lineStart) absStart - lineStart else absStart
+                    words.add(LyricWord(text = txt, startTime = relStart.coerceAtLeast(0L), duration = dur))
+                    sb.append(txt)
+                }
+                val text = sb.toString().trim()
+                if (text.isNotEmpty()) {
+                    lines.add(LyricLine(timeMs = lineStart, text = text, words = words.takeIf { it.isNotEmpty() }))
+                }
+            }
+        }
+        return ParsedLyric(lines = lines.sortedBy { it.timeMs })
+    }
+
+    private fun isSrtOrVtt(content: String): Boolean {
+        return content.lineSequence().take(20).any { SRT_CUE_REGEX.containsMatchIn(it.trim()) }
+    }
+
+    private fun parseSrtOrVtt(content: String): ParsedLyric {
+        val rawLines = content.replace("\r\n", "\n").lines()
+        val result = mutableListOf<LyricLine>()
+        var i = 0
+        while (i < rawLines.size) {
+            val line = rawLines[i].trim()
+            val m = SRT_CUE_REGEX.find(line)
+            if (m != null) {
+                val hours = m.groupValues[1].trimEnd(':').toLongOrNull() ?: 0L
+                val minutes = m.groupValues[2].toLong()
+                val seconds = m.groupValues[3].toLong()
+                val frac = m.groupValues[4]
+                val ms = when (frac.length) {
+                    1 -> frac.toLong() * 100L
+                    2 -> frac.toLong() * 10L
+                    else -> frac.toLong()
+                }
+                val startMs = ((hours * 3600L + minutes * 60L + seconds) * 1000L) + ms
+                i++
+                val cueLines = mutableListOf<String>()
+                while (i < rawLines.size && rawLines[i].isNotBlank()) {
+                    val stripped = rawLines[i].trim().replace(Regex("""<[^>]+>"""), "")
+                    if (stripped.isNotEmpty()) cueLines.add(stripped)
+                    i++
+                }
+                if (cueLines.isNotEmpty()) {
+                    result.add(
+                        LyricLine(
+                            timeMs = startMs,
+                            text = cueLines.first(),
+                            translation = cueLines.getOrNull(1),
+                        )
+                    )
+                }
+            }
+            i++
+        }
+        return ParsedLyric(lines = result.sortedBy { it.timeMs })
     }
 
     /**

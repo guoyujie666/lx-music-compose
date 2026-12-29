@@ -28,15 +28,24 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.boolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -77,19 +86,19 @@ class UserApiManager @Inject constructor(
     private val scriptsStore = context.getSharedPreferences("lx_user_api_scripts", Context.MODE_PRIVATE)
 
     // Active engine instances, keyed by apiId
-    private val activeEngines = mutableMapOf<String, QuickJsEngine>()
+    private val activeEngines = ConcurrentHashMap<String, QuickJsEngine>()
 
     // Map of apiId → userApiSourceId (e.g., "user_api_1" → SourceRegistry id)
-    private val registeredSourceIds = mutableMapOf<String, String>()
+    private val registeredSourceIds = ConcurrentHashMap<String, String>()
 
     // Coroutine scope for HTTP requests from scripts
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // Track pending HTTP requests from scripts (requestKey → Job for cancellation)
-    private val pendingHttpRequests = mutableMapOf<String, kotlinx.coroutines.Job>()
+    private val pendingHttpRequests = ConcurrentHashMap<String, Job>()
 
     // Track script load time to handle init window for UnhandledPromiseRejectionException
-    private val loadTimeByApi = mutableMapOf<String, Long>()
+    private val loadTimeByApi = ConcurrentHashMap<String, Long>()
 
     init {
         // Load saved APIs on startup
@@ -114,15 +123,21 @@ class UserApiManager @Inject constructor(
     }
 
     private fun saveApiList() {
-        val arr = buildString {
-            append("[")
-            _apiList.value.forEachIndexed { i, api ->
-                if (i > 0) append(",")
-                append("""{"id":"${api.id}","name":"${api.name}","description":"${api.description}","version":"${api.version}","author":"${api.author}","homepage":"${api.homepage}","allowShowUpdateAlert":${api.allowShowUpdateAlert}}""")
-            }
-            append("]")
+        val arr = JSONArray()
+        _apiList.value.forEach { api ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", api.id)
+                    put("name", api.name)
+                    put("description", api.description)
+                    put("version", api.version)
+                    put("author", api.author)
+                    put("homepage", api.homepage)
+                    put("allowShowUpdateAlert", api.allowShowUpdateAlert)
+                }
+            )
         }
-        prefs.edit().putString("api_list_json", arr).apply()
+        prefs.edit().putString("api_list_json", arr.toString()).apply()
     }
 
     /**
@@ -140,7 +155,7 @@ class UserApiManager @Inject constructor(
         }
 
         val apiInfo = metadata.copy()
-        _apiList.value = _apiList.value + apiInfo
+        _apiList.update { it + apiInfo }
         saveApiList()
         scriptsStore.edit().putString(apiInfo.id, script).apply()
 
@@ -160,104 +175,127 @@ class UserApiManager @Inject constructor(
         // When the script calls lx.request(url, options, callback),
         // we make a real HTTP request via Ktor and send the response back.
         engine.onHttpRequest = { requestKey: String, url: String, optionsStr: String ->
-            scope.launch {
-                val options = JSONObject(optionsStr)
-                val method = options.optString("method", "get").lowercase()
+            val job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
+                    val options = JSONObject(optionsStr)
+                    val method = options.optString("method", "get").lowercase()
                     val headers = options.optJSONObject("headers")
                     val body = if (options.isNull("body")) null else options.optString("body", "")
                     val form = options.optJSONObject("form")
                     val formData = options.optJSONObject("formData")
-                    val timeout = options.optLong("timeout", 30000)
+                    val timeoutMs = options.optLong("timeout", 30_000L).coerceIn(1_000L, 120_000L)
                     val binary = options.optBoolean("binary", false)
 
                     android.util.Log.d("UserApi", "HTTP $method $url")
 
-                    val response = when (method) {
-                        "get" -> {
-                            httpClient.prepareGet(url) {
-                                headers?.let { h ->
-                                    h.keys().forEach { key -> header(key, h.getString(key)) }
-                                }
-                            }.execute()
+                    val result = withTimeout(timeoutMs) {
+                        val response = when (method) {
+                            "get" -> {
+                                httpClient.prepareGet(url) {
+                                    headers?.let { h ->
+                                        h.keys().forEach { key -> header(key, h.getString(key)) }
+                                    }
+                                }.execute()
+                            }
+                            "post" -> {
+                                httpClient.preparePost(url) {
+                                    headers?.let { h ->
+                                        h.keys().forEach { key -> header(key, h.getString(key)) }
+                                    }
+                                    when {
+                                        body != null -> {
+                                            contentType(ContentType.Application.Json)
+                                            setBody(body)
+                                        }
+                                        form != null -> {
+                                            val params = form.keys().asSequence().map { k ->
+                                                k to form.getString(k)
+                                            }.toList()
+                                            setBody(FormDataContent(io.ktor.http.Parameters.build {
+                                                params.forEach { (k, v) -> append(k, v) }
+                                            }))
+                                        }
+                                        formData != null -> {
+                                            setBody(formData.toString())
+                                        }
+                                    }
+                                }.execute()
+                            }
+                            else -> throw UnsupportedOperationException("HTTP method $method not supported")
                         }
-                        "post" -> {
-                            httpClient.preparePost(url) {
-                                headers?.let { h ->
-                                    h.keys().forEach { key -> header(key, h.getString(key)) }
-                                }
-                                when {
-                                    body != null -> {
-                                        contentType(ContentType.Application.Json)
-                                        setBody(body)
-                                    }
-                                    form != null -> {
-                                        val params = form.keys().asSequence().map { k ->
-                                            k to form.getString(k)
-                                        }.toList()
-                                        setBody(FormDataContent(io.ktor.http.Parameters.build {
-                                            params.forEach { (k, v) -> append(k, v) }
-                                        }))
-                                    }
-                                    formData != null -> {
-                                        setBody(formData.toString())
-                                    }
-                                }
-                            }.execute()
-                        }
-                        else -> throw UnsupportedOperationException("HTTP method $method not supported")
-                    }
 
-                    val statusCode = response.status.value
-                    val statusMessage = response.status.description
-                    val responseHeaders = JSONObject().apply {
-                        response.headers.forEach { name, values ->
-                            put(name, values.joinToString(", "))
+                        val statusCode = response.status.value
+                        val statusMessage = response.status.description
+                        val responseHeaders = JSONObject().apply {
+                            response.headers.forEach { name, values ->
+                                put(name, values.joinToString(", "))
+                            }
                         }
-                    }
-                    val responseBody = response.bodyAsText()
+                        val responseBody = response.bodyAsText()
 
-                    // Parse body as JSON if possible so the script can access
-                    // structured fields (e.g. body.code) instead of treating
-                    // everything as a raw string
-                    val bodyValue: Any = try {
-                        org.json.JSONObject(responseBody)
-                    } catch (_: Exception) {
-                        try {
-                            org.json.JSONArray(responseBody)
-                        } catch (_: Exception) {
+                        // Parse body as JSON if possible so the script can access
+                        // structured fields (e.g. body.code) instead of treating
+                        // everything as a raw string
+                        val bodyValue: Any = if (binary) {
                             responseBody
+                        } else {
+                            try {
+                                JSONObject(responseBody)
+                            } catch (_: Exception) {
+                                try {
+                                    JSONArray(responseBody)
+                                } catch (_: Exception) {
+                                    responseBody
+                                }
+                            }
+                        }
+
+                        android.util.Log.d("UserApi", "HTTP $method $url → status=$statusCode bodyLen=${responseBody.length} body=${responseBody.take(200)}")
+
+                        JSONObject().apply {
+                            put("statusCode", statusCode)
+                            put("statusMessage", statusMessage)
+                            put("headers", responseHeaders)
+                            put("body", bodyValue)
                         }
                     }
 
-                    val result = JSONObject().apply {
-                        put("statusCode", statusCode)
-                        put("statusMessage", statusMessage)
-                        put("headers", responseHeaders)
-                        put("body", bodyValue)
+                    // Send response back to script only if this engine is still active
+                    if (activeEngines[apiInfo.id] === engine) {
+                        engine.sendAction("response",
+                            JSONObject().apply {
+                                put("requestKey", requestKey)
+                                put("response", result)
+                            }.toString()
+                        )
                     }
-
-                    // Log response for debugging
-                    android.util.Log.d("UserApi", "HTTP $method $url → status=$statusCode bodyLen=${responseBody.length} body=${responseBody.take(200)}")
-
-                    // Send response back to script
-                    engine.sendAction("response",
-                        JSONObject().apply {
-                            put("requestKey", requestKey)
-                            put("response", result)
-                        }.toString()
-                    )
+                } catch (te: TimeoutCancellationException) {
+                    android.util.Log.w("UserApi", "HTTP $url TIMED OUT: ${te.message}")
+                    if (activeEngines[apiInfo.id] === engine) {
+                        engine.sendAction("response",
+                            JSONObject().apply {
+                                put("requestKey", requestKey)
+                                put("error", "HTTP request timeout")
+                            }.toString()
+                        )
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (e: Exception) {
-                    android.util.Log.e("UserApi", "HTTP $method $url FAILED: ${e.message}")
-                    // Send error back to script
-                    engine.sendAction("response",
-                        JSONObject().apply {
-                            put("requestKey", requestKey)
-                            put("error", e.message ?: "HTTP request failed")
-                        }.toString()
-                    )
+                    android.util.Log.e("UserApi", "HTTP $url FAILED: ${e.message}")
+                    if (activeEngines[apiInfo.id] === engine) {
+                        engine.sendAction("response",
+                            JSONObject().apply {
+                                put("requestKey", requestKey)
+                                put("error", e.message ?: "HTTP request failed")
+                            }.toString()
+                        )
+                    }
                 }
             }
+            pendingHttpRequests.put(requestKey, job)?.cancel()
+            job.invokeOnCompletion { pendingHttpRequests.remove(requestKey, job) }
+            job.start()
         }
 
         // === Cancel HTTP request ===
@@ -289,12 +327,11 @@ class UserApiManager @Inject constructor(
         }
 
         // === Init success: script loaded and called lx.send('inited', ...) ===
-        var initDataReceived = false
+        val initDataReceived = AtomicBoolean(false)
         var fallbackJob: kotlinx.coroutines.Job? = null
 
         engine.onInitSuccess = { initData: String? ->
-            if (initData != null && !initDataReceived) {
-                initDataReceived = true
+            if (initData != null && initDataReceived.compareAndSet(false, true)) {
                 android.util.Log.d("UserApi", "onInitSuccess with data: ${initData.take(300)}")
                 try {
                     val parsed = JSONObject(initData)
@@ -330,8 +367,6 @@ class UserApiManager @Inject constructor(
                                 registerAsSource(sourceId, updatedApiInfo)
                                 _status.value = UserApiStatus(status = true, apiInfo = updatedApiInfo)
                                 android.util.Log.d("UserApi", "Registered sources: ${sourcesMap.keys}")
-                                // Skip fallback registration
-                                initDataReceived = true
                             }
                         }
                     }
@@ -350,8 +385,8 @@ class UserApiManager @Inject constructor(
             // before callJS throws an UnhandledPromiseRejectionException
             val loadTime = loadTimeByApi[apiInfo.id] ?: 0L
             val inInitWindow = System.currentTimeMillis() - loadTime < 10000
-            if (!initDataReceived || inInitWindow) {
-                initDataReceived = true
+            if (!initDataReceived.get() || inInitWindow) {
+                initDataReceived.set(true)
                 if (inInitWindow) {
                     sourceRegistry.unregister(sourceId)
                     registeredSourceIds.remove(apiInfo.id)
@@ -398,6 +433,7 @@ class UserApiManager @Inject constructor(
             registeredSourceIds[apiInfo.id] = sourceId
         } else {
             android.util.Log.e("UserApi", "loadApi: loadScript FAILED for ${apiInfo.name}")
+            engine.destroy()
         }
     }
 
@@ -427,7 +463,7 @@ class UserApiManager @Inject constructor(
      */
     fun removeApi(apiId: String) {
         unloadApi(apiId)
-        _apiList.value = _apiList.value.filter { it.id != apiId }
+        _apiList.update { list -> list.filterNot { it.id == apiId } }
         saveApiList()
         scriptsStore.edit().remove(apiId).apply()
         if (getActiveId() == apiId) prefs.edit().remove("active_id").apply()
@@ -479,7 +515,9 @@ class UserApiManager @Inject constructor(
         activeEngines.keys.toList().forEach { unloadApi(it) }
         activeEngines.clear()
         registeredSourceIds.clear()
+        pendingHttpRequests.values.forEach { it.cancel() }
         pendingHttpRequests.clear()
+        loadTimeByApi.clear()
         scope.cancel()
     }
 

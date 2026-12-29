@@ -22,16 +22,19 @@ data class SourceInfo(
 
 @Singleton
 class SourceRegistry @Inject constructor() {
-    private val sources = mutableMapOf<OnlineSource, MusicSource>()
+    private val lock = Any()
+    private val sources = LinkedHashMap<OnlineSource, MusicSource>()
     private val sourceInfoList = mutableListOf<SourceInfo>()
 
-    fun register(source: MusicSource) {
+    fun register(source: MusicSource) = synchronized(lock) {
         sources[source.sourceId] = source
+        sourceInfoList.removeAll { it.id == source.sourceId }
         sourceInfoList.add(
             SourceInfo(
                 id = source.sourceId,
                 name = source.sourceName,
                 isEnabled = source.isEnabled,
+                isUserSource = source is UserApiSource,
                 supportedActions = if (source is UserApiSource) {
                     source.apiInfo.sources?.values?.firstOrNull()?.actions ?: emptyList()
                 } else {
@@ -41,28 +44,31 @@ class SourceRegistry @Inject constructor() {
         )
     }
 
-    fun unregister(sourceId: OnlineSource) {
+    fun unregister(sourceId: OnlineSource) = synchronized(lock) {
         sources.remove(sourceId)
         sourceInfoList.removeAll { it.id == sourceId }
     }
 
-    fun getSource(sourceId: OnlineSource): MusicSource? = sources[sourceId]
+    fun getSource(sourceId: OnlineSource): MusicSource? = synchronized(lock) { sources[sourceId] }
 
-    fun getAllSources(): List<MusicSource> = sources.values.toList()
+    fun getAllSources(): List<MusicSource> = synchronized(lock) { sources.values.toList() }
 
-    fun getAllSourceInfos(): List<SourceInfo> = sourceInfoList.toList()
+    fun getAllSourceInfos(): List<SourceInfo> = synchronized(lock) { sourceInfoList.toList() }
 
-    fun getEnabledSources(): List<MusicSource> =
+    fun getEnabledSources(): List<MusicSource> = synchronized(lock) {
         sources.values.filter { it.isEnabled }
+    }
 
-    fun getEnabledOnlineSources(): List<OnlineSource> =
+    fun getEnabledOnlineSources(): List<OnlineSource> = synchronized(lock) {
         sources.values.filter { it.isEnabled && it.sourceId != KnownSources.LOCAL }
             .map { it.sourceId }
+    }
 
     /** Find a source by name (case-insensitive partial match) */
-    fun findSourceByName(name: String): List<MusicSource> =
+    fun findSourceByName(name: String): List<MusicSource> = synchronized(lock) {
         sources.values.filter { it.sourceName.contains(name, ignoreCase = true) }
+    }
 
-    val isEmpty: Boolean get() = sources.isEmpty()
-    val count: Int get() = sources.size
+    val isEmpty: Boolean get() = synchronized(lock) { sources.isEmpty() }
+    val count: Int get() = synchronized(lock) { sources.size }
 }
