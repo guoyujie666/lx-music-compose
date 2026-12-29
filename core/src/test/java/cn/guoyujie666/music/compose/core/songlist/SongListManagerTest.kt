@@ -10,8 +10,10 @@ import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPOutputStream
@@ -88,6 +90,88 @@ class SongListManagerTest {
         """.trimIndent())))
 
         assertEquals(listOf("user_1", "user_2"), manager.lists.value.map { it.id })
+    }
+
+    @Test
+    fun songsCacheStaysConsistentAcrossMutationsAndAvoidsRepeatedDeserialization() {
+        val values = mutableMapOf<String, String>()
+        var readCount = 0
+        val context = mockk<Context>()
+        val preferences = mockk<SharedPreferences>()
+        val editor = mockk<SharedPreferences.Editor>()
+        every { context.getSharedPreferences("lx_songlists", Context.MODE_PRIVATE) } returns preferences
+        every { preferences.getString(any(), any()) } answers {
+            if (firstArg<String>().startsWith("songs_")) readCount++
+            values[firstArg()] ?: secondArg()
+        }
+        every { preferences.edit() } returns editor
+        every { editor.putString(any(), any()) } answers {
+            values[firstArg()] = secondArg()
+            editor
+        }
+        every { editor.remove(any()) } answers {
+            values.remove(firstArg())
+            editor
+        }
+        every { editor.apply() } returns Unit
+
+        val manager = SongListManager(context)
+        val s1 = song("s1")
+        val s2 = song("s2")
+
+        assertTrue(manager.addSong("love", s1))
+        assertFalse(manager.addSong("love", s1))
+        assertTrue(manager.addSong("love", s2))
+
+        val readsAfterPopulate = readCount
+        repeat(10) {
+            assertTrue(manager.containsSong("love", "s1"))
+            assertFalse(manager.containsSong("love", "missing"))
+            assertEquals(listOf(s1, s2), manager.getSongs("love"))
+        }
+        assertEquals(readsAfterPopulate, readCount)
+
+        assertTrue(manager.moveSong("love", "target", s1))
+        assertFalse(manager.containsSong("love", "s1"))
+        assertTrue(manager.containsSong("target", "s1"))
+
+        manager.removeSong("love", "s2")
+        assertEquals(emptyList<MusicInfo>(), manager.getSongs("love"))
+    }
+
+    @Test
+    fun atomicSnapshotKeepsSongsAndContainsConsistentUnderConcurrentMutations() {
+        val manager = SongListManager(context())
+        val songs = (0 until 40).map { song("track_$it") }
+        manager.setSongs("love", songs.take(20))
+
+        val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val writer = Thread {
+            runCatching {
+                repeat(100) { round ->
+                    val s = songs[round % songs.size]
+                    if (round % 2 == 0) manager.addSong("love", s) else manager.removeSong("love", s.id)
+                }
+            }.onFailure(errors::add)
+        }
+        val reader = Thread {
+            runCatching {
+                repeat(200) {
+                    val list = manager.getSongs("love")
+                    val ids = list.map { it.id }.toSet()
+                    assertEquals(list.size, ids.size)
+                    // After each read, containsSong must succeed without throwing or corrupting state.
+                    if (list.isNotEmpty()) {
+                        manager.containsSong("love", list.first().id)
+                    }
+                }
+            }.onFailure(errors::add)
+        }
+        writer.start()
+        reader.start()
+        writer.join()
+        reader.join()
+        assertTrue("Unexpected concurrency errors: $errors", errors.isEmpty())
     }
 
     private fun context(values: MutableMap<String, String> = mutableMapOf()): Context {

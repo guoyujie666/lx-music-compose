@@ -173,9 +173,13 @@ internal class WearSyncController @Inject constructor(
     private val scriptsPrefs = context.getSharedPreferences("lx_user_api_scripts", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val dataLayerTransport = WearDataLayerTransport(context)
-    private val bluetoothTransport = BluetoothRfcommTransport()
-    private val nsdDiscovery = LanNsdDiscovery(context)
+    // Lazily initialize sync transports so Hilt injection during cold start does not
+    // eagerly construct Wearable DataLayer, Bluetooth RFCOMM, or NSD system services.
+    private val dataLayerTransport by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { WearDataLayerTransport(context) }
+    private val bluetoothTransport by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { BluetoothRfcommTransport() }
+    private val nsdDiscoveryLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { LanNsdDiscovery(context) }
+    private val nsdDiscovery: LanNsdDiscovery get() = nsdDiscoveryLazy.value
+    private var nsdPeersJob: Job? = null
 
     private val _uiState = MutableStateFlow(loadInitialState())
     val uiState: StateFlow<WearSyncUiState> = _uiState.asStateFlow()
@@ -234,11 +238,6 @@ internal class WearSyncController @Inject constructor(
                     }
                 }
                 delay(100)
-            }
-        }
-        scope.launch {
-            nsdDiscovery.peers.collect { peers ->
-                _uiState.update { it.copy(discoveredPeers = peers) }
             }
         }
     }
@@ -317,12 +316,21 @@ internal class WearSyncController @Inject constructor(
     }
 
     fun startLanScan() {
+        if (nsdPeersJob == null) {
+            nsdPeersJob = scope.launch {
+                nsdDiscovery.peers.collect { peers ->
+                    _uiState.update { it.copy(discoveredPeers = peers) }
+                }
+            }
+        }
         _uiState.update { it.copy(isScanningLan = true) }
         nsdDiscovery.startDiscovery()
     }
 
     fun stopLanScan() {
-        nsdDiscovery.stopDiscovery()
+        if (nsdDiscoveryLazy.isInitialized()) {
+            nsdDiscovery.stopDiscovery()
+        }
         _uiState.update { it.copy(isScanningLan = false) }
     }
 

@@ -28,15 +28,24 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.boolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -77,19 +86,54 @@ class UserApiManager @Inject constructor(
     private val scriptsStore = context.getSharedPreferences("lx_user_api_scripts", Context.MODE_PRIVATE)
 
     // Active engine instances, keyed by apiId
-    private val activeEngines = mutableMapOf<String, QuickJsEngine>()
+    private val engineStateLock = Any()
+    private val activeEngines = ConcurrentHashMap<String, QuickJsEngine>()
 
     // Map of apiId → userApiSourceId (e.g., "user_api_1" → SourceRegistry id)
-    private val registeredSourceIds = mutableMapOf<String, String>()
+    private val registeredSourceIds = ConcurrentHashMap<String, String>()
 
     // Coroutine scope for HTTP requests from scripts
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Track pending HTTP requests from scripts (requestKey → Job for cancellation)
-    private val pendingHttpRequests = mutableMapOf<String, kotlinx.coroutines.Job>()
+    // Track pending HTTP requests from scripts, scoped per (engine identity, requestKey)
+    private class PendingHttpRequestKey(
+        val engine: QuickJsEngine,
+        val requestKey: String,
+    ) {
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is PendingHttpRequestKey && engine === other.engine && requestKey == other.requestKey)
+
+        override fun hashCode(): Int =
+            31 * System.identityHashCode(engine) + requestKey.hashCode()
+    }
+    private val pendingHttpRequests = ConcurrentHashMap<PendingHttpRequestKey, Job>()
 
     // Track script load time to handle init window for UnhandledPromiseRejectionException
-    private val loadTimeByApi = mutableMapOf<String, Long>()
+    private val loadTimeByApi = ConcurrentHashMap<String, Long>()
+
+    private fun detachPendingRequestsLocked(engine: QuickJsEngine): List<Job> {
+        val cancelled = mutableListOf<Job>()
+        val iterator = pendingHttpRequests.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key.engine === engine) {
+                if (pendingHttpRequests.remove(entry.key, entry.value)) {
+                    cancelled.add(entry.value)
+                }
+            }
+        }
+        return cancelled
+    }
+
+    private fun clearEngineCallbacks(engine: QuickJsEngine) {
+        engine.onHttpRequest = null
+        engine.onCancelRequest = null
+        engine.onApiAction = null
+        engine.onLog = null
+        engine.onInitSuccess = null
+        engine.onInitFailed = null
+        engine.onShowUpdateAlert = null
+    }
 
     init {
         // Load saved APIs on startup
@@ -114,15 +158,21 @@ class UserApiManager @Inject constructor(
     }
 
     private fun saveApiList() {
-        val arr = buildString {
-            append("[")
-            _apiList.value.forEachIndexed { i, api ->
-                if (i > 0) append(",")
-                append("""{"id":"${api.id}","name":"${api.name}","description":"${api.description}","version":"${api.version}","author":"${api.author}","homepage":"${api.homepage}","allowShowUpdateAlert":${api.allowShowUpdateAlert}}""")
-            }
-            append("]")
+        val arr = JSONArray()
+        _apiList.value.forEach { api ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", api.id)
+                    put("name", api.name)
+                    put("description", api.description)
+                    put("version", api.version)
+                    put("author", api.author)
+                    put("homepage", api.homepage)
+                    put("allowShowUpdateAlert", api.allowShowUpdateAlert)
+                }
+            )
         }
-        prefs.edit().putString("api_list_json", arr).apply()
+        prefs.edit().putString("api_list_json", arr.toString()).apply()
     }
 
     /**
@@ -140,7 +190,7 @@ class UserApiManager @Inject constructor(
         }
 
         val apiInfo = metadata.copy()
-        _apiList.value = _apiList.value + apiInfo
+        _apiList.update { it + apiInfo }
         saveApiList()
         scriptsStore.edit().putString(apiInfo.id, script).apply()
 
@@ -151,126 +201,179 @@ class UserApiManager @Inject constructor(
      * Load a user API script into the QuickJS engine.
      */
     fun loadApi(apiInfo: UserApiInfo) {
-        // Re-register if already loaded
-        activeEngines.remove(apiInfo.id)?.destroy()
         val sourceId = "user_api_${apiInfo.id}"
         val engine = QuickJsEngine(context)
+        val loadStartTime = System.currentTimeMillis()
+
+        fun isCurrentEngine(): Boolean = activeEngines[apiInfo.id] === engine
 
         // === HTTP request forwarding from script ===
         // When the script calls lx.request(url, options, callback),
         // we make a real HTTP request via Ktor and send the response back.
-        engine.onHttpRequest = { requestKey: String, url: String, optionsStr: String ->
-            scope.launch {
-                val options = JSONObject(optionsStr)
-                val method = options.optString("method", "get").lowercase()
+        engine.onHttpRequest = onHttp@{ requestKey: String, url: String, optionsStr: String ->
+            if (!isCurrentEngine()) return@onHttp
+            val job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
+                    val options = JSONObject(optionsStr)
+                    val method = options.optString("method", "get").lowercase()
                     val headers = options.optJSONObject("headers")
                     val body = if (options.isNull("body")) null else options.optString("body", "")
                     val form = options.optJSONObject("form")
                     val formData = options.optJSONObject("formData")
-                    val timeout = options.optLong("timeout", 30000)
+                    val timeoutMs = options.optLong("timeout", 30_000L).coerceIn(1_000L, 120_000L)
                     val binary = options.optBoolean("binary", false)
 
                     android.util.Log.d("UserApi", "HTTP $method $url")
 
-                    val response = when (method) {
-                        "get" -> {
-                            httpClient.prepareGet(url) {
-                                headers?.let { h ->
-                                    h.keys().forEach { key -> header(key, h.getString(key)) }
-                                }
-                            }.execute()
+                    val result = withTimeout(timeoutMs) {
+                        val response = when (method) {
+                            "get" -> {
+                                httpClient.prepareGet(url) {
+                                    headers?.let { h ->
+                                        h.keys().forEach { key -> header(key, h.getString(key)) }
+                                    }
+                                }.execute()
+                            }
+                            "post" -> {
+                                httpClient.preparePost(url) {
+                                    headers?.let { h ->
+                                        h.keys().forEach { key -> header(key, h.getString(key)) }
+                                    }
+                                    when {
+                                        body != null -> {
+                                            contentType(ContentType.Application.Json)
+                                            setBody(body)
+                                        }
+                                        form != null -> {
+                                            val params = form.keys().asSequence().map { k ->
+                                                k to form.getString(k)
+                                            }.toList()
+                                            setBody(FormDataContent(io.ktor.http.Parameters.build {
+                                                params.forEach { (k, v) -> append(k, v) }
+                                            }))
+                                        }
+                                        formData != null -> {
+                                            setBody(formData.toString())
+                                        }
+                                    }
+                                }.execute()
+                            }
+                            else -> throw UnsupportedOperationException("HTTP method $method not supported")
                         }
-                        "post" -> {
-                            httpClient.preparePost(url) {
-                                headers?.let { h ->
-                                    h.keys().forEach { key -> header(key, h.getString(key)) }
-                                }
-                                when {
-                                    body != null -> {
-                                        contentType(ContentType.Application.Json)
-                                        setBody(body)
-                                    }
-                                    form != null -> {
-                                        val params = form.keys().asSequence().map { k ->
-                                            k to form.getString(k)
-                                        }.toList()
-                                        setBody(FormDataContent(io.ktor.http.Parameters.build {
-                                            params.forEach { (k, v) -> append(k, v) }
-                                        }))
-                                    }
-                                    formData != null -> {
-                                        setBody(formData.toString())
-                                    }
-                                }
-                            }.execute()
-                        }
-                        else -> throw UnsupportedOperationException("HTTP method $method not supported")
-                    }
 
-                    val statusCode = response.status.value
-                    val statusMessage = response.status.description
-                    val responseHeaders = JSONObject().apply {
-                        response.headers.forEach { name, values ->
-                            put(name, values.joinToString(", "))
+                        val statusCode = response.status.value
+                        val statusMessage = response.status.description
+                        val responseHeaders = JSONObject().apply {
+                            response.headers.forEach { name, values ->
+                                put(name, values.joinToString(", "))
+                            }
                         }
-                    }
-                    val responseBody = response.bodyAsText()
+                        val responseBody = response.bodyAsText()
 
-                    // Parse body as JSON if possible so the script can access
-                    // structured fields (e.g. body.code) instead of treating
-                    // everything as a raw string
-                    val bodyValue: Any = try {
-                        org.json.JSONObject(responseBody)
-                    } catch (_: Exception) {
-                        try {
-                            org.json.JSONArray(responseBody)
-                        } catch (_: Exception) {
+                        // Parse body as JSON if possible so the script can access
+                        // structured fields (e.g. body.code) instead of treating
+                        // everything as a raw string
+                        val bodyValue: Any = if (binary) {
                             responseBody
+                        } else {
+                            try {
+                                JSONObject(responseBody)
+                            } catch (_: Exception) {
+                                try {
+                                    JSONArray(responseBody)
+                                } catch (_: Exception) {
+                                    responseBody
+                                }
+                            }
+                        }
+
+                        android.util.Log.d("UserApi", "HTTP $method $url → status=$statusCode bodyLen=${responseBody.length} body=${responseBody.take(200)}")
+
+                        JSONObject().apply {
+                            put("statusCode", statusCode)
+                            put("statusMessage", statusMessage)
+                            put("headers", responseHeaders)
+                            put("body", bodyValue)
                         }
                     }
 
-                    val result = JSONObject().apply {
-                        put("statusCode", statusCode)
-                        put("statusMessage", statusMessage)
-                        put("headers", responseHeaders)
-                        put("body", bodyValue)
+                    // Atomically verify engine is still active while sending response
+                    val responsePayload = JSONObject().apply {
+                        put("requestKey", requestKey)
+                        put("response", result)
+                    }.toString()
+                    synchronized(engineStateLock) {
+                        if (isCurrentEngine()) {
+                            engine.sendAction("response", responsePayload)
+                        }
                     }
-
-                    // Log response for debugging
-                    android.util.Log.d("UserApi", "HTTP $method $url → status=$statusCode bodyLen=${responseBody.length} body=${responseBody.take(200)}")
-
-                    // Send response back to script
-                    engine.sendAction("response",
-                        JSONObject().apply {
-                            put("requestKey", requestKey)
-                            put("response", result)
-                        }.toString()
-                    )
+                } catch (te: TimeoutCancellationException) {
+                    android.util.Log.w("UserApi", "HTTP $url TIMED OUT: ${te.message}")
+                    val errorPayload = JSONObject().apply {
+                        put("requestKey", requestKey)
+                        put("error", "HTTP request timeout")
+                    }.toString()
+                    synchronized(engineStateLock) {
+                        if (isCurrentEngine()) {
+                            engine.sendAction("response", errorPayload)
+                        }
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (e: Exception) {
-                    android.util.Log.e("UserApi", "HTTP $method $url FAILED: ${e.message}")
-                    // Send error back to script
-                    engine.sendAction("response",
-                        JSONObject().apply {
-                            put("requestKey", requestKey)
-                            put("error", e.message ?: "HTTP request failed")
-                        }.toString()
-                    )
+                    android.util.Log.e("UserApi", "HTTP $url FAILED: ${e.message}")
+                    val errorPayload = JSONObject().apply {
+                        put("requestKey", requestKey)
+                        put("error", e.message ?: "HTTP request failed")
+                    }.toString()
+                    synchronized(engineStateLock) {
+                        if (isCurrentEngine()) {
+                            engine.sendAction("response", errorPayload)
+                        }
+                    }
                 }
             }
+            val pendingKey = PendingHttpRequestKey(engine, requestKey)
+            var replacedJob: Job? = null
+            val registered = synchronized(engineStateLock) {
+                if (!isCurrentEngine()) {
+                    false
+                } else {
+                    replacedJob = pendingHttpRequests.put(pendingKey, job)
+                    true
+                }
+            }
+            replacedJob?.cancel()
+            if (!registered) {
+                job.cancel()
+                return@onHttp
+            }
+            job.invokeOnCompletion {
+                synchronized(engineStateLock) {
+                    pendingHttpRequests.remove(pendingKey, job)
+                }
+            }
+            job.start()
         }
 
         // === Cancel HTTP request ===
         engine.onCancelRequest = { requestKey: String ->
-            pendingHttpRequests.remove(requestKey)?.cancel()
+            val pendingKey = PendingHttpRequestKey(engine, requestKey)
+            val toCancel = synchronized(engineStateLock) {
+                pendingHttpRequests.remove(pendingKey)
+            }
+            toCancel?.cancel()
         }
 
         // === API response from script (musicUrl/lyric/pic results) ===
-        engine.onApiAction = { action: String, data: String ->
+        engine.onApiAction = onAction@{ action: String, data: String ->
             if (action == "response") {
                 // Script is responding to our musicUrl/lyric/pic query
                 try {
-                    val bridge = sourceRegistry.getSource(sourceId) as? UserApiSourceBridge
+                    val bridge = synchronized(engineStateLock) {
+                        if (!isCurrentEngine()) null
+                        else sourceRegistry.getSource(sourceId) as? UserApiSourceBridge
+                    }
                     if (bridge != null) {
                         val reqKey = try {
                             JSONObject(data).optString("requestKey", "")
@@ -282,102 +385,113 @@ class UserApiManager @Inject constructor(
             // "init" is handled in onInitSuccess
         }
 
-        engine.onLog = { type: String, message: String ->
+        engine.onLog = onLog@{ type: String, message: String ->
+            val active = synchronized(engineStateLock) { isCurrentEngine() }
+            if (!active) return@onLog
             scope.launch {
                 eventBus.emit(AppEvent.ApiLog(type, message))
             }
         }
 
         // === Init success: script loaded and called lx.send('inited', ...) ===
-        var initDataReceived = false
+        val initDataReceived = AtomicBoolean(false)
         var fallbackJob: kotlinx.coroutines.Job? = null
 
-        engine.onInitSuccess = { initData: String? ->
-            if (initData != null && !initDataReceived) {
-                initDataReceived = true
-                android.util.Log.d("UserApi", "onInitSuccess with data: ${initData.take(300)}")
-                try {
-                    val parsed = JSONObject(initData)
-                    val info = parsed.optJSONObject("info")
-                    val status = parsed.optBoolean("status", false)
-
-                    if (status && info != null) {
-                        val sourcesObj = info.optJSONObject("sources")
-                        if (sourcesObj != null) {
-                            // Parse sources from script's init data
-                            val sourcesMap = mutableMapOf<String, UserApiSourceInfo>()
-                            val sourceNames = listOf("kw", "kg", "tx", "wy", "mg", "local")
-                            for (srcName in sourceNames) {
-                                val srcObj = sourcesObj.optJSONObject(srcName) ?: continue
-                                if (srcObj.optString("type", "") != "music") continue
-                                val actions = srcObj.optJSONArray("actions")?.let { arr ->
-                                    (0 until arr.length()).map { arr.getString(it) }
-                                } ?: emptyList()
-                                val qualitys = srcObj.optJSONArray("qualitys")?.let { arr ->
-                                    (0 until arr.length()).map { arr.getString(it) }
-                                } ?: emptyList()
-                                sourcesMap[srcName] = UserApiSourceInfo(
-                                    name = apiInfo.name,
-                                    type = "music",
-                                    actions = actions,
-                                    qualitys = qualitys
-                                )
-                            }
-
-                            // Update apiInfo with parsed sources
-                            if (sourcesMap.isNotEmpty()) {
-                                val updatedApiInfo = apiInfo.copy(sources = sourcesMap)
-                                registerAsSource(sourceId, updatedApiInfo)
-                                _status.value = UserApiStatus(status = true, apiInfo = updatedApiInfo)
-                                android.util.Log.d("UserApi", "Registered sources: ${sourcesMap.keys}")
-                                // Skip fallback registration
-                                initDataReceived = true
-                            }
+        engine.onInitSuccess = onInitOk@{ initData: String? ->
+            if (initData == null) return@onInitOk
+            val sourcesMap = try {
+                val parsed = JSONObject(initData)
+                val info = parsed.optJSONObject("info")
+                val status = parsed.optBoolean("status", false)
+                if (!status || info == null) {
+                    emptyMap()
+                } else {
+                    val sourcesObj = info.optJSONObject("sources")
+                    if (sourcesObj == null) {
+                        emptyMap()
+                    } else {
+                        val map = mutableMapOf<String, UserApiSourceInfo>()
+                        val sourceNames = listOf("kw", "kg", "tx", "wy", "mg", "local")
+                        for (srcName in sourceNames) {
+                            val srcObj = sourcesObj.optJSONObject(srcName) ?: continue
+                            if (srcObj.optString("type", "") != "music") continue
+                            val actions = srcObj.optJSONArray("actions")?.let { arr ->
+                                (0 until arr.length()).map { arr.getString(it) }
+                            } ?: emptyList()
+                            val qualitys = srcObj.optJSONArray("qualitys")?.let { arr ->
+                                (0 until arr.length()).map { arr.getString(it) }
+                            } ?: emptyList()
+                            map[srcName] = UserApiSourceInfo(
+                                name = apiInfo.name,
+                                type = "music",
+                                actions = actions,
+                                qualitys = qualitys
+                            )
                         }
+                        map
                     }
-                } catch (e: Exception) {
-                    android.util.Log.e("UserApi", "Failed to parse init data: ${e.message}")
                 }
+            } catch (e: Exception) {
+                android.util.Log.e("UserApi", "Failed to parse init data: ${e.message}")
+                return@onInitOk
             }
 
-        }
-
-        engine.onInitFailed = { error ->
-            fallbackJob?.cancel()
-            fallbackJob = null
-            // Unregister source during the init window (first 10s after loadScript)
-            // This handles the race where onInitSuccess registers the source
-            // before callJS throws an UnhandledPromiseRejectionException
-            val loadTime = loadTimeByApi[apiInfo.id] ?: 0L
-            val inInitWindow = System.currentTimeMillis() - loadTime < 10000
-            if (!initDataReceived || inInitWindow) {
-                initDataReceived = true
-                if (inInitWindow) {
-                    sourceRegistry.unregister(sourceId)
-                    registeredSourceIds.remove(apiInfo.id)
-                    android.util.Log.d("UserApi", "Init failed during init window, unregistered $sourceId")
+            synchronized(engineStateLock) {
+                if (!isCurrentEngine()) return@onInitOk
+                if (!initDataReceived.compareAndSet(false, true)) return@onInitOk
+                android.util.Log.d("UserApi", "onInitSuccess with data: ${initData.take(300)}")
+                if (sourcesMap.isNotEmpty()) {
+                    val updatedApiInfo = apiInfo.copy(sources = sourcesMap)
+                    registeredSourceIds[apiInfo.id] = sourceId
+                    registerAsSource(sourceId, updatedApiInfo)
+                    _status.value = UserApiStatus(status = true, apiInfo = updatedApiInfo)
+                    android.util.Log.d("UserApi", "Registered sources: ${sourcesMap.keys}")
                 }
             }
-            _status.value = UserApiStatus(
-                status = false,
-                message = error,
-                apiInfo = apiInfo
-            )
-            _updateAlert.value = UserApiUpdateAlert(
-                name = apiInfo.name,
-                log = "初始化失败: $error",
-                updateUrl = null,
-                isError = true
-            )
         }
 
-        engine.onShowUpdateAlert = { log, updateUrl ->
-            android.util.Log.d("UserApi", "Update alert from ${apiInfo.name}: $log, url=$updateUrl")
-            _updateAlert.value = UserApiUpdateAlert(
-                name = apiInfo.name,
-                log = log,
-                updateUrl = updateUrl
-            )
+        engine.onInitFailed = onInitFail@{ error ->
+            synchronized(engineStateLock) {
+                if (!isCurrentEngine()) return@onInitFail
+                fallbackJob?.cancel()
+                fallbackJob = null
+                // Unregister source during the init window (first 10s after loadScript)
+                // This handles the race where onInitSuccess registers the source
+                // before callJS throws an UnhandledPromiseRejectionException
+                val loadTime = loadTimeByApi[apiInfo.id] ?: loadStartTime
+                val inInitWindow = System.currentTimeMillis() - loadTime < 10000
+                if (!initDataReceived.get() || inInitWindow) {
+                    initDataReceived.set(true)
+                    if (inInitWindow) {
+                        sourceRegistry.unregister(sourceId)
+                        registeredSourceIds.remove(apiInfo.id, sourceId)
+                        android.util.Log.d("UserApi", "Init failed during init window, unregistered $sourceId")
+                    }
+                }
+                _status.value = UserApiStatus(
+                    status = false,
+                    message = error,
+                    apiInfo = apiInfo
+                )
+                _updateAlert.value = UserApiUpdateAlert(
+                    name = apiInfo.name,
+                    log = "初始化失败: $error",
+                    updateUrl = null,
+                    isError = true
+                )
+            }
+        }
+
+        engine.onShowUpdateAlert = onAlert@{ log, updateUrl ->
+            synchronized(engineStateLock) {
+                if (!isCurrentEngine()) return@onAlert
+                android.util.Log.d("UserApi", "Update alert from ${apiInfo.name}: $log, url=$updateUrl")
+                _updateAlert.value = UserApiUpdateAlert(
+                    name = apiInfo.name,
+                    log = log,
+                    updateUrl = updateUrl
+                )
+            }
         }
 
         // Build script info bundle and load
@@ -391,13 +505,53 @@ class UserApiManager @Inject constructor(
             putString("script", scriptsStore.getString(apiInfo.id, "") ?: "")
         }
 
+        // Register engine BEFORE loadScript so fast HTTP requests / init callbacks
+        // fired during script evaluation are not dropped, and atomically retire any old engine.
+        var previousEngine: QuickJsEngine? = null
+        var previousJobs: List<Job> = emptyList()
+        synchronized(engineStateLock) {
+            previousEngine = activeEngines.put(apiInfo.id, engine)
+            loadTimeByApi[apiInfo.id] = loadStartTime
+            if (previousEngine != null) {
+                clearEngineCallbacks(previousEngine!!)
+                previousJobs = detachPendingRequestsLocked(previousEngine!!)
+                registeredSourceIds.remove(apiInfo.id)?.let { sourceRegistry.unregister(it) }
+            }
+        }
+        previousJobs.forEach { it.cancel() }
+        previousEngine?.destroy()
+
         if (engine.loadScript(bundle)) {
-            loadTimeByApi[apiInfo.id] = System.currentTimeMillis()
             android.util.Log.d("UserApi", "loadApi: loadScript OK, waiting for init...")
-            activeEngines[apiInfo.id] = engine
-            registeredSourceIds[apiInfo.id] = sourceId
+            var staleJobs: List<Job> = emptyList()
+            val stillCurrent = synchronized(engineStateLock) {
+                if (isCurrentEngine()) {
+                    registeredSourceIds[apiInfo.id] = sourceId
+                    true
+                } else {
+                    clearEngineCallbacks(engine)
+                    staleJobs = detachPendingRequestsLocked(engine)
+                    false
+                }
+            }
+            if (!stillCurrent) {
+                staleJobs.forEach { it.cancel() }
+                engine.destroy()
+            }
         } else {
             android.util.Log.e("UserApi", "loadApi: loadScript FAILED for ${apiInfo.name}")
+            val failedJobs = synchronized(engineStateLock) {
+                clearEngineCallbacks(engine)
+                if (activeEngines.remove(apiInfo.id, engine)) {
+                    loadTimeByApi.remove(apiInfo.id, loadStartTime)
+                    if (registeredSourceIds.remove(apiInfo.id, sourceId)) {
+                        sourceRegistry.unregister(sourceId)
+                    }
+                }
+                detachPendingRequestsLocked(engine)
+            }
+            failedJobs.forEach { it.cancel() }
+            engine.destroy()
         }
     }
 
@@ -405,21 +559,31 @@ class UserApiManager @Inject constructor(
      * Send an action to a loaded script (for musicUrl/lyric/pic queries).
      */
     fun sendAction(apiId: String, action: String, data: String): Boolean {
-        return activeEngines[apiId]?.sendAction(action, data) ?: false
+        return synchronized(engineStateLock) {
+            activeEngines[apiId]?.sendAction(action, data) ?: false
+        }
     }
 
     /**
      * Unload and destroy a script engine.
      */
     fun unloadApi(apiId: String) {
-        val engine = activeEngines.remove(apiId) ?: return
-        val sourceId = registeredSourceIds.remove(apiId)
-
-        // Unregister from SourceRegistry
-        sourceId?.let { sourceRegistry.unregister(it) }
-
-        engine.destroy()
-        _status.value = UserApiStatus(status = false)
+        var detachedEngine: QuickJsEngine? = null
+        var cancelledJobs: List<Job> = emptyList()
+        synchronized(engineStateLock) {
+            val engine = activeEngines.remove(apiId) ?: return
+            detachedEngine = engine
+            clearEngineCallbacks(engine)
+            val sourceId = registeredSourceIds.remove(apiId)
+            loadTimeByApi.remove(apiId)
+            cancelledJobs = detachPendingRequestsLocked(engine)
+            sourceId?.let { sourceRegistry.unregister(it) }
+            if (_status.value.apiInfo?.id == apiId || activeEngines.isEmpty()) {
+                _status.value = UserApiStatus(status = false)
+            }
+        }
+        cancelledJobs.forEach { it.cancel() }
+        detachedEngine?.destroy()
     }
 
     /**
@@ -427,7 +591,7 @@ class UserApiManager @Inject constructor(
      */
     fun removeApi(apiId: String) {
         unloadApi(apiId)
-        _apiList.value = _apiList.value.filter { it.id != apiId }
+        _apiList.update { list -> list.filterNot { it.id == apiId } }
         saveApiList()
         scriptsStore.edit().remove(apiId).apply()
         if (getActiveId() == apiId) prefs.edit().remove("active_id").apply()
@@ -476,10 +640,21 @@ class UserApiManager @Inject constructor(
      * Clean up all engines (call on app exit).
      */
     fun destroyAll() {
-        activeEngines.keys.toList().forEach { unloadApi(it) }
-        activeEngines.clear()
-        registeredSourceIds.clear()
-        pendingHttpRequests.clear()
+        val enginesToDestroy: List<QuickJsEngine>
+        val jobsToCancel: List<Job>
+        synchronized(engineStateLock) {
+            enginesToDestroy = activeEngines.values.toList()
+            enginesToDestroy.forEach { clearEngineCallbacks(it) }
+            registeredSourceIds.values.toList().forEach { sourceRegistry.unregister(it) }
+            activeEngines.clear()
+            registeredSourceIds.clear()
+            jobsToCancel = pendingHttpRequests.values.toList()
+            pendingHttpRequests.clear()
+            loadTimeByApi.clear()
+            _status.value = UserApiStatus(status = false)
+        }
+        jobsToCancel.forEach { it.cancel() }
+        enginesToDestroy.forEach { it.destroy() }
         scope.cancel()
     }
 
