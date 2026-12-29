@@ -203,7 +203,7 @@ private fun WearCurrentSongOverview(
                 verticalArrangement = Arrangement.spacedBy(if (small) 1.dp else 3.dp)) {
                 WearTrackCover(track.artworkUri ?: track.mediaId?.takeIf(::isLocalAudioReference),
                     size = if (small) 30.dp else 40.dp)
-                Text(track.title, Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleSmall,
+                Text(track.title, Modifier.fillMaxWidth().scrollLongTitle(), style = MaterialTheme.typography.titleSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 Text(track.artist, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,

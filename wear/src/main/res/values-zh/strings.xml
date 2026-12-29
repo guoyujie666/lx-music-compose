@@ -360,6 +360,11 @@
     <string name="quality_320k">320k 高品</string>
     <string name="quality_flac">FLAC 无损</string>
     <string name="quality_flac24bit">FLAC Hi-Res</string>
+    <string name="local_quality_hi_res">Hi-Res</string>
+    <string name="local_quality_sq">SQ</string>
+    <string name="local_quality_hq">HQ</string>
+    <string name="local_quality_standard">STD</string>
+    <string name="online_quality_24bit">24bit</string>
 
     <string name="about_version">版本 %1$s</string>
     <string name="about_repository">项目仓库</string>

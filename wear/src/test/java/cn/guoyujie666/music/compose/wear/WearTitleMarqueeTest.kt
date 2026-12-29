@@ -4,8 +4,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -19,6 +21,25 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class WearTitleMarqueeTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun qualityBadgeRemainsFixedWhileLongTitleMoves() {
+        val title = "A very long song title that never fits beside its quality badge"
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            WearMusicScaffold(isWatch = true) {
+                WearTrackRow(WearTrack(title, "Artist"), onClick = {}, localQuality = WearLocalAudioQuality.HiRes)
+            }
+        }
+        val badge = compose.onNodeWithTag("wear-local-quality-badge", useUnmergedTree = true)
+        compose.mainClock.advanceTimeBy(400)
+        val before = compose.onNodeWithText(title).captureToImage().asAndroidBitmap()
+        val badgeBefore = badge.captureToImage().asAndroidBitmap()
+        val badgeBounds = badge.fetchSemanticsNode().boundsInRoot
+        compose.mainClock.advanceTimeBy(2_000)
+        assertFalse(before.sameAs(compose.onNodeWithText(title).captureToImage().asAndroidBitmap()))
+        assertTrue(badgeBefore.sameAs(badge.captureToImage().asAndroidBitmap()))
+        assertEquals(badgeBounds, badge.fetchSemanticsNode().boundsInRoot)
+    }
 
     @Test fun onlyOverflowingTitlesMoveAfterInitialPause() {
         val longTitle = "A very long song title that cannot fit in the available width"

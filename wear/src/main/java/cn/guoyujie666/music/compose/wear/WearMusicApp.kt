@@ -824,7 +824,10 @@ internal fun WearMusicApp(
                                     true
                                 } else {
                                     val played = playlistCallbacks.onPlayPlaylistSongs(songs, index, record)
-                                    if (played) popToPlayer()
+                                    if (played) {
+                                        openPlaylistPlayer = true
+                                        popToPlayer()
+                                    }
                                     played
                                 }
                             },
@@ -1080,6 +1083,7 @@ internal fun WearMusicApp(
                         onRefresh = onRefreshLibrary,
                         onPlayTracks = { tracks, index, shuffle ->
                             if (onPlayLocalTracks(tracks, index, shuffle)) {
+                                openPlaylistPlayer = true
                                 popToPlayer()
                             }
                         },
@@ -1263,6 +1267,7 @@ internal fun WearMusicApp(
                         onClearCompleted = phase4Callbacks.onClearCompletedDownloads,
                         onPlayDownloaded = { files, index ->
                             if (phase4Callbacks.onPlayDownloadedFiles(files, index)) {
+                                openPlaylistPlayer = true
                                 popToPlayer()
                             }
                         },

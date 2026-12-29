@@ -131,7 +131,7 @@ internal fun PlaylistDuplicatesScreen(
                         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                         transformation = SurfaceTransformation(spec),
                     ) {
-                        Text(group.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(group.displayTitle, modifier = Modifier.scrollLongTitle(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 items(group.entries, key = { "dup_${it.indexInList}_${it.song.id}" }) { entry ->

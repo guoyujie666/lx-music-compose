@@ -303,7 +303,7 @@ private fun WearCoverGallery(
                     }
                 }
                 CoverFlowCaptionLine(track.title, animateCaption, "title", Modifier.weight(1f)) { text, modifier ->
-                    Text(text, modifier = modifier, style = MaterialTheme.typography.titleSmall,
+                    Text(text, modifier = modifier.scrollLongTitle(), style = MaterialTheme.typography.titleSmall,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.width(17.dp))

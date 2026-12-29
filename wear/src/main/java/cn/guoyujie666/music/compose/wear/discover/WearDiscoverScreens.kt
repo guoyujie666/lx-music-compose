@@ -72,6 +72,8 @@ import cn.guoyujie666.music.compose.wear.WearDialog
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearTrackCover
 import cn.guoyujie666.music.compose.wear.WearTrackRow
+import cn.guoyujie666.music.compose.wear.WearQualityBadge
+import cn.guoyujie666.music.compose.wear.onlineSearchQualityBadge
 import cn.guoyujie666.music.compose.wear.library.WearTextInputDialog
 import cn.guoyujie666.music.compose.wear.library.toWearTrack
 import cn.guoyujie666.music.compose.wear.wearSourceName
@@ -349,6 +351,7 @@ internal fun WearSearchScreen(
                     itemsIndexed(uiState.songResults, key = { idx, s -> "${s.source}_${s.id}_$idx" }) { index, song ->
                         OnlineTrackSwipeRow(
                             song = song,
+                            qualityBadge = song.onlineSearchQualityBadge(),
                             isCurrent = currentMediaId != null && currentMediaId == song.id,
                             isPlaying = isPlaying,
                             transformation = SurfaceTransformation(spec),
@@ -949,6 +952,7 @@ private fun OnlineTrackSwipeRow(
     onOpenDetail: () -> Unit,
     scope: kotlinx.coroutines.CoroutineScope,
     modifier: Modifier = Modifier,
+    qualityBadge: WearQualityBadge? = null,
 ) {
     val revealState = rememberRevealState()
     val triggerPlayNext: () -> Unit = {
@@ -991,6 +995,7 @@ private fun OnlineTrackSwipeRow(
     ) {
         WearTrackRow(
             track = song.toWearTrack(),
+            qualityBadge = qualityBadge,
             onClick = onPlay,
             isCurrent = isCurrent,
             isPlaying = isCurrent && isPlaying,

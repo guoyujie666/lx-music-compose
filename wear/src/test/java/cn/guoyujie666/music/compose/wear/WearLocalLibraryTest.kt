@@ -43,7 +43,7 @@ class WearLocalLibraryTest {
     }
 
     @Test
-    @Config(sdk = [26, 29])
+    @Config(sdk = [26, 29, 35])
     fun queriesOnlyAvailableColumnsAndKeepsTheFolderName() = runBlocking {
         val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
         val legacy = Build.VERSION.SDK_INT < 29
@@ -66,13 +66,17 @@ class WearLocalLibraryTest {
                 assertEquals(if (legacy) "_data" else "relative_path", requireNotNull(projection)[5])
                 assertEquals(!legacy, requireNotNull(selection).contains("is_pending"))
                 return MatrixCursor(projection).apply {
-                    addRow(arrayOf<Any>(42L, "Track", "Artist", "track.mp3", "Album", path, 1234L))
+                    val base = arrayOf<Any>(42L, "Track", "Artist", "track.mp3", "Album", path, 1234L, 10240L, 3600L)
+                    addRow(if (Build.VERSION.SDK_INT >= 30) base + 123L else base)
                 }
             }
         })
         val track = readWearLocalMusic(resolver).single()
         assertEquals("Running", track.folder)
         assertEquals(1234L, track.durationMs)
+        assertEquals(10240L, track.sizeBytes)
+        assertEquals(3600L, track.modifiedSeconds)
+        assertEquals(if (Build.VERSION.SDK_INT >= 30) 123L else null, track.generationModified)
     }
 
     @Test

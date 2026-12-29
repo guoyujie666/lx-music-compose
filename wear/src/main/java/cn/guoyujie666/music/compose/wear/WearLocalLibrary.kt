@@ -25,7 +25,13 @@ internal data class WearLocalTrack(
     val album: String = "",
     val folder: String = "",
     val durationMs: Long = 0L,
+    val sizeBytes: Long? = null,
+    val modifiedSeconds: Long? = null,
+    val generationModified: Long? = null,
 ) {
+    val qualitySource: WearLocalAudioSource
+        get() = WearLocalAudioSource(uri.toString(), sizeBytes, modifiedSeconds, generationModified)
+
     fun toMediaItem(): MediaItem {
         val artwork = track.artworkUri?.takeIf(String::isNotBlank)?.let(Uri::parse) ?: uri
         return MediaItem.Builder()
@@ -109,7 +115,11 @@ internal suspend fun readWearLocalMusic(resolver: ContentResolver): List<WearLoc
         MediaStore.Audio.Media.ALBUM,
         pathColumn,
         MediaStore.Audio.Media.DURATION,
-    )
+        MediaStore.MediaColumns.SIZE,
+        MediaStore.MediaColumns.DATE_MODIFIED,
+    ) + if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        arrayOf(MediaStore.MediaColumns.GENERATION_MODIFIED)
+    } else emptyArray()
     val cursor = resolver.query(
         table, columns, selection,
         null, "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC, ${MediaStore.Audio.Media._ID} ASC",
@@ -135,6 +145,11 @@ internal suspend fun readWearLocalMusic(resolver: ContentResolver): List<WearLoc
                         album = album,
                         folder = folder,
                         durationMs = duration,
+                        sizeBytes = cursor.getLong(7).takeIf { it > 0L },
+                        modifiedSeconds = cursor.getLong(8).takeIf { it > 0L },
+                        generationModified = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            cursor.getLong(9).takeIf { it > 0L }
+                        } else null,
                     ),
                 )
             }

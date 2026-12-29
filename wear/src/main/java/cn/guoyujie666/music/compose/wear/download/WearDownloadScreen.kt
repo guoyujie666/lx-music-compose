@@ -65,6 +65,10 @@ import cn.guoyujie666.music.compose.wear.WearSwipeToReveal
 import cn.guoyujie666.music.compose.wear.WearDialog
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearTrackRow
+import cn.guoyujie666.music.compose.wear.WearLocalAudioSource
+import cn.guoyujie666.music.compose.wear.rememberWearLocalQuality
+import android.net.Uri
+import java.io.File
 import cn.guoyujie666.music.compose.wear.scrollLongTitle
 import cn.guoyujie666.music.compose.wear.library.WearConfirmDialogContent
 import kotlin.math.roundToInt
@@ -336,6 +340,13 @@ internal fun WearDownloadScreen(
                     ) {
                         WearTrackRow(
                             track = track,
+                            localQuality = rememberWearLocalQuality(
+                                WearLocalAudioSource(
+                                    Uri.fromFile(File(file.filePath)).toString(),
+                                    file.sizeBytes,
+                                    file.lastModifiedMs,
+                                ),
+                            ),
                             isCurrent = isCurrent,
                             isPlaying = isCurrent && isPlaying,
                             onClick = { onPlayDownloaded(uiState.downloadedFiles, index) },

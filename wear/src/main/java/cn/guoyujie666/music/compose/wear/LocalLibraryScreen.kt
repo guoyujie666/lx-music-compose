@@ -306,6 +306,7 @@ internal fun LocalLibraryScreen(
                     ) {
                         WearTrackRow(
                             track = displayTrack,
+                            localQuality = rememberWearLocalQuality(entry.qualitySource),
                             onClick = { onPlayTracks(visibleTracks, index, false) },
                             enabled = canPlay,
                             isCurrent = isCurrent,

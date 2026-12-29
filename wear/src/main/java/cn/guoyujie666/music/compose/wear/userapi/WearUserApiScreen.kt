@@ -54,6 +54,7 @@ import cn.guoyujie666.music.compose.wear.WearSwipeToReveal
 import cn.guoyujie666.music.compose.wear.WearDialog
 import cn.guoyujie666.music.compose.wear.R
 import cn.guoyujie666.music.compose.wear.WearEdgeButton
+import cn.guoyujie666.music.compose.wear.scrollLongTitle
 import cn.guoyujie666.music.compose.wear.WearTrackRow
 import cn.guoyujie666.music.compose.wear.library.WearConfirmDialogContent
 import cn.guoyujie666.music.compose.wear.library.WearTextInputDialog
@@ -321,7 +322,7 @@ internal fun SourceSwitchScreen(
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).scrollLongTitle(),
                 )
             }
             when {

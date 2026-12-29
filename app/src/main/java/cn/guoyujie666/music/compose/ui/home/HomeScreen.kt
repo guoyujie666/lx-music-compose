@@ -105,7 +105,7 @@ internal val LocalMiniPlayerBottomPadding = staticCompositionLocalOf { 0.dp }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun HomeScreen(navigator: Navigator, onDockMeasured: (widthPx: Int, bottom: Dp) -> Unit) {
+fun HomeScreen(navigator: Navigator, onDockMeasured: (widthPx: Int, bottomAboveSafe: Dp) -> Unit) {
     val player: PlayerViewModel = hiltViewModel()
     val preferences: SettingsViewModel = hiltViewModel()
     val settings by preferences.settings.collectAsStateWithLifecycle()
@@ -159,8 +159,12 @@ fun HomeScreen(navigator: Navigator, onDockMeasured: (widthPx: Int, bottom: Dp) 
             },
         ) { padding ->
             val dockBottom = padding.calculateBottomPadding()
-            SideEffect { if (contentWidth > 0 && !hideDock) onDockMeasured(contentWidth, dockBottom) }
             val safeBottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
+            SideEffect {
+                if (contentWidth > 0 && !hideDock) {
+                    onDockMeasured(contentWidth, (dockBottom - safeBottom).coerceAtLeast(0.dp))
+                }
+            }
             val playerPadding = if (hideDock) 0.dp else LocalMiniPlayerBottomPadding.current + (safeBottom - dockBottom).coerceAtLeast(0.dp)
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 CompositionLocalProvider(LocalMiniPlayerBottomPadding provides playerPadding) {

@@ -14,6 +14,11 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import cn.guoyujie666.music.compose.core.model.KnownSources
+import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
+import cn.guoyujie666.music.compose.core.model.MusicQualityType
+import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.onlineSearchQualityBadge
 import cn.guoyujie666.music.compose.core.music.SongListItem
 import cn.guoyujie666.music.compose.wear.WearMusicScaffold
 import kotlinx.coroutines.delay
@@ -43,6 +48,64 @@ class WearSearchTest {
                 )
             }
         }
+    }
+
+    private fun result(title: String, vararg formats: String): MusicInfo =
+        MusicInfo(
+            id = title, name = title, singer = "Artist", source = KnownSources.WY,
+            meta = MusicInfoMetaOnline(title, "", qualitys = formats.map { MusicQualityType(it) }),
+        )
+
+    @Test
+    fun advertisedSearchQualityMatchesPhoneHighestTierAndNames() {
+        assertEquals(R.string.online_quality_24bit, result("A", "320k", "flac24bit", "flac").onlineSearchQualityBadge()?.labelRes)
+        for (format in listOf("flac", "ape", "wav")) {
+            assertEquals(R.string.local_quality_sq, result("B", "320k", format).onlineSearchQualityBadge()?.labelRes)
+        }
+        assertEquals(R.string.local_quality_hq, result("C", "128k", "320k", "192k").onlineSearchQualityBadge()?.labelRes)
+        assertEquals(null, result("D", "128k", "192k", "unknown").onlineSearchQualityBadge())
+        assertEquals(null, result("E").onlineSearchQualityBadge())
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w240dp-h640dp-notround-xhdpi")
+    fun actualSongSearchRowsDisplayPhoneLabelsAndPlayOriginalResult() {
+        val rows = listOf(
+            result("Advertised 24-bit", "320k", "flac24bit", "flac"),
+            result("Advertised lossless", "wav", "320k"),
+            result("Advertised high quality", "192k", "320k"),
+            result("Advertised standard", "128k", "192k"),
+            result("No advertised quality"),
+        )
+        var played: MusicInfo? = null
+        compose.setContent {
+            WearMusicScaffold(isWatch = true) {
+                WearSearchScreen(
+                    uiState = WearSearchUiState(query = "Quality", searched = true, songResults = rows),
+                    currentMediaId = null, isPlaying = false, onSearch = {}, onClearSearch = {},
+                    fetchSuggestions = { _, _ -> error("No suggestion request") },
+                    onLoadMore = {}, onSwitchTab = {}, onCycleSource = {}, onClearHistory = {},
+                    onPlaySong = { results, index -> played = results[index] },
+                    onPlayNext = {}, onOpenSongDetail = {}, onOpenSongList = {},
+                )
+            }
+        }
+        val list = compose.onNode(hasScrollToIndexAction())
+        for ((song, quality) in rows.take(3).zip(listOf("24bit", "SQ", "HQ"))) {
+            val match = hasText(song.name) and hasText(quality)
+            list.performScrollToNode(match)
+            compose.onNode(match).assertExists()
+        }
+        for (song in rows.drop(3)) {
+            list.performScrollToNode(hasText(song.name))
+            compose.onNodeWithText(song.name).assertExists()
+            for (label in listOf("24bit", "Hi-Res", "SQ", "HQ", "STD")) {
+                compose.onNode(hasText(song.name) and hasText(label)).assertDoesNotExist()
+            }
+        }
+        list.performScrollToNode(hasText(rows.first().name))
+        compose.onNodeWithText(rows.first().name).performClick()
+        compose.runOnIdle { assertEquals(rows.first(), played) }
     }
 
     @Test

@@ -71,6 +71,17 @@ class NavigationMiniDockTest {
         assertEquals("SettingsDetailRoute(category=desktopLyric)", SettingsDetailRoute("desktopLyric").toString())
     }
 
+    @Test fun physicalDockWidthIsIndependentOfInterfaceDensity() {
+        // Home's width is a raw measurement after its optional rail. The
+        // secondary page always uses the full physical viewport, even while
+        // the two scenes are being resized/recomposed at different times.
+        assertEquals(.7f, miniDockWidthFraction(1000, 700, 0f), .001f)
+        assertEquals(.85f, miniDockWidthFraction(1000, 700, .5f), .001f)
+        assertEquals(1f, miniDockWidthFraction(1000, 700, 1f), .001f)
+        assertEquals(1f, miniDockWidthFraction(1000, 1200, 0f), .001f)
+        assertEquals(1f, miniDockWidthFraction(1000, 0, .6f), .001f)
+    }
+
     @Test fun predictiveDockIsClippedToRevealedPageOrDepartingSettings() {
         assertEquals(0f to 80f, miniDockBackBand(400f, .2f, fromRight = false, revealed = true))
         assertEquals(320f to 400f, miniDockBackBand(400f, .2f, fromRight = true, revealed = true))

@@ -222,7 +222,7 @@ fun AppNavigation(backGestures: BackGestureSettings) {
             ),
         ) {
             Box(Modifier.fillMaxSize()) {
-                CompositionLocalProvider(LocalMiniPlayerBottomPadding provides if (hideDock) 0.dp else dock.height) {
+                CompositionLocalProvider(LocalMiniPlayerBottomPadding provides if (hideDock) 0.dp else dock.heightDp(LocalDensity.current)) {
                     NavDisplay(
                         sceneState = sceneState,
                         navigationEventState = displayState,

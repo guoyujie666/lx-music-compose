@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -35,16 +36,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.LocalTextStyle
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
@@ -81,6 +86,8 @@ internal fun WearTrackRow(
     isCurrent: Boolean = false,
     isPlaying: Boolean = false,
     transformation: SurfaceTransformation? = null,
+    localQuality: WearLocalAudioQuality? = null,
+    qualityBadge: WearQualityBadge? = localQuality?.let { WearQualityBadge(it) },
 ) {
     val activeStatusLabel = stringResource(
         if (isPlaying) R.string.track_status_playing else R.string.track_status_paused,
@@ -114,11 +121,9 @@ internal fun WearTrackRow(
             )
         },
         label = {
-            Text(
-                text = track.title,
-                modifier = Modifier.scrollLongTitle(),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            WearSongTitle(
+                title = track.title,
+                qualityBadge = qualityBadge,
                 fontWeight = if (isCurrent) FontWeight.SemiBold else null,
             )
         },
@@ -142,6 +147,62 @@ internal fun WearTrackRow(
             else -> null
         },
     )
+}
+
+/** Reserve the short colored badge outside the title's marquee viewport. */
+@Composable
+internal fun WearSongTitle(
+    title: String,
+    qualityBadge: WearQualityBadge?,
+    modifier: Modifier = Modifier,
+    style: TextStyle = LocalTextStyle.current,
+    fontWeight: FontWeight? = null,
+    textAlign: TextAlign? = null,
+) {
+    if (qualityBadge == null) {
+        Text(
+            text = title,
+            modifier = modifier.scrollLongTitle(),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = style,
+            fontWeight = fontWeight,
+            textAlign = textAlign,
+        )
+        return
+    }
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            modifier = Modifier.weight(1f, fill = false).scrollLongTitle(),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = style,
+            fontWeight = fontWeight,
+            textAlign = textAlign,
+        )
+        val colors = MaterialTheme.colorScheme
+        val (background, content) = when (qualityBadge.tone) {
+            WearLocalAudioQuality.HiRes -> colors.primary to colors.onPrimary
+            WearLocalAudioQuality.SQ -> colors.secondary to colors.onSecondary
+            WearLocalAudioQuality.HQ -> colors.tertiary to colors.onTertiary
+            WearLocalAudioQuality.Standard -> colors.surfaceContainerHigh to colors.onSurface
+        }
+        Text(
+            text = stringResource(qualityBadge.labelRes),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            color = content,
+            modifier = Modifier.testTag("wear-local-quality-badge")
+                .background(background, RoundedCornerShape(4.dp))
+                .padding(horizontal = 4.dp),
+        )
+    }
 }
 
 @Composable
