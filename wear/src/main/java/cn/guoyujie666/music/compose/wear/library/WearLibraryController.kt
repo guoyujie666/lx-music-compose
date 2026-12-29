@@ -39,8 +39,8 @@ internal class WearLibraryController @Inject constructor(
     private val backupManager: BackupManager,
     private val settingsManager: SettingsManager,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val _uiState = MutableStateFlow(buildSnapshot())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _uiState = MutableStateFlow(WearLibraryUiState())
     val uiState: StateFlow<WearLibraryUiState> = _uiState.asStateFlow()
 
     init {

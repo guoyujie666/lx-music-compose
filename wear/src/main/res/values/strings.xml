@@ -232,6 +232,12 @@
     <string name="user_api_release_memory">Release JS engine</string>
 
     <string name="source_switch_title">Switch source</string>
+    <string name="lyric_source_title">Lyric source</string>
+    <string name="lyric_source_default">Auto default</string>
+    <string name="lyric_source_sync_hint">Shared with downloads</string>
+    <string name="lyric_source_custom_search">Custom search</string>
+    <string name="lyric_source_search_hint">Song title or artist</string>
+    <string name="lyric_source_reset_default">Reset to default</string>
     <string name="source_switch_searching">Matching other sources…</string>
     <string name="source_switch_empty">No matching songs on other sources</string>
     <string name="source_all">All</string>
@@ -309,6 +315,15 @@
     <string name="download_wifi_only">Wi-Fi only</string>
     <string name="download_word_lyrics">Embed word timing</string>
     <string name="download_charging_only">Charging only</string>
+    <string name="download_lyric_format_title">Embedded lyric format</string>
+    <string name="download_lyric_standard">Standard LRC</string>
+    <string name="download_lyric_standard_sub">Line-by-line</string>
+    <string name="download_lyric_ttml">Word-by-word</string>
+    <string name="download_lyric_ttml_sub">True TTML</string>
+    <string name="song_quality_hires">Hi-Res 24bit</string>
+    <string name="song_quality_sq">SQ Lossless</string>
+    <string name="song_quality_hq">HQ High</string>
+    <string name="song_quality_standard">Standard</string>
     <string name="download_delete_confirm">Delete offline file "%1$s"?</string>
 
     <string name="settings_title">Settings</string>
@@ -380,6 +395,8 @@
     <string name="tile_favorites">Favorites</string>
     <string name="tile_local">Local</string>
     <string name="tile_playlists">Playlists</string>
+    <string name="tile_recommended">Recommended</string>
+    <string name="tile_my_library">My Library</string>
     <string name="ongoing_playing">Playing · %1$s</string>
 
     <!-- Phase 5: Dual-Mode & Dual-Channel Companion Sync -->
@@ -416,4 +433,52 @@
     <string name="update_later">Later</string>
     <string name="crash_test">Test crash</string>
     <string name="crash_test_confirm">Crash the app and show the report? Playback will stop.</string>
+    <string name="sfx_title">Sound Effects</string>
+    <string name="sfx_enable">Enable DSP Audio</string>
+    <string name="sfx_smart_adaptive">Smart Adaptive</string>
+    <string name="sfx_smart_adaptive_desc">Multi-band spectral balance &amp; true-peak limiter</string>
+    <string name="sfx_strength_value">Effect strength %1$d%%</string>
+    <string name="sfx_presets_header">Presets</string>
+    <string name="sfx_preset_off">Off (Original)</string>
+    <string name="sfx_preset_off_desc">Bit-exact clean passthrough</string>
+    <string name="sfx_preset_surround_3d">360° Surround</string>
+    <string name="sfx_preset_surround_3d_desc">360° binaural spatial field with anchored vocals</string>
+    <string name="sfx_preset_clear_vocal">Clear Vocal</string>
+    <string name="sfx_preset_clear_vocal_desc">Crisp voice focus with gentle de-esser</string>
+    <string name="sfx_preset_deep_bass">Deep Bass</string>
+    <string name="sfx_preset_deep_bass_desc">Punchy low-end without muddying vocals</string>
+    <string name="sfx_preset_live_hall">Live Hall</string>
+    <string name="sfx_preset_live_hall_desc">Warm room depth &amp; early reflections</string>
+    <string name="sfx_preset_acoustic">Acoustic</string>
+    <string name="sfx_preset_acoustic_desc">Clean instrument separation &amp; airy highs</string>
+    <string name="sfx_preset_acg">ACG / Electronic</string>
+    <string name="sfx_preset_acg_desc">Snappy transients &amp; sparkling highs</string>
+    <string name="sfx_preset_custom">Custom</string>
+    <string name="sfx_preset_custom_desc">Tune 3D width, vocal, bass &amp; treble</string>
+    <string name="sfx_custom_surround">3D Stage %1$d%%</string>
+    <string name="sfx_custom_vocal">Vocal Clarity %1$d%%</string>
+    <string name="sfx_custom_bass">Bass Depth %1$d%%</string>
+    <string name="sfx_custom_treble">Treble Air %1$d%%</string>
+    <string name="sfx_engine_hint">Software PCM DSP runs natively on both watch speaker and Bluetooth headsets</string>
+    <string name="setting_bg_mode">Backdrop style</string>
+    <string name="bg_mode_fluid">Fluid (AGSL)</string>
+    <string name="bg_mode_fluid_desc">Animated liquid cover colors with touch ripples</string>
+    <string name="bg_mode_static">Static cover blur</string>
+    <string name="bg_mode_static_desc">Battery-friendly static artwork with blur control</string>
+    <string name="setting_static_blur">Cover blur %1$d%%</string>
+    <string name="home_now_playing_online">Now playing · Online</string>
+    <string name="home_now_playing_local">Now playing · Local</string>
+    <string name="home_more_tools">More tools</string>
+    <string name="home_library_manage">Browse by folder &amp; artist</string>
+    <string name="menu_lyrics_keep_screen_on">Keep lyrics awake</string>
+    <string name="menu_lyrics_keep_screen_on_desc">Stay on while viewing lyrics</string>
+    <string name="about_project_subtitle">Standalone Wear OS music player</string>
+    <string name="about_project_features">Gold-standard software PCM DSP · Per-character lyrics · AGSL liquid glass UI</string>
+    <string name="queue_search_title">Search queue</string>
+    <string name="queue_search_hint">Search in queue</string>
+    <string name="queue_search_clear">Clear search</string>
+    <string name="queue_search_empty">No matching songs in queue</string>
+    <string name="queue_search_result_count">%1$d of %2$d matches</string>
+    <string name="setting_app_volume">App volume %1$d%%</string>
+    <string name="setting_app_volume_sub">Adjusts in-app playback gain without changing watch volume</string>
 </resources>

@@ -73,43 +73,6 @@ class PlayerController @Inject constructor(
         Handler(Looper.getMainLooper()).post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
     }
 
-    private fun updateNotification(title: String, artist: String, albumArtUrl: String?) {
-        try {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-            val baseBuilder = androidx.core.app.NotificationCompat.Builder(context, "lx_music_playback")
-                .setContentTitle(title.ifEmpty { "LX Music" })
-                .setContentText(artist.ifEmpty { "Playing..." })
-                .setSmallIcon(context.applicationInfo.icon)
-                .setOngoing(true)
-                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_LOW)
-            // Post immediately with title/artist
-            nm.notify(1, baseBuilder.build())
-            // Download and apply cover in background
-            if (albumArtUrl != null) {
-                Thread {
-                    try {
-                        val url = java.net.URL(albumArtUrl)
-                        val conn = url.openConnection() as java.net.HttpURLConnection
-                        conn.connectTimeout = 10000; conn.readTimeout = 10000
-                        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36")
-                        conn.instanceFollowRedirects = true
-                        val bitmap = android.graphics.BitmapFactory.decodeStream(conn.inputStream)
-                        conn.disconnect()
-                        if (bitmap != null) {
-                            val builder = androidx.core.app.NotificationCompat.Builder(context, "lx_music_playback")
-                                .setContentTitle(title.ifEmpty { "LX Music" })
-                                .setContentText(artist.ifEmpty { "Playing..." })
-                                .setSmallIcon(context.applicationInfo.icon)
-                                .setLargeIcon(bitmap)
-                                .setOngoing(true)
-                                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_LOW)
-                            nm.notify(1, builder.build())
-                        }
-                    } catch (_: Exception) {}
-                }.start()
-            }
-        } catch (_: Exception) {}
-    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     // === Player Status ===
@@ -212,20 +175,16 @@ class PlayerController @Inject constructor(
 
     // Play state persistence — mirrors RN's SavedPlayInfo + initPlayInfo flow
     private val playStatePrefs = context.getSharedPreferences("lx_play_state", android.content.Context.MODE_PRIVATE)
+    private val lyricJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+
+    suspend fun clearMediaCache(): Long = exoPlayerManager.clearMediaCache()
+
+    suspend fun mediaCacheSizeBytes(): Long = exoPlayerManager.mediaCacheSizeBytes()
 
     init {
-        // Load settings synchronously so play mode is ready before any playback
-        val settings = runCatching { kotlinx.coroutines.runBlocking { settingsManager.getSettings() } }.getOrDefault(AppSetting())
         sleepTimerPreferences = settingsManager.settingsFlow
             .map(::sleepTimerPreferencesFrom)
-            .stateIn(scope, SharingStarted.Eagerly, sleepTimerPreferencesFrom(settings))
-        _togglePlayMethod.value = settings.togglePlayMethod
-        isSavePlayTime = settings.isSavePlayTime
-        isAutoCleanPlayedList = settings.isAutoCleanPlayedList
-        bluetoothLyricEnabled = settings.isShowBluetoothLyric
-        _volume.value = settings.volume
-        _playbackRate.value = settings.playbackRate
-        exoPlayerManager.setAudioOffloadEnabled(settings.isEnableAudioOffload)
+            .stateIn(scope, SharingStarted.Eagerly, sleepTimerPreferencesFrom(AppSetting()))
 
         scope.launch {
             sleepTimer
@@ -239,23 +198,35 @@ class PlayerController @Inject constructor(
                 .distinctUntilChanged()
                 .collect { exoPlayerManager.setAudioOffloadEnabled(it) }
         }
-        scope.launch {
-            settingsManager.settingsFlow
-                .map { it.isSavePlayTime }
-                .distinctUntilChanged()
-                .collect { enabled ->
-                    if (isSavePlayTime != enabled) {
-                        isSavePlayTime = enabled
-                        // Apply changes to this session, including clearing the saved time on disable.
-                        savePlayState(force = true, capturePosition = true)
-                    }
-                }
-        }
 
         scope.launch {
+            // Load settings asynchronously without blocking the Main thread during cold start
+            val settings = runCatching { settingsManager.getSettings() }.getOrDefault(AppSetting())
+            _togglePlayMethod.value = settings.togglePlayMethod
+            isSavePlayTime = settings.isSavePlayTime
+            isAutoCleanPlayedList = settings.isAutoCleanPlayedList
+            bluetoothLyricEnabled = settings.isShowBluetoothLyric
+            _volume.value = settings.volume
+            _playbackRate.value = settings.playbackRate
+            exoPlayerManager.setAudioOffloadEnabled(settings.isEnableAudioOffload)
+
             // Always restore saved play state on startup (sets the song in UI)
             loadDefaultList()
             restorePlayState()
+
+            // Start observing isSavePlayTime changes only after initial settings & saved state are restored
+            scope.launch {
+                settingsManager.settingsFlow
+                    .map { it.isSavePlayTime }
+                    .distinctUntilChanged()
+                    .collect { enabled ->
+                        if (isSavePlayTime != enabled) {
+                            isSavePlayTime = enabled
+                            // Apply changes to this session, including clearing the saved time on disable.
+                            savePlayState(force = true, capturePosition = true)
+                        }
+                    }
+            }
 
             if (_currentMusicInfo.value != null) {
                 // Restore UI state (lyrics + pic) without auto-playing
@@ -1137,6 +1108,25 @@ class PlayerController @Inject constructor(
     }
 
     private suspend fun loadTrackLyrics(music: MusicInfo, requestId: Long): Boolean {
+        if (music.isLocal) {
+            val localPath = (music.meta as? cn.guoyujie666.music.compose.core.model.MusicInfoMetaLocal)?.filePath
+            if (!localPath.isNullOrBlank() && localPath.startsWith("/")) {
+                val audioFile = java.io.File(localPath)
+                for (ext in cn.guoyujie666.music.compose.core.lyric.LrcParser.SUPPORTED_LYRIC_EXTENSIONS) {
+                    val sidecar = java.io.File(audioFile.parentFile, "${audioFile.nameWithoutExtension}.$ext")
+                    val raw = runCatching {
+                        if (sidecar.isFile && sidecar.length() in 1L..512L * 1024L) sidecar.readText() else null
+                    }.getOrNull()
+                    if (!raw.isNullOrBlank()) {
+                        val lines = parseLyrics(LyricInfo(lyric = raw))
+                        if (lines.isNotEmpty()) {
+                            publishLyrics(requestId, lines)
+                            return true
+                        }
+                    }
+                }
+            }
+        }
         val cached = loadCachedLyric(music.id)
         val cachedLines = parseLyrics(cached)
         if (cachedLines.isNotEmpty()) {
@@ -1435,15 +1425,13 @@ class PlayerController @Inject constructor(
     private fun loadCachedLyric(songId: String): cn.guoyujie666.music.compose.core.model.LyricInfo? {
         return try {
             val json = cachePrefs.getString("@lyric__$songId", null) ?: return null
-            kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
-                .decodeFromString(cn.guoyujie666.music.compose.core.model.LyricInfo.serializer(), json)
+            lyricJson.decodeFromString(cn.guoyujie666.music.compose.core.model.LyricInfo.serializer(), json)
         } catch (_: Exception) { null }
     }
 
     private fun saveCachedLyric(songId: String, info: cn.guoyujie666.music.compose.core.model.LyricInfo) {
         try {
-            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-                .encodeToString(cn.guoyujie666.music.compose.core.model.LyricInfo.serializer(), info)
+            val json = lyricJson.encodeToString(cn.guoyujie666.music.compose.core.model.LyricInfo.serializer(), info)
             cachePrefs.edit().putString("@lyric__$songId", json).apply()
         } catch (_: Exception) {}
     }
@@ -1469,12 +1457,36 @@ class PlayerController @Inject constructor(
             conn.connectTimeout = 10000; conn.readTimeout = 10000
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36")
             conn.instanceFollowRedirects = true
-            val bitmap = try {
-                conn.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+            val rawBytes = try {
+                conn.inputStream.use { input ->
+                    val maxBytes = 4 * 1024 * 1024
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        total += read
+                        if (total > maxBytes) return null
+                        out.write(buf, 0, read)
+                    }
+                    out.toByteArray()
+                }
             } finally {
                 conn.disconnect()
             }
-            if (bitmap != null) {
+            if (rawBytes.isEmpty()) return null
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+            var sampleSize = 1
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxDim / sampleSize > 512) {
+                sampleSize *= 2
+            }
+            val decodeOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+                ?: return null
+            try {
                 val baos = java.io.ByteArrayOutputStream()
                 bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, baos)
                 val bytes = baos.toByteArray()
@@ -1491,6 +1503,8 @@ class PlayerController @Inject constructor(
                     }
                 } catch (_: java.io.IOException) { /* Display the image even if storage is full. */ }
                 return bytes
+            } finally {
+                bitmap.recycle()
             }
         } catch (e: Exception) {
             android.util.Log.w("PlayerController", "Failed to download artwork bytes: ${e.message}")

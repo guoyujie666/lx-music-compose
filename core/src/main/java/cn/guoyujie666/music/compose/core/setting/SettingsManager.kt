@@ -11,6 +11,9 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import cn.guoyujie666.music.compose.core.R
+import cn.guoyujie666.music.compose.core.audio.SoundEffectPreset
+import cn.guoyujie666.music.compose.core.audio.SoundEffectSettings
+import cn.guoyujie666.music.compose.core.model.PlayerBackgroundMode
 import cn.guoyujie666.music.compose.core.model.PlayerCoverAnimation
 import cn.guoyujie666.music.compose.core.model.AppSetting
 import cn.guoyujie666.music.compose.core.model.AppearanceMode
@@ -59,6 +62,16 @@ class SettingsManager @Inject constructor(
         private val KEY_DYNAMIC_BACKGROUND = booleanPreferencesKey("appearance.colors.dynamicBackground")
         private val KEY_DYNAMIC_COVER_COLORS = booleanPreferencesKey("appearance.colors.dynamicCoverColors")
         private val KEY_SHARE_BACKGROUND = booleanPreferencesKey("appearance.colors.shareBackground")
+        private val KEY_BACKGROUND_MODE = stringPreferencesKey("appearance.colors.backgroundMode")
+        private val KEY_STATIC_BLUR_STRENGTH = floatPreferencesKey("appearance.colors.staticBlurStrength")
+        private val KEY_SFX_ENABLED = booleanPreferencesKey("player.soundEffect.enabled")
+        private val KEY_SFX_PRESET = stringPreferencesKey("player.soundEffect.preset")
+        private val KEY_SFX_STRENGTH = floatPreferencesKey("player.soundEffect.strength")
+        private val KEY_SFX_SMART_ADAPTIVE = booleanPreferencesKey("player.soundEffect.smartAdaptive")
+        private val KEY_SFX_CUSTOM_SURROUND = floatPreferencesKey("player.soundEffect.customSurround")
+        private val KEY_SFX_CUSTOM_VOCAL = floatPreferencesKey("player.soundEffect.customVocal")
+        private val KEY_SFX_CUSTOM_BASS = floatPreferencesKey("player.soundEffect.customBass")
+        private val KEY_SFX_CUSTOM_TREBLE = floatPreferencesKey("player.soundEffect.customTreble")
         private val KEY_PLAYER_COVER_ANIMATION = stringPreferencesKey("appearance.playerCoverAnimation")
         private val KEY_PREDICTIVE_BACK = booleanPreferencesKey("common.backGestures.predictiveBackEnabled")
         private val KEY_HORIZONTAL_BACK = booleanPreferencesKey("common.backGestures.horizontalBackEnabled")
@@ -184,6 +197,20 @@ class SettingsManager @Inject constructor(
         dynamicBackground = prefs[KEY_DYNAMIC_BACKGROUND] ?: false,
         dynamicCoverColors = prefs[KEY_DYNAMIC_COVER_COLORS] ?: false,
         shareBackground = prefs[KEY_SHARE_BACKGROUND] ?: false,
+        backgroundMode = PlayerBackgroundMode.entries.firstOrNull { it.name == prefs[KEY_BACKGROUND_MODE] }
+            ?: PlayerBackgroundMode.FluidAgsl,
+        staticBlurStrength = (prefs[KEY_STATIC_BLUR_STRENGTH] ?: 0.5f).coerceIn(0f, 1f),
+    )
+
+    private fun readSoundEffect(prefs: Preferences) = SoundEffectSettings(
+        enabled = prefs[KEY_SFX_ENABLED] ?: false,
+        preset = SoundEffectPreset.fromKey(prefs[KEY_SFX_PRESET]),
+        strength = (prefs[KEY_SFX_STRENGTH] ?: 0.78f).coerceIn(0f, 1f),
+        smartAdaptive = prefs[KEY_SFX_SMART_ADAPTIVE] ?: true,
+        customSurround = (prefs[KEY_SFX_CUSTOM_SURROUND] ?: 0.55f).coerceIn(0f, 1f),
+        customVocal = (prefs[KEY_SFX_CUSTOM_VOCAL] ?: 0.35f).coerceIn(-1f, 1f),
+        customBass = (prefs[KEY_SFX_CUSTOM_BASS] ?: 0.30f).coerceIn(-1f, 1f),
+        customTreble = (prefs[KEY_SFX_CUSTOM_TREBLE] ?: 0.25f).coerceIn(-1f, 1f),
     )
 
     private fun readBackGestures(prefs: Preferences) = BackGestureSettings(
@@ -227,6 +254,7 @@ class SettingsManager @Inject constructor(
             isAutoCleanPlayedList = prefs[KEY_IS_AUTO_CLEAN_PLAYED_LIST] ?: false,
             isHandleAudioFocus = prefs[KEY_IS_HANDLE_AUDIO_FOCUS] ?: true,
             isEnableAudioOffload = prefs[KEY_IS_ENABLE_AUDIO_OFFLOAD] ?: false,
+            soundEffect = readSoundEffect(prefs),
             isShowLyricTranslation = prefs[KEY_IS_SHOW_LYRIC_TRANSLATION] ?: true,
             isShowLyricRoma = prefs[KEY_IS_SHOW_LYRIC_ROMA] ?: false,
             isShowNotificationImage = prefs[KEY_IS_SHOW_NOTIFICATION_IMAGE] ?: true,
@@ -308,6 +336,23 @@ class SettingsManager @Inject constructor(
         prefs[KEY_DYNAMIC_BACKGROUND] = settings.dynamicBackground
         prefs[KEY_DYNAMIC_COVER_COLORS] = settings.dynamicCoverColors
         prefs[KEY_SHARE_BACKGROUND] = settings.shareBackground
+        prefs[KEY_BACKGROUND_MODE] = settings.backgroundMode.name
+        prefs[KEY_STATIC_BLUR_STRENGTH] = settings.staticBlurStrength.coerceIn(0f, 1f)
+    }
+
+    suspend fun updateSoundEffect(block: SoundEffectSettings.() -> SoundEffectSettings) {
+        context.dataStore.edit { prefs -> writeSoundEffect(prefs, readSoundEffect(prefs).block()) }
+    }
+
+    private fun writeSoundEffect(prefs: MutablePreferences, settings: SoundEffectSettings) {
+        prefs[KEY_SFX_ENABLED] = settings.enabled
+        prefs[KEY_SFX_PRESET] = settings.preset.key
+        prefs[KEY_SFX_STRENGTH] = settings.strength.coerceIn(0f, 1f)
+        prefs[KEY_SFX_SMART_ADAPTIVE] = settings.smartAdaptive
+        prefs[KEY_SFX_CUSTOM_SURROUND] = settings.customSurround.coerceIn(0f, 1f)
+        prefs[KEY_SFX_CUSTOM_VOCAL] = settings.customVocal.coerceIn(-1f, 1f)
+        prefs[KEY_SFX_CUSTOM_BASS] = settings.customBass.coerceIn(-1f, 1f)
+        prefs[KEY_SFX_CUSTOM_TREBLE] = settings.customTreble.coerceIn(-1f, 1f)
     }
 
     suspend fun updatePlayerCoverAnimation(animation: PlayerCoverAnimation) {
@@ -343,6 +388,7 @@ class SettingsManager @Inject constructor(
         prefs[KEY_PLAYER_COVER_ANIMATION] = update.playerCoverAnimation.name
         writeBackGestures(prefs, update.backGestures)
         writeThemeColors(prefs, update.themeColors)
+        writeSoundEffect(prefs, update.soundEffect)
         writeSettings(prefs, update)
     }
 

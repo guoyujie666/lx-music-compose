@@ -15,7 +15,6 @@ import cn.guoyujie666.music.compose.wear.WearPlaybackAction
 import cn.guoyujie666.music.compose.wear.WearPlaybackState
 import cn.guoyujie666.music.compose.wear.WearTrack
 import cn.guoyujie666.music.compose.wear.download.WearDownloadController
-import cn.guoyujie666.music.compose.wear.filepicker.WearFileRepository
 import cn.guoyujie666.music.compose.wearsync.BluetoothRfcommTransport
 import cn.guoyujie666.music.compose.wearsync.DiscoveredLanPeer
 import cn.guoyujie666.music.compose.wearsync.LanNsdDiscovery
@@ -163,9 +162,10 @@ internal class WearSyncController @Inject constructor(
     private val scriptsPrefs = context.getSharedPreferences("lx_user_api_scripts", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val dataLayerTransport = WearDataLayerTransport(context)
-    private val bluetoothTransport = BluetoothRfcommTransport()
-    private val nsdDiscovery = LanNsdDiscovery(context)
+    private val dataLayerTransport by lazy { WearDataLayerTransport(context) }
+    private val bluetoothTransport by lazy { BluetoothRfcommTransport() }
+    private val nsdDiscoveryLazy = lazy { LanNsdDiscovery(context) }
+    private val nsdDiscovery: LanNsdDiscovery get() = nsdDiscoveryLazy.value
 
     private val _uiState = MutableStateFlow(loadInitialState())
     val uiState: StateFlow<WearSyncUiState> = _uiState.asStateFlow()
@@ -190,14 +190,7 @@ internal class WearSyncController @Inject constructor(
     )
 
     private var remotePollJob: Job? = null
-
-    init {
-        scope.launch {
-            nsdDiscovery.peers.collect { peers ->
-                _uiState.update { it.copy(discoveredPeers = peers) }
-            }
-        }
-    }
+    private var nsdPeersJob: Job? = null
 
     private fun loadInitialState(): WearSyncUiState {
         val target = runCatching {
@@ -269,12 +262,21 @@ internal class WearSyncController @Inject constructor(
     }
 
     fun startLanScan() {
+        if (nsdPeersJob == null) {
+            nsdPeersJob = scope.launch {
+                nsdDiscovery.peers.collect { peers ->
+                    _uiState.update { it.copy(discoveredPeers = peers) }
+                }
+            }
+        }
         _uiState.update { it.copy(isScanningLan = true) }
         nsdDiscovery.startDiscovery()
     }
 
     fun stopLanScan() {
-        nsdDiscovery.stopDiscovery()
+        if (nsdDiscoveryLazy.isInitialized()) {
+            nsdDiscovery.stopDiscovery()
+        }
         _uiState.update { it.copy(isScanningLan = false) }
     }
 
@@ -437,13 +439,22 @@ internal class WearSyncController @Inject constructor(
                 return@launch
             }
             runCatching {
-                val directory = File(WearFileRepository(context).ensureAppSubdir("Music"), "Downloads")
-                transport.fetchOfflineAudioChunks(desc, directory) { progress ->
+                val stagingDir = File(context.cacheDir, "wearsync_tmp").apply { mkdirs() }
+                val stagedFile = transport.fetchOfflineAudioChunks(desc, stagingDir) { progress ->
                     _uiState.update { it.copy(transferProgress = progress) }
                 }.getOrThrow()
+                try {
+                    downloadController.publishSyncedTrack(
+                        stagedFile = stagedFile,
+                        displayName = desc.fileName,
+                        title = desc.title,
+                        artist = desc.artist,
+                    )
+                } finally {
+                    stagedFile.delete()
+                }
             }.fold(
                 onSuccess = {
-                    downloadController.refreshDownloadedFiles()
                     _uiState.update {
                         it.copy(isSyncing = false, transferProgress = null, statusMessage = "已接收 ${desc.title}")
                     }

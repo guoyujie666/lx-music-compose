@@ -2,8 +2,10 @@ package cn.guoyujie666.music.compose.wear
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Forward10
@@ -15,6 +17,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
@@ -26,7 +29,6 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Slider
 import androidx.wear.compose.material3.SurfaceTransformation
-import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
@@ -41,9 +43,11 @@ internal fun PlaybackSeekSpeedScreen(
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
+    val livePosFlow = LocalWearPlaybackPositionFlow.current
+    val currentPositionMs = livePosFlow?.collectAsStateWithLifecycle()?.value ?: playback.positionMs
     val canSeek = playback.currentTrack != null && playback.durationMs > 0L && onAction != null
     val currentSeekStep = if (canSeek) {
-        ((playback.positionMs.toDouble() / playback.durationMs) * SEEK_STEPS).roundToInt().coerceIn(0, SEEK_STEPS)
+        ((currentPositionMs.toDouble() / playback.durationMs) * SEEK_STEPS).roundToInt().coerceIn(0, SEEK_STEPS)
     } else 0
     val speedStep = ((playback.playbackSpeed * 4f).roundToInt()).coerceIn(2, 8)
 
@@ -69,7 +73,7 @@ internal fun PlaybackSeekSpeedScreen(
             }
             item {
                 val timeLabel = if (playback.durationMs > 0L) {
-                    "${formatDurationMmSs(playback.positionMs)} / ${formatDurationMmSs(playback.durationMs)}"
+                    "${formatDurationMmSs(currentPositionMs)} / ${formatDurationMmSs(playback.durationMs)}"
                 } else "--:-- / --:--"
                 Text(
                     text = "${stringResource(R.string.seek_position)} · $timeLabel",
@@ -138,17 +142,7 @@ internal fun PlaybackSeekSpeedScreen(
                 )
             }
             item {
-                SwitchButton(
-                    checked = playback.audioOffloadEnabled,
-                    onCheckedChange = { enabled -> onAction?.invoke(WearPlaybackAction.SetAudioOffload(enabled)) },
-                    enabled = onAction != null,
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    label = { Text(stringResource(R.string.audio_offload), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text(stringResource(R.string.audio_offload_sub), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
+                Spacer(Modifier.height(16.dp))
             }
         }
     }

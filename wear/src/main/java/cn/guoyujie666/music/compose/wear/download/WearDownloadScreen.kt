@@ -3,8 +3,10 @@ package cn.guoyujie666.music.compose.wear.download
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -258,11 +260,13 @@ internal fun WearDownloadScreen(
                 itemsIndexed(uiState.downloadedFiles, key = { _, file -> file.filePath }) { index, file ->
                     val revealState = rememberRevealState()
                     val isCurrent = currentMediaId == file.filePath
-                    val track = file.toWearTrack().copy(
-                        artist = listOf(file.artist, formatStorageBytes(file.sizeBytes))
-                            .filter { it.isNotBlank() }
-                            .joinToString(" · "),
-                    )
+                    val track = remember(file) {
+                        file.toWearTrack().copy(
+                            artist = listOf(file.artist, formatStorageBytes(file.sizeBytes))
+                                .filter { it.isNotBlank() }
+                                .joinToString(" · "),
+                        )
+                    }
                     WearSwipeToReveal(
                         revealState = revealState,
                         modifier = Modifier.fillMaxWidth()
@@ -360,19 +364,38 @@ internal fun WearDownloadPolicyScreen(
                 )
             }
             item {
-                SwitchButton(
-                    checked = policy.embedWordLyrics,
-                    onCheckedChange = { checked -> onUpdatePolicy { it.copy(embedWordLyrics = checked) } },
+                ListSubHeader(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                ) { Text(stringResource(R.string.download_lyric_format_title)) }
+            }
+            item {
+                RadioButton(
+                    selected = !policy.embedWordLyrics,
+                    onSelect = { onUpdatePolicy { it.copy(embedWordLyrics = false) } },
                     modifier = Modifier.fillMaxWidth()
                         .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
-                    label = { Text(stringResource(R.string.download_word_lyrics), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(stringResource(R.string.download_lyric_standard), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text(stringResource(R.string.download_lyric_standard_sub), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            item {
+                RadioButton(
+                    selected = policy.embedWordLyrics,
+                    onSelect = { onUpdatePolicy { it.copy(embedWordLyrics = true) } },
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = { Text(stringResource(R.string.download_lyric_ttml), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text(stringResource(R.string.download_lyric_ttml_sub), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
             }
             item {
                 ListSubHeader(
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                 ) { Text(stringResource(R.string.download_quality)) }
             }
@@ -387,6 +410,7 @@ internal fun WearDownloadPolicyScreen(
                     label = { Text(stringResource(qualityLabelRes(quality)), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
             }
+            item { Spacer(Modifier.height(16.dp)) }
         }
     }
 }

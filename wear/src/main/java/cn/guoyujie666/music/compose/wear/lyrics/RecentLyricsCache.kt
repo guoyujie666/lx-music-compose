@@ -7,8 +7,12 @@ import java.util.UUID
 import kotlinx.serialization.json.Json
 
 /** Small, best-effort cache of the original lyrics, including translations and word timing. */
-internal class RecentLyricsCache(cacheDir: File) {
-    private val directory = File(cacheDir, "recent-lyrics")
+internal class RecentLyricsCache(
+    baseDir: File,
+    subDir: String = "recent-lyrics",
+    private val maxEntries: Int = 16,
+) {
+    private val directory = File(baseDir, subDir)
     private fun file(key: String) = File(directory, UUID.nameUUIDFromBytes(key.toByteArray()).toString())
 
     fun read(key: String): LyricInfo? = runCatching {
@@ -28,7 +32,12 @@ internal class RecentLyricsCache(cacheDir: File) {
             temp.writeBytes(bytes)
             if (!temp.renameTo(entry)) return
             directory.listFiles().orEmpty().filter { it != entry }
-                .sortedByDescending { it.lastModified() }.drop(15).forEach { it.delete() }
+                .sortedByDescending { it.lastModified() }.drop((maxEntries - 1).coerceAtLeast(1)).forEach { it.delete() }
         }
+    }
+
+    @Synchronized
+    fun delete(key: String) {
+        runCatching { file(key).delete() }
     }
 }

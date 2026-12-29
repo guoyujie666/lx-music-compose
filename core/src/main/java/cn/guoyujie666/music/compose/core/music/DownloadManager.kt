@@ -8,6 +8,9 @@ import cn.guoyujie666.music.compose.core.model.Quality
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -31,11 +34,12 @@ class DownloadManager @Inject constructor() {
     private val _downloads = MutableStateFlow<List<DownloadListItem>>(emptyList())
     val downloads: StateFlow<List<DownloadListItem>> = _downloads.asStateFlow()
 
-    private val activeTasks = mutableMapOf<String, DownloadTask>()
-    private val progressMap = mutableMapOf<String, DownloadProgressInfo>()
+    private val activeTasks = ConcurrentHashMap<String, DownloadTask>()
+    private val progressMap = ConcurrentHashMap<String, DownloadProgressInfo>()
+    private val idSeq = AtomicLong(0L)
 
     fun addToQueue(musicInfo: MusicInfo, quality: Quality, fileName: String, filePath: String): String {
-        val id = "dl_${System.currentTimeMillis()}_${musicInfo.id}"
+        val id = "dl_${System.currentTimeMillis()}_${idSeq.incrementAndGet()}_${musicInfo.id}"
         val task = DownloadTask(id, musicInfo, quality, fileName, filePath)
         activeTasks[id] = task
 
@@ -49,17 +53,12 @@ class DownloadManager @Inject constructor() {
                 filePath = filePath
             )
         )
-        _downloads.value = _downloads.value + item
+        _downloads.update { it + item }
         return id
     }
 
     fun startDownload(id: String) {
-        val item = _downloads.value.find { it.id == id } ?: return
-        val updated = item.copy(status = DownloadTaskStatuses.RUN)
-        _downloads.value = _downloads.value.map { if (it.id == id) updated else it }
-
-        // Future: actual HTTP download with Ktor, writing to file,
-        // updating progress via progressMap and _downloads flow
+        updateStatus(id, DownloadTaskStatuses.RUN)
     }
 
     fun pauseDownload(id: String) {
@@ -73,28 +72,47 @@ class DownloadManager @Inject constructor() {
     fun cancelDownload(id: String) {
         activeTasks.remove(id)
         progressMap.remove(id)
-        _downloads.value = _downloads.value.filter { it.id != id }
+        _downloads.update { list -> list.filterNot { it.id == id } }
     }
 
     fun clearCompleted() {
-        _downloads.value = _downloads.value.filter { it.status != DownloadTaskStatuses.COMPLETED }
+        val removedIds = mutableListOf<String>()
+        _downloads.update { list ->
+            list.filter { item ->
+                val done = item.status == DownloadTaskStatuses.COMPLETED
+                if (done) removedIds.add(item.id)
+                !done
+            }
+        }
+        removedIds.forEach { id ->
+            activeTasks.remove(id)
+            progressMap.remove(id)
+        }
     }
 
     private fun updateStatus(id: String, status: String) {
-        _downloads.value = _downloads.value.map {
-            if (it.id == id) it.copy(status = status) else it
+        _downloads.update { list ->
+            val idx = list.indexOfFirst { it.id == id }
+            if (idx < 0) return@update list
+            val updated = list.toMutableList()
+            updated[idx] = updated[idx].copy(status = status)
+            updated
         }
     }
 
     fun updateProgress(id: String, progress: DownloadProgressInfo) {
         progressMap[id] = progress
-        _downloads.value = _downloads.value.map {
-            if (it.id == id) it.copy(
+        _downloads.update { list ->
+            val idx = list.indexOfFirst { it.id == id }
+            if (idx < 0) return@update list
+            val updated = list.toMutableList()
+            updated[idx] = updated[idx].copy(
                 progress = progress.progress,
                 downloaded = progress.downloaded,
                 total = progress.total,
                 speed = progress.speed
-            ) else it
+            )
+            updated
         }
     }
 }

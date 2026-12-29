@@ -3,6 +3,7 @@ package cn.guoyujie666.music.compose.wear.userapi
 import android.net.Uri
 import androidx.media3.common.MediaItem
 import cn.guoyujie666.music.compose.core.model.KnownQualities
+import cn.guoyujie666.music.compose.core.lyric.TtmlLyricParser
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.core.model.UserApiInfo
@@ -322,7 +323,7 @@ internal class WearUserApiController @Inject constructor(
             } catch (_: Exception) {
                 null
             } ?: continue
-            if (!preferWords || lyrics.contains("[awlrc:")) return@withContext lyrics
+            if (!preferWords || TtmlLyricParser.isTtml(lyrics)) return@withContext lyrics
             if (fallback == null) fallback = lyrics
         }
         fallback
@@ -396,6 +397,6 @@ internal class WearUserApiController @Inject constructor(
     companion object {
         private const val MAX_SCRIPT_BYTES = 9 * 1024 * 1024
         private const val INIT_WAIT_MS = 6_000L
-        private const val IDLE_ENGINE_RELEASE_MS = 90_000L
+        private const val IDLE_ENGINE_RELEASE_MS = 180_000L
     }
 }

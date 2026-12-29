@@ -1,5 +1,6 @@
 package cn.guoyujie666.music.compose.core.model
 
+import cn.guoyujie666.music.compose.core.audio.SoundEffectSettings
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -122,6 +123,9 @@ data class AppSetting(
 
     @SerialName("player.isEnableAudioOffload")
     val isEnableAudioOffload: Boolean = false,
+
+    @SerialName("player.soundEffect")
+    val soundEffect: SoundEffectSettings = SoundEffectSettings(),
 
     @SerialName("player.isShowLyricTranslation")
     val isShowLyricTranslation: Boolean = true,

@@ -3,6 +3,7 @@ package cn.guoyujie666.music.compose.wear.settings
 import android.content.Context
 import cn.guoyujie666.music.compose.core.model.AppearanceMode
 import cn.guoyujie666.music.compose.core.model.KnownQualities
+import cn.guoyujie666.music.compose.core.model.PlayerBackgroundMode
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import cn.guoyujie666.music.compose.wear.BuildConfig
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.pow
 
 internal enum class WearScreenType(val key: String) {
     Auto("auto"),
@@ -32,6 +34,7 @@ internal enum class WearScreenType(val key: String) {
 internal data class WearSettingsUiState(
     val screenType: WearScreenType = WearScreenType.Auto,
     val playQuality: Quality = KnownQualities._128K,
+    val appVolume: Float = 1.0f,
     val audioOffloadEnabled: Boolean = false,
     val startupAutoPlay: Boolean = false,
     val savePlayTime: Boolean = true,
@@ -40,8 +43,11 @@ internal data class WearSettingsUiState(
     val sourceNameType: String = "alias",
     val coverColorsEnabled: Boolean = true,
     val shareBackground: Boolean = false,
+    val backgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.FluidAgsl,
+    val staticBlurStrength: Float = 0.5f,
     val appearanceMode: AppearanceMode = AppearanceMode.Dark,
     val langId: String? = null,
+    val keepScreenOnLyrics: Boolean = false,
     val cacheLimitMb: Int = WearPlaybackCacheManager.DEFAULT_LIMIT_MB,
     val cacheUsageBytes: Long = 0L,
     val versionName: String = BuildConfig.VERSION_NAME,
@@ -59,8 +65,10 @@ internal class WearSettingsController @Inject constructor(
     private val _uiState = MutableStateFlow(
         WearSettingsUiState(
             screenType = WearScreenType.fromKey(prefs.getString(KEY_SCREEN_TYPE, null)),
+            appVolume = getAppVolume(),
             audioOffloadEnabled = isAudioOffloadEnabled(),
             autoSkipFailedTrack = prefs.getBoolean(KEY_AUTO_SKIP_FAILED, true),
+            keepScreenOnLyrics = prefs.getBoolean(KEY_KEEP_SCREEN_ON_LYRICS, false),
             cacheLimitMb = cacheManager.cacheLimitMb(),
         ),
     )
@@ -78,13 +86,14 @@ internal class WearSettingsController @Inject constructor(
                         sourceNameType = setting.sourceNameType,
                         coverColorsEnabled = setting.themeColors.coverColorsEnabled,
                         shareBackground = setting.themeColors.shareBackground,
+                        backgroundMode = setting.themeColors.backgroundMode,
+                        staticBlurStrength = setting.themeColors.staticBlurStrength,
                         appearanceMode = setting.appearanceMode,
                         langId = setting.langId,
                     )
                 }
             }
         }
-        refreshCacheUsage()
     }
 
     fun refreshCacheUsage() {
@@ -100,6 +109,14 @@ internal class WearSettingsController @Inject constructor(
 
     fun setPlayQuality(quality: Quality) {
         updateCoreSetting { it.copy(playQuality = quality) }
+    }
+
+    fun getAppVolume(): Float = prefs.getFloat(KEY_APP_VOLUME, 1.0f).coerceIn(MIN_APP_VOLUME, 1.0f)
+
+    fun setAppVolume(volume: Float) {
+        val clamped = volume.coerceIn(MIN_APP_VOLUME, 1.0f)
+        prefs.edit().putFloat(KEY_APP_VOLUME, clamped).apply()
+        _uiState.update { it.copy(appVolume = clamped) }
     }
 
     // Legacy queue snapshots encoded true even when the user never opted in.
@@ -126,6 +143,11 @@ internal class WearSettingsController @Inject constructor(
         _uiState.update { it.copy(autoSkipFailedTrack = enabled) }
     }
 
+    fun setKeepScreenOnLyrics(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON_LYRICS, enabled).apply()
+        _uiState.update { it.copy(keepScreenOnLyrics = enabled) }
+    }
+
     fun setSourceNameType(type: String) {
         updateCoreSetting { it.copy(sourceNameType = type) }
     }
@@ -139,6 +161,21 @@ internal class WearSettingsController @Inject constructor(
     fun setShareBackground(enabled: Boolean) {
         scope.launch {
             settingsManager.updateThemeColors { copy(shareBackground = enabled) }
+        }
+    }
+
+    fun setBackgroundMode(mode: PlayerBackgroundMode) {
+        _uiState.update { it.copy(backgroundMode = mode) }
+        scope.launch {
+            settingsManager.updateThemeColors { copy(backgroundMode = mode) }
+        }
+    }
+
+    fun setStaticBlurStrength(strength: Float) {
+        val clamped = strength.coerceIn(0f, 1f)
+        _uiState.update { it.copy(staticBlurStrength = clamped) }
+        scope.launch {
+            settingsManager.updateThemeColors { copy(staticBlurStrength = clamped) }
         }
     }
 
@@ -185,8 +222,15 @@ internal class WearSettingsController @Inject constructor(
     companion object {
         internal const val PREFS_NAME = "wear_extra_settings"
         private const val KEY_SCREEN_TYPE = "screen_type"
+        private const val KEY_APP_VOLUME = "app_volume"
+        internal const val MIN_APP_VOLUME = 0.10f
         internal const val KEY_AUTO_SKIP_FAILED = "auto_skip_failed"
         internal const val KEY_SAVE_PLAY_TIME = "save_play_time"
         internal const val KEY_STARTUP_AUTO_PLAY = "startup_auto_play"
+        internal const val KEY_KEEP_SCREEN_ON_LYRICS = "keep_screen_on_lyrics"
+
+        /** Perceptual software gain curve (fraction^1.6) so lowering app volume feels smooth and effective. */
+        internal fun softwareVolumeToGain(fraction: Float): Float =
+            fraction.coerceIn(MIN_APP_VOLUME, 1.0f).toDouble().pow(1.6).toFloat().coerceIn(0.02f, 1.0f)
     }
 }

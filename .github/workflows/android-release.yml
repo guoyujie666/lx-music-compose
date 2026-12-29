@@ -106,12 +106,35 @@ jobs:
           if [ -z "${ANDROID_KEY_ALIAS:-}" ]; then echo "::error::缺少 secret ANDROID_KEY_ALIAS（environment: android-release 或仓库 Secrets）"; missing=1; fi
           exit "$missing"
 
+      - name: Run unit tests
+        run: |
+          set -euo pipefail
+          ./gradlew \
+            :core:testDebugUnitTest \
+              --tests "cn.guoyujie666.music.compose.core.audio.*" \
+              --tests "cn.guoyujie666.music.compose.core.lyric.*" \
+              --tests "cn.guoyujie666.music.compose.core.storage.*" \
+              --tests "cn.guoyujie666.music.compose.core.songlist.*" \
+              --tests "cn.guoyujie666.music.compose.core.player.*" \
+              --tests "cn.guoyujie666.music.compose.core.setting.*" \
+            :wearsync:testDebugUnitTest \
+            :wear:testDebugUnitTest \
+              --tests "cn.guoyujie666.music.compose.wear.Phase4FeaturesTest" \
+              --tests "cn.guoyujie666.music.compose.wear.Phase5FeaturesTest" \
+              --tests "cn.guoyujie666.music.compose.wear.WearLocalLibraryTest" \
+              --tests "cn.guoyujie666.music.compose.wear.WearAudioTagsTest" \
+              --tests "cn.guoyujie666.music.compose.wear.WearV2010CoreTest" \
+              --tests "cn.guoyujie666.music.compose.wear.lyrics.*" \
+              --tests "cn.guoyujie666.music.compose.wear.filepicker.*" \
+            --stacktrace --no-configuration-cache --no-parallel --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=2048m -Dfile.encoding=UTF-8"
+
       # ANDROID_KEYSTORE_BASE64 由根 build.gradle.kts 自动解码到 build/signing/release.keystore，
       # 这里不做 shell 侧解码，避免 Windows / Linux runner 写法差异。
       # 关闭配置缓存：解码发生在配置阶段，缓存命中会跳过它，clean 之后 keystore 就不存在了。
       - name: Build release
         env:
-          TARGETS: ${{ github.event.inputs.targets || 'both' }}
+          TARGETS: ${{ github.event.inputs.targets || (endsWith(github.ref_name, '-wear') && 'wear' || 'both') }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -124,11 +147,11 @@ jobs:
             *)     TASKS=":app:assembleRelease :wear:assembleRelease" ;;
           esac
           echo "gradle $TASKS"
-          # runner 有 16GB 内存，但默认 4G 堆在「双模块 + 4 ABI splits + universal」打包时
-          # 会在 ApkFlinger 压缩阶段抛 OutOfMemoryError，这里显式抬高 daemon 堆。
-          # 串行构建两端，避免手机多架构打包与手表 R8 同时占用内存。
-          ./gradlew $TASKS -PwearArmPackages=true --stacktrace --no-configuration-cache --no-parallel --max-workers=2 \
-            -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=2048m -Dfile.encoding=UTF-8"
+          # 先停掉上一阶段残留的 Gradle/Kotlin daemon，避免不同 jvmargs 的双 daemon 共存把 runner 内存吃爆；
+          # 单 worker 串行执行 R8 与 lintVitalAnalyzeRelease，彻底避免并发峰值 OOM 被 runner 强杀。
+          ./gradlew --stop || true
+          ./gradlew $TASKS -PwearArmPackages=true --stacktrace --no-configuration-cache --no-parallel --max-workers=1 \
+            -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=2048m -Dfile.encoding=UTF-8"
 
       # 签名材料缺失时 Gradle 会产出 unsigned APK，这一关会明确失败而不是蒙混过关。
       - name: Verify APK signatures
@@ -153,7 +176,7 @@ jobs:
       # 包名只区分设备和架构；标签和提交号可在 Actions 运行详情中查看。
       - name: Collect packages per ABI
         env:
-          TARGETS: ${{ github.event.inputs.targets || 'both' }}
+          TARGETS: ${{ github.event.inputs.targets || (endsWith(github.ref_name, '-wear') && 'wear' || 'both') }}
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -197,7 +220,9 @@ jobs:
           fi
 
       # 每个架构一个独立 artifact，Actions 页面里就是一行一个。
+      # 发布 GitHub Release 时安装包直接作为 Release 附件上传，跳过 Actions Artifact 以避免存储配额阻塞发布。
       - name: Upload arm64-v8a
+        if: env.PUBLISH_RELEASE != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: LX-Phone-arm64-v8a
@@ -206,6 +231,7 @@ jobs:
           retention-days: 14
 
       - name: Upload armeabi-v7a
+        if: env.PUBLISH_RELEASE != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: LX-Phone-armeabi-v7a
@@ -214,6 +240,7 @@ jobs:
           retention-days: 14
 
       - name: Upload x86
+        if: env.PUBLISH_RELEASE != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: LX-Phone-x86
@@ -222,6 +249,7 @@ jobs:
           retention-days: 14
 
       - name: Upload x86_64
+        if: env.PUBLISH_RELEASE != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: LX-Phone-x86_64
@@ -230,6 +258,7 @@ jobs:
           retention-days: 14
 
       - name: Upload universal
+        if: env.PUBLISH_RELEASE != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: LX-Phone-universal
@@ -238,7 +267,7 @@ jobs:
           retention-days: 14
 
       - name: Upload wear armeabi-v7a
-        if: inputs.targets != 'phone'
+        if: env.PUBLISH_RELEASE != 'true' && inputs.targets != 'phone'
         uses: actions/upload-artifact@v4
         with:
           name: LX-Wear-armeabi-v7a
@@ -247,7 +276,7 @@ jobs:
           retention-days: 14
 
       - name: Upload wear arm64-v8a
-        if: inputs.targets != 'phone'
+        if: env.PUBLISH_RELEASE != 'true' && inputs.targets != 'phone'
         uses: actions/upload-artifact@v4
         with:
           name: LX-Wear-arm64-v8a
@@ -256,7 +285,7 @@ jobs:
           retention-days: 14
 
       - name: Upload wear universal
-        if: inputs.targets != 'phone'
+        if: env.PUBLISH_RELEASE != 'true' && inputs.targets != 'phone'
         uses: actions/upload-artifact@v4
         with:
           name: LX-Wear-universal

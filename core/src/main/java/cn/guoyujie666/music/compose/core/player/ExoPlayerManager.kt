@@ -13,10 +13,14 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -27,38 +31,101 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
+import cn.guoyujie666.music.compose.core.audio.SoundEffectController
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@androidx.annotation.OptIn(UnstableApi::class)
 @Singleton
 class ExoPlayerManager @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val settingsManager: SettingsManager
+    private val settingsManager: SettingsManager,
+    private val soundEffectController: SoundEffectController,
 ) {
-    private val cacheDir = File(context.cacheDir, "media_cache").also { it.mkdirs() }
-    private val cache by lazy {
-        val sizeMB = runCatching { runBlocking { settingsManager.getSettings().cacheSize } }.getOrNull()?.toLongOrNull() ?: 500L
-        SimpleCache(cacheDir, LeastRecentlyUsedCacheEvictor(sizeMB * 1024 * 1024), StandaloneDatabaseProvider(context))
+    @Volatile private var userRequestedAudioOffload: Boolean = false
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val cacheLock = Any()
+    private val cacheDir: File by lazy { File(context.cacheDir, "media_cache") }
+    @Volatile private var simpleCache: SimpleCache? = null
+    @Volatile private var configuredCacheSizeMb: Long = DEFAULT_CACHE_SIZE_MB
+
+    private fun getOrCreateCache(): SimpleCache = synchronized(cacheLock) {
+        simpleCache?.let { return it }
+        cacheDir.mkdirs()
+        val sizeMb = configuredCacheSizeMb.coerceIn(50L, 4096L)
+        SimpleCache(
+            cacheDir,
+            LeastRecentlyUsedCacheEvictor(sizeMb * 1024L * 1024L),
+            StandaloneDatabaseProvider(context),
+        ).also { simpleCache = it }
     }
 
-    // Eagerly initialize cache factory (needed by ExoPlayer Builder below)
-    private val cacheDataSourceFactory: CacheDataSource.Factory by lazy {
-        val httpFactory = streamHttpFactory(timeoutMs = 20_000)
-        CacheDataSource.Factory()
-            .setCache(cache)
-            .setUpstreamDataSourceFactory { LengthCheckedAudioDataSource(httpFactory.createDataSource()) }
+    private val upstreamHttpFactory by lazy { streamHttpFactory(timeoutMs = 20_000) }
+
+    /**
+     * Deferred DataSource.Factory so SimpleCache SQLite/disk initialization happens on
+     * ExoPlayer's background loader thread on first stream rather than blocking cold-start Main thread.
+     */
+    private val deferredCacheDataSourceFactory = DataSource.Factory {
+        val cache = runCatching { getOrCreateCache() }
+            .onFailure { Log.w("ExoPlayerManager", "SimpleCache init failed, streaming uncached", it) }
+            .getOrNull()
+        val upstreamFactory = DataSource.Factory {
+            LengthCheckedAudioDataSource(upstreamHttpFactory.createDataSource())
+        }
+        if (cache == null) {
+            upstreamFactory.createDataSource()
+        } else {
+            CacheDataSource.Factory()
+                .setCache(cache)
+                .setUpstreamDataSourceFactory(upstreamFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                .createDataSource()
+        }
+    }
+
+    /** Safely clears all entries from the live SimpleCache without corrupting its open index. */
+    suspend fun clearMediaCache(): Long = withContext(Dispatchers.IO) {
+        synchronized(cacheLock) {
+            val liveCache = simpleCache
+            if (liveCache != null) {
+                runCatching {
+                    liveCache.keys.toList().forEach { key -> liveCache.removeResource(key) }
+                }.onFailure { Log.w("ExoPlayerManager", "Failed clearing live SimpleCache", it) }
+                liveCache.cacheSpace
+            } else {
+                runCatching {
+                    if (cacheDir.exists()) cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+                }.onFailure { Log.w("ExoPlayerManager", "Failed clearing media_cache directory", it) }
+                directorySizeBytes(cacheDir)
+            }
+        }
+    }
+
+    suspend fun mediaCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
+        synchronized(cacheLock) {
+            simpleCache?.cacheSpace ?: directorySizeBytes(cacheDir)
+        }
+    }
+
+    private fun directorySizeBytes(dir: File): Long {
+        if (!dir.exists()) return 0L
+        return dir.walkTopDown().sumOf { if (it.isFile) it.length() else 0L }
     }
 
     /** ProgressiveMediaSource uses the URI string as its cache key; no custom key is set. */
     internal suspend fun validateAudioCache(url: String, clearIncomplete: Boolean = true): Boolean {
         if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) return true
-        return withContext(Dispatchers.IO) { validatePlaybackCache(cache, url, clearIncomplete) }
+        return withContext(Dispatchers.IO) { validatePlaybackCache(getOrCreateCache(), url, clearIncomplete) }
     }
 
     internal suspend fun inspectCachedAudio(url: String) = withContext(Dispatchers.IO) {
-        probeCachedAudio(cache, url)
+        probeCachedAudio(getOrCreateCache(), url)
     }
 
     private val preparationLock = PlaybackPreparationLock {
@@ -81,8 +148,20 @@ class ExoPlayerManager @Inject constructor(
             .onFailure { Log.e("ExoPlayerManager", "Could not cancel preparation wake lock", it) }
     }
 
-    val exoPlayer: ExoPlayer = ExoPlayer.Builder(context)
-        .setMediaSourceFactory(ProgressiveMediaSource.Factory(cacheDataSourceFactory))
+    private val renderersFactory = object : DefaultRenderersFactory(context) {
+        override fun buildAudioSink(
+            context: Context,
+            enableFloatOutput: Boolean,
+            enableAudioTrackPlaybackParams: Boolean,
+        ): AudioSink = DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(true)
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .setAudioProcessors(arrayOf(soundEffectController.audioProcessor))
+            .build()
+    }
+
+    val exoPlayer: ExoPlayer = ExoPlayer.Builder(context, renderersFactory)
+        .setMediaSourceFactory(ProgressiveMediaSource.Factory(deferredCacheDataSourceFactory))
         // Streaming audio needs the Wi-Fi radio as well as the CPU while screen-off.
         .setWakeMode(C.WAKE_MODE_NETWORK)
         .build()
@@ -114,6 +193,19 @@ class ExoPlayerManager @Inject constructor(
 
     init {
         installOffloadTimerWakeLockListener()
+        ioScope.launch {
+            val sizeMb = runCatching { settingsManager.getSettings().cacheSize }
+                .getOrNull()?.toLongOrNull()
+                ?: DEFAULT_CACHE_SIZE_MB
+            configuredCacheSizeMb = sizeMb
+        }
+        ioScope.launch {
+            soundEffectController.settings.collect { sfx ->
+                withContext(Dispatchers.Main) {
+                    applyEffectiveAudioOffload(userRequestedAudioOffload && !sfx.isActive)
+                }
+            }
+        }
     }
 
     @androidx.annotation.OptIn(UnstableApi::class)
@@ -322,6 +414,12 @@ class ExoPlayerManager @Inject constructor(
 
     @androidx.annotation.OptIn(UnstableApi::class)
     fun setAudioOffloadEnabled(enabled: Boolean) {
+        userRequestedAudioOffload = enabled
+        applyEffectiveAudioOffload(enabled && !soundEffectController.settings.value.isActive)
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun applyEffectiveAudioOffload(enabled: Boolean) {
         val parameters = exoPlayer.trackSelectionParameters
         val offloadMode = if (enabled) {
             AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
@@ -413,6 +511,15 @@ class ExoPlayerManager @Inject constructor(
         setSleepTimerCountingDown(false)
         cancelPreparingPlayback()
         stopPlaybackService()
+        ioScope.cancel()
         exoPlayer.release()
+        synchronized(cacheLock) {
+            runCatching { simpleCache?.release() }
+            simpleCache = null
+        }
+    }
+
+    companion object {
+        private const val DEFAULT_CACHE_SIZE_MB = 500L
     }
 }

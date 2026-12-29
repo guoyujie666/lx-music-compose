@@ -59,8 +59,11 @@ class WearSwipeToRevealTest {
                 PlaybackQueueScreen(WearPlaybackState(queue = tracks), onAction = { action = it })
             }
         }
-        swipeFirstRow(0.28f)
-        visibleIcon(R.string.remove_from_queue).performTouchInput { click() }
+        // Long press opens confirmation dialog so horizontal swipes cleanly switch pager pages.
+        ui.onNodeWithText("Song 1").performTouchInput { longClick() }
+        ui.waitForIdle()
+        val confirmLabel = ApplicationProvider.getApplicationContext<Context>().getString(R.string.action_confirm)
+        ui.onNodeWithContentDescription(confirmLabel, useUnmergedTree = true).performClick()
         ui.runOnIdle { assertEquals(WearPlaybackAction.RemoveQueueItem(0), action) }
     }
 

@@ -1,9 +1,10 @@
 package cn.guoyujie666.music.compose.core.music
 
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.Context
-import android.database.Cursor
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import cn.guoyujie666.music.compose.core.model.KnownSources
 import cn.guoyujie666.music.compose.core.model.MusicInfo
@@ -16,7 +17,8 @@ import javax.inject.Singleton
  * Scans device storage for local audio files.
  *
  * Ported from src/core/music/local/.
- * Uses Android MediaStore to discover music files.
+ * Uses Android MediaStore to discover music files (including tracks in the standard
+ * public Music/LX Music directory on Android 10+ Scoped Storage).
  */
 @Singleton
 class LocalMediaScanner @Inject constructor(
@@ -34,6 +36,7 @@ class LocalMediaScanner @Inject constructor(
         val results = mutableListOf<MusicInfo>()
         val contentResolver: ContentResolver = context.contentResolver
 
+        @Suppress("DEPRECATION")
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
@@ -46,29 +49,36 @@ class LocalMediaScanner @Inject constructor(
         )
 
         val uri: Uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} = 1"
+        val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.IS_PENDING} = 0"
+        } else {
+            "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+        }
         val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
 
-        var cursor: Cursor? = null
         try {
-            cursor = contentResolver.query(uri, projection, selection, null, sortOrder)
-            cursor?.let {
-                val idCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                val titleCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                val artistCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-                val albumCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                val durationCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                val dataCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
-                val nameCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+            contentResolver.query(uri, projection, selection, null, sortOrder)?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
 
-                while (it.moveToNext()) {
-                    val id = it.getLong(idCol)
-                    val title = it.getString(titleCol) ?: "Unknown"
-                    val artist = it.getString(artistCol) ?: "Unknown Artist"
-                    val album = it.getString(albumCol) ?: "Unknown Album"
-                    val durationMs = it.getLong(durationCol)
-                    val filePath = it.getString(dataCol) ?: continue
-                    val displayName = it.getString(nameCol) ?: title
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    val title = cursor.getString(titleCol)?.takeIf(String::isNotBlank) ?: "Unknown"
+                    val artist = cursor.getString(artistCol)?.takeIf(String::isNotBlank) ?: "Unknown Artist"
+                    val album = cursor.getString(albumCol)?.takeIf(String::isNotBlank) ?: "Unknown Album"
+                    val durationMs = cursor.getLong(durationCol).coerceAtLeast(0L)
+                    val contentUri = ContentUris.withAppendedId(uri, id).toString()
+                    val filePath = if (dataCol >= 0) {
+                        cursor.getString(dataCol)?.takeIf(String::isNotBlank) ?: contentUri
+                    } else {
+                        contentUri
+                    }
+                    val displayName = cursor.getString(nameCol) ?: title
                     val ext = displayName.substringAfterLast('.', "mp3")
 
                     val interval = formatDuration(durationMs)
@@ -90,10 +100,8 @@ class LocalMediaScanner @Inject constructor(
                     results.add(musicInfo)
                 }
             }
-        } catch (e: Exception) {
-            // Permission denied or other error
-        } finally {
-            cursor?.close()
+        } catch (_: Exception) {
+            // Permission denied or MediaStore unavailable
         }
 
         return results
@@ -107,7 +115,7 @@ class LocalMediaScanner @Inject constructor(
         if (!dir.exists() || !dir.isDirectory) return emptyList()
 
         return dir.listFiles()
-            ?.filter { it.isFile && isAudioFile(it.name) }
+            ?.filter { it.isFile && !it.name.startsWith(".") && it.length() > 0L && isAudioFile(it.name) }
             ?.map { file ->
                 val name = file.nameWithoutExtension
                 MusicInfo(
@@ -127,8 +135,8 @@ class LocalMediaScanner @Inject constructor(
     }
 
     private fun isAudioFile(name: String): Boolean {
-        val lower = name.lowercase()
-        return AudioExtensions.any { lower.endsWith(".$it") }
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return ext in AudioExtensions
     }
 
     private fun formatDuration(ms: Long): String {
@@ -139,7 +147,7 @@ class LocalMediaScanner @Inject constructor(
     }
 
     companion object {
-        private val AudioExtensions = listOf(
+        private val AudioExtensions = setOf(
             "mp3", "flac", "wav", "ape", "ogg", "m4a", "aac", "wma", "opus"
         )
     }

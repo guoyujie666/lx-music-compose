@@ -3,6 +3,8 @@ package cn.guoyujie666.music.compose.wear.lyrics
 import cn.guoyujie666.music.compose.core.lyric.LyricWord
 import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WearLyricTimingTest {
@@ -65,5 +67,59 @@ class WearLyricTimingTest {
         val instant = LyricWord("b", startTime = 0L, duration = 0L)
         assertEquals(0f, instant.wearFadeAt(999L, 1_000L), 0f)
         assertEquals(1f, instant.wearFadeAt(1_000L, 1_000L), 0f)
+    }
+
+    @Test fun browseNeverAutoReturnsWhenPausedOrActivelyScrolling() {
+        assertFalse(shouldAutoReturnFromBrowse(browsing = true, isPlaying = false, isUserScrolling = false))
+        assertFalse(shouldAutoReturnFromBrowse(browsing = true, isPlaying = true, isUserScrolling = true))
+        assertFalse(shouldAutoReturnFromBrowse(browsing = false, isPlaying = true, isUserScrolling = false))
+        assertTrue(shouldAutoReturnFromBrowse(browsing = true, isPlaying = true, isUserScrolling = false))
+    }
+
+    @Test fun contextualAlphaAndScaleFadeGracefullyAndBrightenWhileBrowsing() {
+        assertEquals(1f, lyricLineTargetAlpha(4, 4, isTimed = true, browsing = false), 0f)
+        assertTrue(lyricLineTargetAlpha(3, 4, isTimed = true, browsing = false) > lyricLineTargetAlpha(2, 4, isTimed = true, browsing = false))
+        assertTrue(lyricLineTargetAlpha(2, 4, isTimed = true, browsing = false) > lyricLineTargetAlpha(0, 4, isTimed = true, browsing = false))
+        assertTrue(lyricLineTargetAlpha(0, 4, isTimed = true, browsing = true) > 0.8f)
+
+        assertEquals(1.04f, lyricLineTargetScale(4, 4, isTimed = true, browsing = false), 0.001f)
+        assertTrue(lyricLineTargetScale(3, 4, isTimed = true, browsing = false) < 1f)
+        assertTrue(lyricLineTargetScale(0, 4, isTimed = true, browsing = true) > lyricLineTargetScale(0, 4, isTimed = true, browsing = false))
+    }
+
+    @Test fun lazyCenterDeltaAccountsForContentPaddingAndViewportBounds() {
+        // Symmetric content padding (viewportStartOffset = -240, viewportEndOffset = +240 -> center = 0)
+        assertEquals(30f, lyricLazyCenterDelta(itemOffset = 0, itemSize = 60, viewportStartOffset = -240, viewportEndOffset = 240), 0.01f)
+        assertEquals(0f, lyricLazyCenterDelta(itemOffset = -30, itemSize = 60, viewportStartOffset = -240, viewportEndOffset = 240), 0.01f)
+        // Zero content padding (viewport 0..480 -> center = 240)
+        assertEquals(0f, lyricLazyCenterDelta(itemOffset = 210, itemSize = 60, viewportStartOffset = 0, viewportEndOffset = 480), 0.01f)
+        assertEquals(-40f, lyricLazyCenterDelta(itemOffset = 170, itemSize = 60, viewportStartOffset = 0, viewportEndOffset = 480), 0.01f)
+    }
+
+    @Test fun criticallyDampedSpringConvergesSmoothlyWithoutOvershoot() {
+        var remaining = 120f
+        var velocity = 0f
+        repeat(120) { // ~1.92s at 60fps
+            val step = lyricSpringTrackStep(
+                deltaPx = remaining,
+                velocityPxPerSec = velocity,
+                dtSec = 0.016f,
+                omega = 5.6f,
+            )
+            remaining -= step.stepPx
+            velocity = step.nextVelocityPxPerSec
+            // Critically damped spring starting from rest must NEVER overshoot below 0.
+            assertTrue("Spring overshot target: remaining=$remaining", remaining >= -0.05f)
+        }
+        assertTrue("Spring failed to settle: remaining=$remaining", kotlin.math.abs(remaining) < 0.25f)
+        assertTrue("Spring residual velocity too high: velocity=$velocity", kotlin.math.abs(velocity) < 2f)
+    }
+
+    @Test fun autoScrollDurationIsSmoothAndGentlerWhenReturningFromBrowse() {
+        val lineStep = lyricAutoScrollDurationMs(distancePx = 48f, viewportHeightPx = 300, returningFromBrowse = false)
+        val browseReturn = lyricAutoScrollDurationMs(distancePx = 48f, viewportHeightPx = 300, returningFromBrowse = true)
+        assertTrue(lineStep in 520..780)
+        assertTrue(browseReturn in 660..900)
+        assertTrue(browseReturn > lineStep)
     }
 }

@@ -229,6 +229,12 @@
     <string name="user_api_release_memory">释放 JS 引擎内存</string>
 
     <string name="source_switch_title">手动换源</string>
+    <string name="lyric_source_title">切换歌词源</string>
+    <string name="lyric_source_default">默认自动</string>
+    <string name="lyric_source_sync_hint">同步用于下载</string>
+    <string name="lyric_source_custom_search">自定义搜索</string>
+    <string name="lyric_source_search_hint">输入歌名或歌手</string>
+    <string name="lyric_source_reset_default">恢复默认歌词</string>
     <string name="source_switch_searching">正在跨平台匹配…</string>
     <string name="source_switch_empty">未找到其他平台匹配曲目</string>
     <string name="source_all">聚合</string>
@@ -306,6 +312,15 @@
     <string name="download_wifi_only">仅 Wi-Fi 下载</string>
     <string name="download_word_lyrics">嵌入逐字歌词</string>
     <string name="download_charging_only">仅充电时下载</string>
+    <string name="download_lyric_format_title">嵌入歌词格式</string>
+    <string name="download_lyric_standard">标准歌词</string>
+    <string name="download_lyric_standard_sub">LRC 逐行</string>
+    <string name="download_lyric_ttml">逐字歌词</string>
+    <string name="download_lyric_ttml_sub">真 TTML</string>
+    <string name="song_quality_hires">Hi-Res 24bit</string>
+    <string name="song_quality_sq">SQ 无损</string>
+    <string name="song_quality_hq">HQ 高品质</string>
+    <string name="song_quality_standard">标准音质</string>
     <string name="download_delete_confirm">删除离线文件“%1$s”？</string>
 
     <string name="settings_title">设置</string>
@@ -377,6 +392,8 @@
     <string name="tile_favorites">收藏</string>
     <string name="tile_local">本地</string>
     <string name="tile_playlists">歌单</string>
+    <string name="tile_recommended">为您推荐</string>
+    <string name="tile_my_library">我的曲库</string>
     <string name="ongoing_playing">正在播放 · %1$s</string>
 
     <!-- Phase 5: Dual-Mode & Dual-Channel Companion Sync -->
@@ -413,4 +430,52 @@
     <string name="update_later">稍后再说</string>
     <string name="crash_test">崩溃测试</string>
     <string name="crash_test_confirm">将触发真实崩溃并打开堆栈页，播放会中断。</string>
+    <string name="sfx_title">音效</string>
+    <string name="sfx_enable">启用软 DSP 音效</string>
+    <string name="sfx_smart_adaptive">智能动态调音</string>
+    <string name="sfx_smart_adaptive_desc">多段动态频谱平衡，母带级防削波</string>
+    <string name="sfx_strength_value">音效强度 %1$d%%</string>
+    <string name="sfx_presets_header">预设模式</string>
+    <string name="sfx_preset_off">原声关闭</string>
+    <string name="sfx_preset_off_desc">纯净无损直通</string>
+    <string name="sfx_preset_surround_3d">360° 环绕</string>
+    <string name="sfx_preset_surround_3d_desc">360° 双耳空间环绕，人声低频稳固居中</string>
+    <string name="sfx_preset_clear_vocal">清澈人声</string>
+    <string name="sfx_preset_clear_vocal_desc">人声通透贴耳，柔化齿音浑浊</string>
+    <string name="sfx_preset_deep_bass">澎湃低音</string>
+    <string name="sfx_preset_deep_bass_desc">弹性下潜低频，保留清晰人声</string>
+    <string name="sfx_preset_live_hall">音乐现场</string>
+    <string name="sfx_preset_live_hall_desc">自然早期反射与沉浸纵深感</string>
+    <string name="sfx_preset_acoustic">纯净原声</string>
+    <string name="sfx_preset_acoustic_desc">细腻器乐分离与柔和空气感</string>
+    <string name="sfx_preset_acg">ACG 电子</string>
+    <string name="sfx_preset_acg_desc">灵动瞬态、明亮人声与节奏感</string>
+    <string name="sfx_preset_custom">自定义</string>
+    <string name="sfx_preset_custom_desc">自由调节空间、人声、低音与高音</string>
+    <string name="sfx_custom_surround">3D 空间感 %1$d%%</string>
+    <string name="sfx_custom_vocal">人声清晰 %1$d%%</string>
+    <string name="sfx_custom_bass">低音下潜 %1$d%%</string>
+    <string name="sfx_custom_treble">高音通透 %1$d%%</string>
+    <string name="sfx_engine_hint">基于原生软 PCM DSP 管线，手表扬声器与蓝牙耳机均可实时生效</string>
+    <string name="setting_bg_mode">背景样式</string>
+    <string name="bg_mode_fluid">动态流体 (AGSL)</string>
+    <string name="bg_mode_fluid_desc">封面取色液态流动与触摸波纹</string>
+    <string name="bg_mode_static">静态封面模糊</string>
+    <string name="bg_mode_static_desc">省电静态封面，可自定义模糊度</string>
+    <string name="setting_static_blur">封面模糊度 %1$d%%</string>
+    <string name="home_now_playing_online">正在播放 · 在线</string>
+    <string name="home_now_playing_local">正在播放 · 本地</string>
+    <string name="home_more_tools">更多功能</string>
+    <string name="home_library_manage">按文件夹 / 歌手浏览</string>
+    <string name="menu_lyrics_keep_screen_on">歌词页常亮</string>
+    <string name="menu_lyrics_keep_screen_on_desc">查看歌词时不自动息屏</string>
+    <string name="about_project_subtitle">Wear OS 独立音乐播放器</string>
+    <string name="about_project_features">原生软 PCM DSP 金标音效 · 逐字灵动歌词 · AGSL 液态玻璃流体 UI</string>
+    <string name="queue_search_title">搜索播放列表</string>
+    <string name="queue_search_hint">搜索列表内歌曲</string>
+    <string name="queue_search_clear">清除搜索</string>
+    <string name="queue_search_empty">当前列表中未找到匹配歌曲</string>
+    <string name="queue_search_result_count">匹配 %1$d / %2$d 首</string>
+    <string name="setting_app_volume">软件内音量 %1$d%%</string>
+    <string name="setting_app_volume_sub">仅调节本应用输出音量，不影响手表系统音量</string>
 </resources>

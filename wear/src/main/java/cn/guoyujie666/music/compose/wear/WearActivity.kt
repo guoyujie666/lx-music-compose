@@ -14,6 +14,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +23,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import cn.guoyujie666.music.compose.core.audio.SoundEffectController
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.diagnostics.CrashActivity
 import cn.guoyujie666.music.compose.core.update.UpdateManager
@@ -48,12 +51,16 @@ import cn.guoyujie666.music.compose.wearsync.PlaybackTarget
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+@androidx.annotation.OptIn(UnstableApi::class)
 @AndroidEntryPoint
 class WearActivity : ComponentActivity() {
     @Inject internal lateinit var libraryController: WearLibraryController
@@ -65,6 +72,7 @@ class WearActivity : ComponentActivity() {
     @Inject internal lateinit var downloadController: WearDownloadController
     @Inject internal lateinit var updates: UpdateManager
     @Inject internal lateinit var settingsController: WearSettingsController
+    @Inject internal lateinit var soundEffectController: SoundEffectController
     @Inject internal lateinit var syncController: WearSyncController
 
     private lateinit var player: WearPlayerConnection
@@ -82,6 +90,8 @@ class WearActivity : ComponentActivity() {
     private var openNowPlaying by mutableStateOf(false)
     private var tileLaunchTarget by mutableStateOf<String?>(null)
     private var libraryLoad: Job? = null
+    private var storageAccessLoad: Job? = null
+    private var deferredStartupJob: Job? = null
     private var onlinePlayJob: Job? = null
     private var sourceSwitchJob: Job? = null
     private val audioPermission = wearAudioReadPermission()
@@ -101,7 +111,6 @@ class WearActivity : ComponentActivity() {
         tileLaunchTarget = intent?.getStringExtra(LxWearTileService.EXTRA_TILE_TARGET)
         player = WearPlayerConnection(applicationContext)
         fileRepository = WearFileRepository(applicationContext)
-        refreshStorageAccess()
 
         setContent {
             val playback by player.state.collectAsStateWithLifecycle()
@@ -115,6 +124,7 @@ class WearActivity : ComponentActivity() {
             val commentsState by commentController.state.collectAsStateWithLifecycle()
             val downloadsState by downloadController.uiState.collectAsStateWithLifecycle()
             val settingsState by settingsController.uiState.collectAsStateWithLifecycle()
+            val soundEffectState by soundEffectController.settings.collectAsStateWithLifecycle()
             val syncState by syncController.uiState.collectAsStateWithLifecycle()
 
             val knownOnlineSongs = remember(onlineSongs, playback.currentOnlineSong) {
@@ -243,6 +253,9 @@ class WearActivity : ComponentActivity() {
                     onOpenLeaderboardBoard = discoverController::openLeaderboardDetail,
                     onLoadMoreLeaderboardSongs = discoverController::loadMoreLeaderboardSongs,
                     onUpdateLyricsSettings = lyricsController::updateSettings,
+                    onSearchLyricSources = lyricsController::searchLyricSources,
+                    onSelectLyricCandidate = lyricsController::applyLyricCandidate,
+                    onResetLyricSource = lyricsController::resetLyricSource,
                     onSelectCommentSong = commentController::selectSong,
                     onRefreshComments = commentController::refresh,
                     onLoadMoreComments = commentController::loadMore,
@@ -265,10 +278,11 @@ class WearActivity : ComponentActivity() {
                 availableUpdate = availableUpdate,
                 downloads = downloadsState,
                 settings = settingsState,
+                soundEffect = soundEffectState,
                 tileLaunchTarget = tileLaunchTarget,
             )
 
-            val phase4Callbacks = remember(downloadController, settingsController, player) {
+            val phase4Callbacks = remember(downloadController, settingsController, soundEffectController, player) {
                 WearPhase4Callbacks(
                     onAutoCheckChange = updates::setEnabled,
                     onDismissUpdate = updates::dismiss,
@@ -307,9 +321,18 @@ class WearActivity : ComponentActivity() {
                     onToggleStartupAutoPlay = settingsController::setStartupAutoPlay,
                     onToggleSavePlayTime = settingsController::setSavePlayTime,
                     onToggleAutoSkipFailed = settingsController::setAutoSkipFailedTrack,
+                    onAppVolumeChange = settingsController::setAppVolume,
                     onSelectSourceNameType = settingsController::setSourceNameType,
                     onToggleCoverColors = settingsController::setCoverColorsEnabled,
                     onToggleShareBackground = settingsController::setShareBackground,
+                    onSelectBackgroundMode = settingsController::setBackgroundMode,
+                    onStaticBlurChange = settingsController::setStaticBlurStrength,
+                    onToggleKeepScreenOnLyrics = settingsController::setKeepScreenOnLyrics,
+                    onToggleSoundEffect = soundEffectController::setEnabled,
+                    onSelectSoundEffectPreset = soundEffectController::selectPreset,
+                    onSoundEffectStrengthChange = soundEffectController::setStrength,
+                    onToggleSoundEffectAdaptive = soundEffectController::setSmartAdaptive,
+                    onSoundEffectCustomParamsChange = soundEffectController::setCustomParams,
                     onSelectScreenType = settingsController::setScreenType,
                     onSelectAppearanceMode = settingsController::setAppearanceMode,
                     onSelectLanguage = settingsController::setLanguage,
@@ -340,7 +363,10 @@ class WearActivity : ComponentActivity() {
                 )
             }
 
-            WearMusicApp(
+            CompositionLocalProvider(
+                LocalWearPlaybackPositionFlow provides (if (syncState.target == PlaybackTarget.Phone) null else player.positionMs),
+            ) {
+                WearMusicApp(
                 playback = playback,
                 onPlaybackAction = { action ->
                     if (action == WearPlaybackAction.Next || action == WearPlaybackAction.Previous ||
@@ -367,9 +393,10 @@ class WearActivity : ComponentActivity() {
                 storageRoots = storageRoots,
                 hasAllFilesAccess = hasAllFilesAccess,
                 canWriteSharedFiles = canWriteSharedFiles,
-                onRequestSharedWrite = { launchAllFilesAccessSettings(write = true) },
-                onRequestAllFilesAccess = { launchAllFilesAccessSettings() },
-            )
+                    onRequestSharedWrite = { launchAllFilesAccessSettings(write = true) },
+                    onRequestAllFilesAccess = { launchAllFilesAccessSettings() },
+                )
+            }
         }
     }
 
@@ -407,6 +434,22 @@ class WearActivity : ComponentActivity() {
         useTrialQueue: Boolean = false,
     ) {
         val target = songs.getOrNull(startIndex) ?: return
+        val currentState = player.state.value
+        val currentIdx = currentState.currentQueueIndex
+        if (!useTrialQueue &&
+            currentState.isReady &&
+            currentState.currentMediaId == target.id &&
+            currentIdx != null &&
+            currentIdx in currentState.queue.indices
+        ) {
+            onlinePlayJob?.cancel()
+            player.dispatch(WearPlaybackAction.PlayQueueItem(currentIdx))
+            if (syncController.uiState.value.target == PlaybackTarget.Phone) {
+                syncController.setTarget(PlaybackTarget.Watch)
+            }
+            openNowPlaying = true
+            return
+        }
         onlinePlayJob?.cancel()
         onlinePlayJob = submitSong(target, songs, startIndex, recordTrial, useTrialQueue)
     }
@@ -491,18 +534,26 @@ class WearActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        updates.onForeground(lifecycleScope, ReleaseTarget.Wear, BuildConfig.VERSION_CODE.toLong())
+        // Prioritize media controller binding so playback state & cover paint on frame 1.
         player.connect()
-        refreshLibrary()
-        refreshStorageAccess()
-        downloadController.refreshDownloadedFiles()
-        settingsController.refreshCacheUsage()
         if (syncController.uiState.value.target == PlaybackTarget.Phone) {
             syncController.startRemotePolling()
+        }
+        // Defer non-critical disk/network maintenance slightly so first-frame rendering has zero I/O contention.
+        deferredStartupJob?.cancel()
+        deferredStartupJob = lifecycleScope.launch {
+            delay(260L)
+            refreshStorageAccess()
+            refreshLibrary()
+            downloadController.refreshDownloadedFiles()
+            settingsController.refreshCacheUsage()
+            updates.onForeground(lifecycleScope, ReleaseTarget.Wear, BuildConfig.VERSION_CODE.toLong())
         }
     }
 
     override fun onStop() {
+        deferredStartupJob?.cancel()
+        storageAccessLoad?.cancel()
         libraryLoad?.cancel()
         onlinePlayJob?.cancel()
         sourceSwitchJob?.cancel()
@@ -513,9 +564,19 @@ class WearActivity : ComponentActivity() {
     }
 
     private fun refreshStorageAccess() {
-        hasAllFilesAccess = fileRepository.hasAllFilesAccess()
-        canWriteSharedFiles = fileRepository.hasAllFilesAccess(write = true)
-        storageRoots = fileRepository.roots()
+        storageAccessLoad?.cancel()
+        storageAccessLoad = lifecycleScope.launch {
+            val (allFiles, canWrite, roots) = withContext(Dispatchers.IO) {
+                Triple(
+                    fileRepository.hasAllFilesAccess(),
+                    fileRepository.hasAllFilesAccess(write = true),
+                    fileRepository.roots(),
+                )
+            }
+            hasAllFilesAccess = allFiles
+            canWriteSharedFiles = canWrite
+            storageRoots = roots
+        }
     }
 
     private fun launchAllFilesAccessSettings(write: Boolean = false) {

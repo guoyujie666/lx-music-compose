@@ -26,6 +26,24 @@ fun lxSystemThemeSeed(context: Context): Int = if (Build.VERSION.SDK_INT >= Buil
 // Names mirror the serialized phone styles; the Wear default uses the same tonal-spot palette.
 enum class LxColorVariant { TonalSpot, Neutral, Vibrant, Expressive, Rainbow, FruitSalad, Monochrome, Fidelity, Content }
 
+/**
+ * Selects a standard, elegant, cover-faithful Material 3 dynamic scheme variant based on the
+ * seed's HCT chroma so diverse covers produce genuinely distinct yet WCAG-compliant palettes:
+ * - Near-monochrome covers (< 9 chroma) -> Neutral (sleek silver/graphite, no artificial purple).
+ * - Soft/vintage/moody covers (9..24 chroma) -> Content (preserves authentic warm/cool mood).
+ * - Balanced chromatic covers (24..46 chroma) -> TonalSpot (rich harmonious M3 primary/secondary/tertiary).
+ * - Vivid high-chroma covers (>= 46 chroma) -> Fidelity (faithful reds, golds, greens, cyans, violets).
+ */
+fun lxAdaptiveColorVariant(seed: Int): LxColorVariant {
+    val chroma = Hct.fromInt(seed).chroma
+    return when {
+        chroma < 9.0 -> LxColorVariant.Neutral
+        chroma < 24.0 -> LxColorVariant.Content
+        chroma < 46.0 -> LxColorVariant.TonalSpot
+        else -> LxColorVariant.Fidelity
+    }
+}
+
 fun lxMaterialScheme(
     seed: Int,
     darkTheme: Boolean,

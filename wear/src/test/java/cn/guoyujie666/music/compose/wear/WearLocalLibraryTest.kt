@@ -66,13 +66,22 @@ class WearLocalLibraryTest {
                 assertEquals(if (legacy) "_data" else "relative_path", requireNotNull(projection)[5])
                 assertEquals(!legacy, requireNotNull(selection).contains("is_pending"))
                 return MatrixCursor(projection).apply {
-                    addRow(arrayOf<Any>(42L, "Track", "Artist", "track.mp3", "Album", path, 1234L))
+                    addRow(arrayOf<Any>(42L, "Track", "Artist", "track.mp3", "Album", path, 1234L, "audio/mpeg", 50_000L))
                 }
             }
         })
         val track = readWearLocalMusic(resolver).single()
         assertEquals("Running", track.folder)
         assertEquals(1234L, track.durationMs)
+        assertEquals(WearAudioQualityBadge.High, track.track.qualityBadge)
+    }
+
+    @Test fun classifiesLocalAudioQualityBadgesCleanly() {
+        assertEquals(WearAudioQualityBadge.HiRes, resolveLocalQualityBadge("master.dsf", "audio/dsf", 10_000_000L, 60_000L))
+        assertEquals(WearAudioQualityBadge.HiRes, resolveLocalQualityBadge("24bit.flac", "audio/flac", 50_000_000L, 180_000L))
+        assertEquals(WearAudioQualityBadge.Lossless, resolveLocalQualityBadge("cd.flac", "audio/flac", 20_000_000L, 200_000L))
+        assertEquals(WearAudioQualityBadge.High, resolveLocalQualityBadge("song.mp3", "audio/mpeg", 8_000_000L, 200_000L))
+        assertEquals(null, resolveLocalQualityBadge("voice.mp3", "audio/mpeg", 2_000_000L, 200_000L))
     }
 
     @Test

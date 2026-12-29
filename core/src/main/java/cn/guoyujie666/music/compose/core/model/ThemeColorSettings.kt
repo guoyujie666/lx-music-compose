@@ -31,6 +31,14 @@ enum class ThemeColorStyle(val supportsSpec2025: Boolean = false) {
 enum class ThemeColorSpec { SPEC_2021, SPEC_2025 }
 
 @Serializable
+enum class PlayerBackgroundMode {
+    /** Static album artwork with user-adjustable Gaussian blur strength. */
+    StaticBlur,
+    /** Animated AGSL fluid gradient mesh driven by 6 extracted cover colors (API 33+, Canvas fallback below). */
+    FluidAgsl,
+}
+
+@Serializable
 data class ThemeColorSettings(
     val source: ThemeColorSource = ThemeColorSource.System,
     val style: ThemeColorStyle = ThemeColorStyle.TonalSpot,
@@ -39,6 +47,8 @@ data class ThemeColorSettings(
     val dynamicBackground: Boolean = false,
     val shareBackground: Boolean = false,
     val dynamicCoverColors: Boolean = false,
+    val backgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.FluidAgsl,
+    val staticBlurStrength: Float = 0.5f,
 ) {
     val usesSharedBackground: Boolean get() = dynamicBackground && shareBackground
     val usesDynamicCoverColors: Boolean get() = dynamicBackground && dynamicCoverColors

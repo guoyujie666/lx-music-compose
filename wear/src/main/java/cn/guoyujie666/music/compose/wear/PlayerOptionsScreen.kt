@@ -8,8 +8,10 @@ import android.media.AudioManager
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Comment
@@ -18,7 +20,11 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -47,9 +53,11 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Slider
 import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import cn.guoyujie666.music.compose.core.player.SleepTimerState
 import cn.guoyujie666.music.compose.wear.download.qualityLabelRes
 import kotlin.math.roundToInt
 
@@ -61,12 +69,27 @@ internal fun PlayerOptionsScreen(
     onToggleLoveCurrent: () -> Unit = {},
     onAddCurrentToPlaylist: () -> Unit = {},
     onOpenCurrentDetail: () -> Unit = {},
-    onOpenComments: () -> Unit = {},
+    onOpenComments: (() -> Unit)? = null,
     onOpenSourceSwitch: () -> Unit = {},
+    onOpenLyricSource: (() -> Unit)? = null,
+    activeLyricSourceLabel: String? = null,
+    keepScreenOnLyrics: Boolean = false,
+    onToggleKeepScreenOnLyrics: ((Boolean) -> Unit)? = null,
     onOpenQuality: (() -> Unit)? = null,
+    onOpenSleepTimer: (() -> Unit)? = null,
+    onOpenSeekSpeed: (() -> Unit)? = null,
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
+    val timerActive = playback.sleepTimer != SleepTimerState.Off
+    val timerSub = when (val timer = playback.sleepTimer) {
+        SleepTimerState.Off -> null
+        SleepTimerState.WaitingForTrack -> stringResource(R.string.sleep_timer_waiting_track)
+        is SleepTimerState.CountingDown -> stringResource(
+            R.string.sleep_timer_remaining,
+            formatSleepRemaining(timer.remainingSeconds),
+        )
+    }
 
     ScreenScaffold(
         scrollState = state,
@@ -119,28 +142,75 @@ internal fun PlayerOptionsScreen(
                         },
                     )
                 }
+            }
+            item {
+                FilledTonalButton(
+                    onClick = { onPlaybackAction?.invoke(WearPlaybackAction.CyclePlayMode) },
+                    enabled = onPlaybackAction != null,
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    icon = { Icon(playModeIcon(playback.playMode), contentDescription = null) },
+                    label = { Text(stringResource(R.string.play_mode_label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text(stringResource(playModeLabelRes(playback.playMode)), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            if (onOpenSeekSpeed != null) {
                 item {
                     FilledTonalButton(
-                        onClick = onAddCurrentToPlaylist,
+                        onClick = onOpenSeekSpeed,
                         modifier = Modifier.fillMaxWidth()
                             .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
                             .transformedHeight(this, spec),
                         transformation = SurfaceTransformation(spec),
-                        icon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
-                        label = { Text(stringResource(R.string.song_add_to_playlist), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        icon = { Icon(Icons.Rounded.Speed, contentDescription = null) },
+                        label = { Text(stringResource(R.string.menu_seek_speed), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = { Text("%.2fx".format(playback.playbackSpeed), maxLines = 1) },
                     )
                 }
+            }
+            if (onOpenSleepTimer != null) {
                 item {
                     FilledTonalButton(
-                        onClick = onOpenComments,
+                        onClick = onOpenSleepTimer,
                         modifier = Modifier.fillMaxWidth()
                             .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
                             .transformedHeight(this, spec),
                         transformation = SurfaceTransformation(spec),
-                        icon = { Icon(Icons.AutoMirrored.Rounded.Comment, contentDescription = null) },
-                        label = { Text(stringResource(R.string.comments_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        colors = if (timerActive) {
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                iconColor = MaterialTheme.colorScheme.primary,
+                            )
+                        } else {
+                            ButtonDefaults.filledTonalButtonColors()
+                        },
+                        icon = { Icon(Icons.Rounded.Timer, contentDescription = null) },
+                        label = { Text(stringResource(R.string.menu_sleep_timer), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = timerSub?.let { sub ->
+                            { Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        },
                     )
                 }
+            }
+            if (onToggleKeepScreenOnLyrics != null) {
+                item {
+                    SwitchButton(
+                        checked = keepScreenOnLyrics,
+                        onCheckedChange = onToggleKeepScreenOnLyrics,
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        icon = { Icon(Icons.Rounded.LightMode, contentDescription = null) },
+                        label = { Text(stringResource(R.string.menu_lyrics_keep_screen_on), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = { Text(stringResource(R.string.menu_lyrics_keep_screen_on_desc), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+            }
+            if (playback.currentTrack != null) {
                 if (onOpenQuality != null) {
                     item {
                         FilledTonalButton(
@@ -159,6 +229,50 @@ internal fun PlayerOptionsScreen(
                 }
                 item {
                     FilledTonalButton(
+                        onClick = onAddCurrentToPlaylist,
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        icon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
+                        label = { Text(stringResource(R.string.song_add_to_playlist), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+                if (onOpenComments != null) {
+                    item {
+                        FilledTonalButton(
+                            onClick = onOpenComments,
+                            modifier = Modifier.fillMaxWidth()
+                                .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                                .transformedHeight(this, spec),
+                            transformation = SurfaceTransformation(spec),
+                            icon = { Icon(Icons.AutoMirrored.Rounded.Comment, contentDescription = null) },
+                            label = { Text(stringResource(R.string.comments_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        )
+                    }
+                }
+                if (onOpenLyricSource != null) {
+                    item {
+                        FilledTonalButton(
+                            onClick = onOpenLyricSource,
+                            modifier = Modifier.fillMaxWidth()
+                                .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                                .transformedHeight(this, spec),
+                            transformation = SurfaceTransformation(spec),
+                            icon = { Icon(Icons.Rounded.Lyrics, contentDescription = null) },
+                            label = { Text(stringResource(R.string.lyric_source_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            secondaryLabel = {
+                                Text(
+                                    activeLyricSourceLabel ?: stringResource(R.string.lyric_source_default),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                        )
+                    }
+                }
+                item {
+                    FilledTonalButton(
                         onClick = onOpenSourceSwitch,
                         modifier = Modifier.fillMaxWidth()
                             .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
@@ -168,21 +282,6 @@ internal fun PlayerOptionsScreen(
                         label = { Text(stringResource(R.string.source_switch_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     )
                 }
-            }
-            item {
-                FilledTonalButton(
-                    onClick = { onPlaybackAction?.invoke(WearPlaybackAction.CyclePlayMode) },
-                    enabled = onPlaybackAction != null,
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    icon = { Icon(playModeIcon(playback.playMode), contentDescription = null) },
-                    label = { Text(stringResource(R.string.play_mode_label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text(stringResource(playModeLabelRes(playback.playMode)), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-            }
-            if (playback.currentTrack != null) {
                 item {
                     FilledTonalButton(
                         onClick = onOpenCurrentDetail,
@@ -195,6 +294,7 @@ internal fun PlayerOptionsScreen(
                     )
                 }
             }
+            item { Spacer(Modifier.height(16.dp)) }
         }
     }
 }

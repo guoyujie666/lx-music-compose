@@ -16,6 +16,7 @@ import androidx.media3.session.SessionToken
 import cn.guoyujie666.music.compose.core.player.SleepTimerState
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -24,6 +25,8 @@ internal class WearPlayerConnection(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val playback = MutableStateFlow(WearPlaybackState())
     val state = playback.asStateFlow()
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
 
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -38,7 +41,9 @@ internal class WearPlayerConnection(private val context: Context) {
         override fun run() {
             val player = controller?.takeIf { it.isPlaying } ?: return
             if (refreshIfTrackChanged(player)) return
-            playback.update { it.copy(positionMs = player.currentPosition.coerceAtLeast(0L)) }
+            // Update only the lightweight position flow so playing does not force
+            // a root-level WearMusicApp / HorizontalPager recomposition every 500ms.
+            _positionMs.value = player.currentPosition.coerceAtLeast(0L)
             handler.postDelayed(this, 500L)
         }
     }
@@ -105,10 +110,23 @@ internal class WearPlayerConnection(private val context: Context) {
     fun playItems(items: List<MediaItem>, index: Int, shuffle: Boolean = false): Boolean {
         val player = controller?.takeIf { it.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) } ?: return false
         if (index !in items.indices) return false
+        val targetItems = items.map { it.forWatchNetwork() }
+        val currentIds = List(player.mediaItemCount) { i -> player.getMediaItemAt(i).mediaId }
+        val targetIds = targetItems.map { it.mediaId }
+        if (isSameQueueAndTrack(currentIds, player.currentMediaItemIndex, targetIds, index, shuffle)) {
+            player.prepareAndPlay()
+            return true
+        }
+        val targetId = targetIds[index]
+        val isSameActiveTrack = !shuffle &&
+            targetId.isNotEmpty() &&
+            targetId == player.currentMediaItem?.mediaId &&
+            player.playbackState != Player.STATE_ENDED
+        val startPositionMs = if (isSameActiveTrack) player.currentPosition.coerceAtLeast(0L) else C.TIME_UNSET
         if (shuffle) {
             sendPlayMode(WearPlayMode.Random)
         }
-        player.setMediaItems(items.map { it.forWatchNetwork() }, index, C.TIME_UNSET)
+        player.setMediaItems(targetItems, index, startPositionMs)
         player.prepare()
         player.play()
         refreshIfTrackChanged(player)
@@ -215,7 +233,9 @@ internal class WearPlayerConnection(private val context: Context) {
                 refresh()
             }
             is WearPlaybackAction.PlayQueueItem -> if (action.index in 0 until player.mediaItemCount) {
-                player.seekToDefaultPosition(action.index)
+                if (!shouldPreserveCurrentPositionOnQueueSelect(action.index, player.currentMediaItemIndex, player.playbackState)) {
+                    player.seekToDefaultPosition(action.index)
+                }
                 player.prepareAndPlay()
             } else Unit
             else -> Unit
@@ -269,6 +289,8 @@ internal class WearPlayerConnection(private val context: Context) {
         val sleepMinutes = extras.getInt(WearPlaybackService.EXTRA_SLEEP_LAST_MINUTES, 30).coerceIn(1, 240)
         val sleepFinish = extras.getBoolean(WearPlaybackService.EXTRA_SLEEP_FINISH_TRACK, false)
 
+        val currentPos = player.currentPosition.coerceAtLeast(0L)
+        _positionMs.value = currentPos
         playback.value = WearPlaybackState(
             currentTrack = track,
             currentOnlineSong = item?.onlineSong(),
@@ -279,7 +301,7 @@ internal class WearPlayerConnection(private val context: Context) {
             isPlaying = player.isPlaying,
             isBuffering = buffering,
             playbackErrorCode = player.playerError?.errorCode,
-            positionMs = player.currentPosition.coerceAtLeast(0L),
+            positionMs = currentPos,
             seekRevision = seekRevision,
             durationMs = player.duration.coerceAtLeast(0L),
             canSkipPrevious = player.hasPreviousMediaItem(),
@@ -314,3 +336,20 @@ private fun MediaItem.toWearTrack() = WearTrack(
         ?: mediaId.takeIf(::isLocalAudioReference),
     mediaId = mediaId.takeIf { it.isNotBlank() },
 )
+
+internal fun shouldPreserveCurrentPositionOnQueueSelect(
+    selectedIndex: Int,
+    currentIndex: Int,
+    playbackState: Int,
+): Boolean = selectedIndex == currentIndex && playbackState != Player.STATE_ENDED
+
+internal fun isSameQueueAndTrack(
+    currentMediaIds: List<String>,
+    currentIndex: Int,
+    targetMediaIds: List<String>,
+    targetIndex: Int,
+    shuffle: Boolean,
+): Boolean = !shuffle &&
+    currentIndex == targetIndex &&
+    targetIndex in targetMediaIds.indices &&
+    currentMediaIds == targetMediaIds

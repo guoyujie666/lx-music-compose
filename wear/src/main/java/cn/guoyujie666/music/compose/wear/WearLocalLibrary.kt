@@ -19,6 +19,34 @@ internal enum class WearLocalGroupMode {
     Album,
 }
 
+internal enum class WearAudioQualityBadge(val shortLabel: String) {
+    HiRes("HR"),
+    Lossless("SQ"),
+    High("HQ"),
+}
+
+internal fun resolveLocalQualityBadge(
+    displayName: String?,
+    mimeType: String?,
+    sizeBytes: Long,
+    durationMs: Long,
+): WearAudioQualityBadge? {
+    val ext = displayName?.substringAfterLast('.', "")?.trim()?.lowercase().orEmpty()
+    val mime = mimeType?.trim()?.lowercase().orEmpty()
+    val kbps = if (sizeBytes > 0L && durationMs >= 1_000L) (sizeBytes * 8L) / durationMs else 0L
+
+    if (ext in setOf("dsf", "dff", "dsd")) return WearAudioQualityBadge.HiRes
+    val isLossless = ext in setOf("flac", "wav", "alac", "ape", "aiff", "wv") ||
+        mime.contains("flac") || mime.contains("wav") || mime.contains("alac") || mime.contains("aiff")
+    if (isLossless) {
+        return if (kbps >= 1_500L) WearAudioQualityBadge.HiRes else WearAudioQualityBadge.Lossless
+    }
+    if (ext in setOf("m4a", "aac", "ogg", "opus") || (ext == "mp3" && kbps >= 256L)) {
+        return WearAudioQualityBadge.High
+    }
+    return null
+}
+
 internal data class WearLocalTrack(
     val uri: Uri,
     val track: WearTrack,
@@ -109,6 +137,8 @@ internal suspend fun readWearLocalMusic(resolver: ContentResolver): List<WearLoc
         MediaStore.Audio.Media.ALBUM,
         pathColumn,
         MediaStore.Audio.Media.DURATION,
+        MediaStore.Audio.Media.MIME_TYPE,
+        MediaStore.Audio.Media.SIZE,
     )
     val cursor = resolver.query(
         table, columns, selection,
@@ -117,7 +147,8 @@ internal suspend fun readWearLocalMusic(resolver: ContentResolver): List<WearLoc
     cursor.use {
         buildList {
             while (cursor.moveToNext()) {
-                val name = cleanMediaText(cursor.getString(1)) ?: cleanMediaText(cursor.getString(3))
+                val displayName = cursor.getString(3)
+                val name = cleanMediaText(cursor.getString(1)) ?: cleanMediaText(displayName)
                     ?: continue
                 val artist = cleanMediaText(cursor.getString(2)).orEmpty()
                 val album = cleanMediaText(cursor.getString(4)).orEmpty()
@@ -126,12 +157,15 @@ internal suspend fun readWearLocalMusic(resolver: ContentResolver): List<WearLoc
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) path else path?.substringBeforeLast('/', ""),
                 )
                 val duration = cursor.getLong(6).coerceAtLeast(0L)
+                val mimeType = cursor.getString(7)
+                val sizeBytes = cursor.getLong(8).coerceAtLeast(0L)
+                val badge = resolveLocalQualityBadge(displayName, mimeType, sizeBytes, duration)
                 val uri = ContentUris.withAppendedId(table, cursor.getLong(0))
                 val uriStr = uri.toString()
                 add(
                     WearLocalTrack(
                         uri = uri,
-                        track = WearTrack(name, artist, artworkUri = uriStr, mediaId = uriStr),
+                        track = WearTrack(name, artist, artworkUri = uriStr, mediaId = uriStr, qualityBadge = badge),
                         album = album,
                         folder = folder,
                         durationMs = duration,

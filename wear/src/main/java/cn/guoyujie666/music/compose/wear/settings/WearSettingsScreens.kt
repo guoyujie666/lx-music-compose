@@ -1,8 +1,10 @@
 package cn.guoyujie666.music.compose.wear.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backup
@@ -10,6 +12,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Palette
@@ -27,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
@@ -41,21 +45,27 @@ import androidx.wear.compose.material3.ListSubHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.RadioButton
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.Slider
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import cn.guoyujie666.music.compose.core.audio.SoundEffectPreset
+import cn.guoyujie666.music.compose.core.audio.SoundEffectSettings
 import cn.guoyujie666.music.compose.core.model.AppearanceMode
+import cn.guoyujie666.music.compose.core.model.PlayerBackgroundMode
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.LocalShowRealSourceNames
 import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.audio.soundEffectPresetLabelRes
 import cn.guoyujie666.music.compose.wear.download.WearPlaybackCacheManager
 import cn.guoyujie666.music.compose.wear.download.formatStorageBytes
 import cn.guoyujie666.music.compose.wear.download.qualityLabelRes
 import cn.guoyujie666.music.compose.wear.download.wearDownloadQualityOptions
 import cn.guoyujie666.music.compose.wear.library.WearConfirmDialog
+import kotlin.math.roundToInt
 
 @Composable
 internal fun WearSettingsHomeScreen(
@@ -69,6 +79,8 @@ internal fun WearSettingsHomeScreen(
     onOpenAbout: () -> Unit,
     onOpenSync: () -> Unit = {},
     connectedPhoneName: String? = null,
+    soundEffect: SoundEffectSettings = SoundEffectSettings(),
+    onOpenSoundEffect: (() -> Unit)? = null,
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
@@ -104,6 +116,26 @@ internal fun WearSettingsHomeScreen(
                     label = { Text(stringResource(R.string.settings_playback), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = { Text(stringResource(qualityLabelRes(uiState.playQuality)), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
+            }
+            if (onOpenSoundEffect != null) {
+                item {
+                    FilledTonalButton(
+                        onClick = onOpenSoundEffect,
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
+                        label = { Text(stringResource(R.string.sfx_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = {
+                            Text(
+                                stringResource(soundEffectPresetLabelRes(if (soundEffect.isActive) soundEffect.preset else SoundEffectPreset.Off)),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                }
             }
             item {
                 FilledTonalButton(
@@ -201,6 +233,7 @@ internal fun WearPlaybackSettingsScreen(
     onToggleSavePlayTime: (Boolean) -> Unit,
     onToggleAutoSkipFailed: (Boolean) -> Unit,
     onSelectTrialPosition: (Boolean) -> Unit,
+    onAppVolumeChange: (Float) -> Unit = {},
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
@@ -224,6 +257,31 @@ internal fun WearPlaybackSettingsScreen(
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                 ) { Text(stringResource(R.string.settings_playback)) }
+            }
+            item {
+                val volumePct = (uiState.appVolume * 100f).roundToInt()
+                ListSubHeader(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                ) { Text(stringResource(R.string.setting_app_volume, volumePct)) }
+            }
+            item {
+                Slider(
+                    value = uiState.appVolume,
+                    onValueChange = onAppVolumeChange,
+                    valueRange = WearSettingsController.MIN_APP_VOLUME..1.0f,
+                    steps = 17,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                )
+            }
+            item {
+                Text(
+                    text = stringResource(R.string.setting_app_volume_sub),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 4.dp),
+                )
             }
             item {
                 SwitchButton(
@@ -272,7 +330,7 @@ internal fun WearPlaybackSettingsScreen(
             }
             item {
                 ListSubHeader(
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                 ) { Text(stringResource(R.string.setting_trial_position)) }
             }
@@ -289,7 +347,7 @@ internal fun WearPlaybackSettingsScreen(
             }
             item {
                 ListSubHeader(
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                 ) { Text(stringResource(R.string.setting_play_quality)) }
             }
@@ -304,6 +362,7 @@ internal fun WearPlaybackSettingsScreen(
                     label = { Text(stringResource(qualityLabelRes(quality)), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
             }
+            item { Spacer(Modifier.height(16.dp)) }
         }
     }
 }
@@ -383,6 +442,8 @@ internal fun WearAppearanceSettingsScreen(
     onSelectAppearanceMode: (AppearanceMode) -> Unit,
     onSelectLanguage: (String?) -> Unit,
     onToggleShareBackground: (Boolean) -> Unit = {},
+    onSelectBackgroundMode: (PlayerBackgroundMode) -> Unit = {},
+    onStaticBlurChange: (Float) -> Unit = {},
 ) {
     val state = rememberTransformingLazyColumnState()
     // Recreate transformed surfaces when motion changes, retaining the scroll anchor.
@@ -430,6 +491,47 @@ internal fun WearAppearanceSettingsScreen(
                         transformation = SurfaceTransformation(spec),
                         label = { Text(stringResource(R.string.setting_share_background), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     )
+                }
+                item {
+                    ListSubHeader(
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                    ) { Text(stringResource(R.string.setting_bg_mode)) }
+                }
+                val bgModes = listOf(
+                    Triple(PlayerBackgroundMode.FluidAgsl, R.string.bg_mode_fluid, R.string.bg_mode_fluid_desc),
+                    Triple(PlayerBackgroundMode.StaticBlur, R.string.bg_mode_static, R.string.bg_mode_static_desc),
+                )
+                items(bgModes, key = { it.first.name }) { (mode, labelRes, descRes) ->
+                    RadioButton(
+                        selected = uiState.backgroundMode == mode,
+                        onSelect = { onSelectBackgroundMode(mode) },
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        label = { Text(stringResource(labelRes), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = { Text(stringResource(descRes), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+                if (uiState.backgroundMode == PlayerBackgroundMode.StaticBlur) {
+                    item {
+                        ListSubHeader(
+                            modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                            transformation = SurfaceTransformation(spec),
+                        ) {
+                            Text(stringResource(R.string.setting_static_blur, (uiState.staticBlurStrength * 100).roundToInt()))
+                        }
+                    }
+                    item {
+                        Slider(
+                            value = (uiState.staticBlurStrength * 10f).roundToInt().coerceIn(0, 10),
+                            onValueChange = { onStaticBlurChange(it / 10f) },
+                            valueProgression = 0..10,
+                            segmented = true,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                        )
+                    }
                 }
                 item {
                     ListSubHeader(

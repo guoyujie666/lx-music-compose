@@ -227,7 +227,7 @@ internal fun WearSearchScreen(
                         label = {
                             Text(
                                 uiState.query.ifBlank { stringResource(R.string.search_hint) },
-                                modifier = Modifier.basicMarquee(),
+                                modifier = if (uiState.query.isNotBlank()) Modifier.basicMarquee() else Modifier,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

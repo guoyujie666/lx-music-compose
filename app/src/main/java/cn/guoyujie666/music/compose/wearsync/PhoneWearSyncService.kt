@@ -11,6 +11,8 @@ import cn.guoyujie666.music.compose.core.music.SourceRegistry
 import cn.guoyujie666.music.compose.core.player.PlayerController
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import cn.guoyujie666.music.compose.core.songlist.SongListManager
+import cn.guoyujie666.music.compose.core.storage.StandardMusicStorage
+import cn.guoyujie666.music.compose.core.storage.StoredAudioEntry
 import cn.guoyujie666.music.compose.core.userapi.UserApiManager
 import cn.guoyujie666.music.compose.core.userapi.UserApiSourceBridge
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -302,41 +304,61 @@ class PhoneWearSyncManager @Inject constructor(
         return ProxyUrlResponse(ok = false, reason = "Unable to resolve playable URL on phone")
     }
 
+    private val musicStorage = StandardMusicStorage(context)
+
     override suspend fun listOfflineTracks(): OfflineCatalogResponse {
-        val items = scanOfflineFiles().map { file ->
-            val base = file.name.substringBeforeLast('.')
+        val items = scanOfflineEntries().map { entry ->
+            val base = entry.displayName.substringBeforeLast('.')
             val parts = base.split(" - ", limit = 2)
             OfflineTrackDescriptor(
-                id = file.name,
-                fileName = file.name,
+                id = entry.displayName,
+                fileName = entry.displayName,
                 title = parts.firstOrNull()?.trim().orEmpty().ifBlank { base },
                 artist = parts.getOrNull(1)?.trim().orEmpty(),
-                sizeBytes = file.length(),
+                sizeBytes = entry.sizeBytes,
             )
         }
         return OfflineCatalogResponse(items)
     }
 
     override suspend fun findOfflineTrack(trackId: String): File? = withContext(Dispatchers.IO) {
-        scanOfflineFiles().firstOrNull { it.name == trackId }?.also { file ->
+        val entry = scanOfflineEntries().firstOrNull { it.displayName == trackId } ?: return@withContext null
+        musicStorage.materializeReadableFile(entry)?.also { file ->
             _uiState.update { it.copy(lastEvent = "正在发送离线曲目：${file.name}") }
         }
     }
 
-    private fun scanOfflineFiles(): List<File> {
-        val dirs = listOfNotNull(
+    private fun scanOfflineEntries(): List<StoredAudioEntry> {
+        val legacyDirs = listOfNotNull(
             context.getExternalFilesDir("Music"),
             File(context.filesDir, "downloads"),
         )
-        return dirs
+        val byName = LinkedHashMap<String, StoredAudioEntry>()
+        musicStorage.listStoredAudio(legacyDirs).forEach { entry ->
+            byName.putIfAbsent(entry.displayName.lowercase(), entry)
+        }
+        // Also walk nested legacy subdirectories (e.g. Music/Downloads) for backward compatibility.
+        legacyDirs
             .asSequence()
             .filter { it.exists() && it.isDirectory }
             .flatMap { it.walkTopDown() }
             .filter { it.isFile && it.length() > 0L && it.extension.lowercase() in AUDIO_EXTENSIONS }
-            .distinctBy { it.name }
-            .take(50)
-            .toList()
+            .forEach { file ->
+                byName.putIfAbsent(
+                    file.name.lowercase(),
+                    StoredAudioEntry(
+                        displayName = file.name,
+                        locator = file.absolutePath,
+                        filePath = file.absolutePath,
+                        sizeBytes = file.length(),
+                        lastModifiedMs = file.lastModified(),
+                    ),
+                )
+            }
+        return byName.values.take(50)
     }
+
+    private fun scanOfflineFiles(): List<StoredAudioEntry> = scanOfflineEntries()
 
     companion object {
         private val AUDIO_EXTENSIONS = setOf("mp3", "flac", "m4a", "ogg", "wav", "aac", "opus")

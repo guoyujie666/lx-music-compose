@@ -17,10 +17,13 @@ import cn.guoyujie666.music.compose.wear.sync.WearSyncController
 import cn.guoyujie666.music.compose.wear.userapi.WearResolveUrlResult
 import cn.guoyujie666.music.compose.wear.userapi.WearUserApiController
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
@@ -86,14 +89,71 @@ internal class WearStreamResolver @Inject constructor(
     private val settingsController: WearSettingsController,
     private val preferences: WearSongQualities,
 ) {
+    private data class CachedStream(
+        val result: WearResolveUrlResult.Resolved,
+        val cachedAtMs: Long,
+    )
+
+    private val resolvedCache = ConcurrentHashMap<String, CachedStream>()
+
+    private fun cacheKey(songId: String, quality: Quality): String = "$songId|$quality"
+
+    private fun getCached(songId: String, quality: Quality): WearResolveUrlResult.Resolved? {
+        val key = cacheKey(songId, quality)
+        val entry = resolvedCache[key] ?: return null
+        if (System.currentTimeMillis() - entry.cachedAtMs > STREAM_CACHE_TTL_MS) {
+            resolvedCache.remove(key, entry)
+            return null
+        }
+        return entry.result
+    }
+
+    private fun putCached(songId: String, requestedQuality: Quality, result: WearResolveUrlResult.Resolved) {
+        if (resolvedCache.size >= MAX_CACHED_STREAMS) {
+            val oldest = resolvedCache.entries.minByOrNull { it.value.cachedAtMs }?.key
+            if (oldest != null) resolvedCache.remove(oldest)
+        }
+        val now = System.currentTimeMillis()
+        resolvedCache[cacheKey(songId, requestedQuality)] = CachedStream(result, now)
+        result.quality?.let { actualQ ->
+            resolvedCache[cacheKey(songId, actualQ)] = CachedStream(result, now)
+        }
+    }
+
+    fun invalidateCache(songId: String) {
+        resolvedCache.keys.removeIf { it.startsWith("$songId|") }
+    }
+
     suspend fun resolveSong(song: MusicInfo): WearResolveUrlResult {
         val quality = settingsController.uiState.value.playQuality
         if (song.isLocal) return userApiController.resolvePlayableItem(song, quality)
-        preferences.get(song.id)?.let { preferred ->
+        val preferred = preferences.get(song.id)
+        val targetQuality = preferred ?: quality
+        getCached(song.id, targetQuality)?.let { return it }
+
+        if (preferred != null) {
             val result = withTimeoutOrNull(12_000L) { resolve(song, preferred, exact = true) }
-            if (result is WearResolveUrlResult.Resolved) return result
+            if (result is WearResolveUrlResult.Resolved) {
+                putCached(song.id, preferred, result)
+                return result
+            }
         }
-        return resolve(song, quality, exact = false)
+        val result = resolve(song, quality, exact = false)
+        if (result is WearResolveUrlResult.Resolved) {
+            putCached(song.id, quality, result)
+        }
+        return result
+    }
+
+    suspend fun prefetchSong(song: MusicInfo) {
+        if (song.isLocal) return
+        val quality = preferences.get(song.id) ?: settingsController.uiState.value.playQuality
+        if (getCached(song.id, quality) != null) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                withTimeoutOrNull(10_000L) { resolveSong(song) }
+            }
+        }
     }
 
     suspend fun probeQuality(song: MusicInfo, quality: Quality): ProbedStream? {
@@ -131,6 +191,11 @@ internal class WearStreamResolver @Inject constructor(
             )
         }
         return local ?: WearResolveUrlResult.Failed("No playable stream")
+    }
+
+    companion object {
+        private const val STREAM_CACHE_TTL_MS = 10 * 60 * 1_000L
+        private const val MAX_CACHED_STREAMS = 48
     }
 }
 

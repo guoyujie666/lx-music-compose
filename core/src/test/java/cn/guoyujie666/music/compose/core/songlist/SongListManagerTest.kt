@@ -10,8 +10,10 @@ import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPOutputStream
@@ -88,6 +90,53 @@ class SongListManagerTest {
         """.trimIndent())))
 
         assertEquals(listOf("user_1", "user_2"), manager.lists.value.map { it.id })
+    }
+
+    @Test
+    fun songsCacheStaysConsistentAcrossMutationsAndAvoidsRepeatedDeserialization() {
+        val values = mutableMapOf<String, String>()
+        var readCount = 0
+        val context = mockk<Context>()
+        val preferences = mockk<SharedPreferences>()
+        val editor = mockk<SharedPreferences.Editor>()
+        every { context.getSharedPreferences("lx_songlists", Context.MODE_PRIVATE) } returns preferences
+        every { preferences.getString(any(), any()) } answers {
+            if (firstArg<String>().startsWith("songs_")) readCount++
+            values[firstArg()] ?: secondArg()
+        }
+        every { preferences.edit() } returns editor
+        every { editor.putString(any(), any()) } answers {
+            values[firstArg()] = secondArg()
+            editor
+        }
+        every { editor.remove(any()) } answers {
+            values.remove(firstArg())
+            editor
+        }
+        every { editor.apply() } returns Unit
+
+        val manager = SongListManager(context)
+        val s1 = song("s1")
+        val s2 = song("s2")
+
+        assertTrue(manager.addSong("love", s1))
+        assertFalse(manager.addSong("love", s1))
+        assertTrue(manager.addSong("love", s2))
+
+        val readsAfterPopulate = readCount
+        repeat(10) {
+            assertTrue(manager.containsSong("love", "s1"))
+            assertFalse(manager.containsSong("love", "missing"))
+            assertEquals(listOf(s1, s2), manager.getSongs("love"))
+        }
+        assertEquals(readsAfterPopulate, readCount)
+
+        assertTrue(manager.moveSong("love", "target", s1))
+        assertFalse(manager.containsSong("love", "s1"))
+        assertTrue(manager.containsSong("target", "s1"))
+
+        manager.removeSong("love", "s2")
+        assertEquals(emptyList<MusicInfo>(), manager.getSongs("love"))
     }
 
     private fun context(values: MutableMap<String, String> = mutableMapOf()): Context {

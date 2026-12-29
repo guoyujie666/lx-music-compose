@@ -10,9 +10,13 @@ import cn.guoyujie666.music.compose.core.songlist.UserSongList
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -50,11 +54,15 @@ class UserListViewModel @Inject constructor(
      */
     suspend fun searchForToggleSource(name: String, singer: String): Result<List<Pair<String, List<MusicInfo>>>> =
         withContext(Dispatchers.IO) {
-            val searches = aggregateSearch.allSources.filter { it.isEnabled }.map { source ->
-                val result = source.searchMusic("$name $singer", 1, 20)
-                val failure = result.exceptionOrNull()
-                if (failure is CancellationException) throw failure
-                source.sourceId to result
+            val searches = coroutineScope {
+                aggregateSearch.allSources.filter { it.isEnabled }.map { source ->
+                    async {
+                        val result = source.searchMusic("$name $singer", 1, 20)
+                        val failure = result.exceptionOrNull()
+                        if (failure is CancellationException) throw failure
+                        source.sourceId to result
+                    }
+                }.awaitAll()
             }
             val firstFailure = searches.firstOrNull()?.second?.exceptionOrNull()
             if (firstFailure != null && searches.all { it.second.isFailure }) {
@@ -99,10 +107,10 @@ class UserListViewModel @Inject constructor(
         val src = list.source ?: return
         val srcListId = list.sourceListId ?: return
         viewModelScope.launch(Dispatchers.IO) {
-            _syncingIds.value = _syncingIds.value + list.id
+            _syncingIds.update { it + list.id }
             try {
                 val source = aggregateSearch.getSource(src) ?: return@launch
-                var allSongs = emptyList<MusicInfo>()
+                val allSongs = mutableListOf<MusicInfo>()
                 var page = 1
                 while (true) {
                     val songs: List<MusicInfo>
@@ -114,7 +122,7 @@ class UserListViewModel @Inject constructor(
                         val r = source.getSongListDetail(srcListId, page, 100).getOrElse { break }
                         songs = r.list; total = r.total
                     }
-                    allSongs = allSongs + songs
+                    allSongs.addAll(songs)
                     if (allSongs.size >= total || songs.isEmpty()) break
                     page++
                 }
@@ -122,7 +130,7 @@ class UserListViewModel @Inject constructor(
                     songListManager.setSongs(list.id, allSongs)
                 }
             } catch (_: Exception) {} finally {
-                _syncingIds.value = _syncingIds.value - list.id
+                _syncingIds.update { it - list.id }
             }
         }
     }

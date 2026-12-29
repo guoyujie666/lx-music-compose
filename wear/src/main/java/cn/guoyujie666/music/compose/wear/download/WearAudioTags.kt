@@ -1,8 +1,9 @@
 package cn.guoyujie666.music.compose.wear.download
 
 import android.graphics.BitmapFactory
-import android.util.Base64
 import cn.guoyujie666.music.compose.core.lyric.LrcParser
+import cn.guoyujie666.music.compose.core.lyric.TtmlLyricParser
+import cn.guoyujie666.music.compose.core.lyric.TtmlLyricSerializer
 import cn.guoyujie666.music.compose.core.model.LyricInfo
 import cn.guoyujie666.music.compose.wear.lyrics.MAX_LYRIC_BYTES
 import java.io.ByteArrayOutputStream
@@ -18,18 +19,43 @@ private val wordTag = Regex("""<\d+,\d+>""")
 private const val MAX_TAG = 16 * 1024 * 1024
 
 internal fun downloadLyrics(info: LyricInfo, preferWords: Boolean): String? {
-    val parsed = LrcParser().parseFileContent(info.lyric)
+    val rawInput = info.lyric.trim()
+    if (TtmlLyricParser.isTtml(rawInput)) {
+        if (preferWords) {
+            return rawInput.takeIf(::fitsLyricBudget)
+        }
+        val parsedTtml = TtmlLyricParser.parse(rawInput)
+        return TtmlLyricSerializer.serializeStandardLrc(parsedTtml)?.takeIf(::fitsLyricBudget)
+    }
+
+    val parser = LrcParser()
+    val parsed = parser.parseFileContent(info.lyric)
     val words = info.lxlyric?.takeIf { it.isNotBlank() } ?: parsed.lxlyric
         ?: parsed.lyric.takeIf(wordTag::containsMatchIn)
     val normal = (parsed.lyric.ifBlank { words.orEmpty() }).replace(wordTag, "").trim()
     if (normal.isBlank()) return null
+
     if (preferWords && !words.isNullOrBlank()) {
-        val encoded = Base64.encodeToString(words.toByteArray(), Base64.NO_WRAP)
-        val full = "$normal\n[awlrc:awlrc:$encoded]"
-        if (full.length * 2 + 16 < MAX_LYRIC_BYTES && full.toByteArray().size + 32 < MAX_LYRIC_BYTES) return full
+        val fullParsed = parser.parse(
+            lrc = normal,
+            tLrc = info.tlyric,
+            rLrc = info.rlyric,
+            lxLrc = words,
+        )
+        val ttml = TtmlLyricSerializer.serialize(fullParsed)
+        if (ttml != null && fitsLyricBudget(ttml)) return ttml
     }
-    return normal.takeIf { it.length * 2 + 16 < MAX_LYRIC_BYTES && it.toByteArray().size + 32 < MAX_LYRIC_BYTES }
+
+    if (!info.tlyric.isNullOrBlank()) {
+        val fullParsed = parser.parse(lrc = normal, tLrc = info.tlyric)
+        val standardWithTrans = TtmlLyricSerializer.serializeStandardLrc(fullParsed)
+        if (standardWithTrans != null && fitsLyricBudget(standardWithTrans)) return standardWithTrans
+    }
+    return normal.takeIf(::fitsLyricBudget)
 }
+
+private fun fitsLyricBudget(text: String): Boolean =
+    text.length * 2 + 16 < MAX_LYRIC_BYTES && text.toByteArray().size + 32 < MAX_LYRIC_BYTES
 
 // Rewrite only the metadata. A cancelled or unsupported rewrite leaves the downloaded audio intact.
 internal suspend fun embedWearTags(file: File, cover: ByteArray?, lyrics: String?) {

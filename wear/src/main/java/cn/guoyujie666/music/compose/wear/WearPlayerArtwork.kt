@@ -9,6 +9,9 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.util.LruCache
 import android.util.Size
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,13 +31,19 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.wear.compose.material3.ColorScheme
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.foundation.LocalReduceMotion
+import cn.guoyujie666.music.compose.core.model.PlayerBackgroundMode
+import cn.guoyujie666.music.compose.playerappearance.FluidArtworkBackdrop
+import cn.guoyujie666.music.compose.playerappearance.LxColorVariant
 import cn.guoyujie666.music.compose.playerappearance.LxFallbackThemeSeed
 import cn.guoyujie666.music.compose.playerappearance.PLAYER_ARTWORK_SIZE
 import cn.guoyujie666.music.compose.playerappearance.PlayerArtwork
 import cn.guoyujie666.music.compose.playerappearance.PlayerArtworkBackdrop
 import cn.guoyujie666.music.compose.playerappearance.createPlayerArtwork
+import cn.guoyujie666.music.compose.playerappearance.lxAdaptiveColorVariant
 import cn.guoyujie666.music.compose.playerappearance.lxMaterialScheme
 import cn.guoyujie666.music.compose.playerappearance.lxSystemThemeSeed
+import cn.guoyujie666.music.compose.playerappearance.staticBlurStrengthToSigma
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -42,6 +51,7 @@ import coil3.request.allowHardware
 import coil3.size.Precision
 import coil3.size.Scale
 import coil3.toBitmap
+import com.materialkolor.hct.Hct
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -51,7 +61,7 @@ import kotlinx.coroutines.withContext
 private const val TRACK_THUMBNAIL_SIZE = 96
 // With the full backdrop scrim (at least 81% surface), even white artwork stays
 // below 0.08 relative luminance. Scale in linear RGB to preserve the tint.
-private const val MAX_DARK_SURFACE_LUMINANCE = 0.016f
+private const val MAX_DARK_SURFACE_LUMINANCE = 0.014f
 
 private fun Color.limitDarkSurface(): Color {
     val brightness = luminance()
@@ -62,8 +72,50 @@ private fun Color.limitDarkSurface(): Color {
         .convert(ColorSpaces.Srgb)
 }
 
+/**
+ * Ensures dark-mode Wear capsules and list cards always maintain crisp perceptual separation
+ * from the deep OLED background, even when dynamic cover colors are dark burgundy, navy, or neutral.
+ */
+internal fun elevateWearDarkContainer(
+    argb: Int,
+    minTone: Double,
+    maxChroma: Double,
+    alpha: Float,
+): Color {
+    val hct = Hct.fromInt(argb)
+    val tone = hct.tone.coerceAtLeast(minTone)
+    val chroma = hct.chroma.coerceAtMost(maxChroma)
+    return Color(Hct.from(hct.hue, chroma, tone).toInt()).copy(alpha = alpha)
+}
+
 private val watchArtworkCache by lazy { LruCache<String, PlayerArtwork>(6) }
+private val watchSeedCache by lazy { LruCache<String, Int>(24) }
 private val watchThumbnailCache by lazy { LruCache<String, ImageBitmap>(48) }
+private const val THEME_SEED_PREFS = "wear_theme_seed_cache"
+private const val KEY_LAST_COVER_SEED = "last_cover_seed"
+
+internal fun readPersistedCoverSeed(context: Context): Int? {
+    val prefs = context.getSharedPreferences(THEME_SEED_PREFS, Context.MODE_PRIVATE)
+    return if (prefs.contains(KEY_LAST_COVER_SEED)) prefs.getInt(KEY_LAST_COVER_SEED, 0) else null
+}
+
+internal fun savePersistedCoverSeed(context: Context, seed: Int) {
+    val prefs = context.getSharedPreferences(THEME_SEED_PREFS, Context.MODE_PRIVATE)
+    if (!prefs.contains(KEY_LAST_COVER_SEED) || prefs.getInt(KEY_LAST_COVER_SEED, 0) != seed) {
+        prefs.edit().putInt(KEY_LAST_COVER_SEED, seed).apply()
+    }
+}
+
+internal fun resolveStableThemeSeed(
+    extractedSeed: Int?,
+    persistedSeed: Int?,
+    isPlaybackReady: Boolean,
+    hasCurrentTrack: Boolean,
+    coverColorsEnabled: Boolean,
+): Int? {
+    if (!coverColorsEnabled) return null
+    return extractedSeed ?: persistedSeed?.takeIf { !isPlaybackReady || hasCurrentTrack }
+}
 
 /** Optional preview/test hook to inject deterministic track covers and thumbnails without disk/network I/O. */
 internal val LocalWearArtworkOverride = staticCompositionLocalOf<(String?) -> ImageBitmap?> { { null } }
@@ -72,6 +124,11 @@ internal data class WearPlayerAppearance(
     val artwork: PlayerArtwork?,
     val colors: ColorScheme,
     val playerSurface: Color,
+    val backgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.FluidAgsl,
+    val staticBlurStrength: Float = 0.5f,
+    val isPlaying: Boolean = false,
+    val transitionDirection: Float = 1f,
+    val hasCoverSeed: Boolean = false,
 )
 
 // Resolve once per pager so both pages use the same decoded cover during a swipe.
@@ -80,50 +137,133 @@ internal fun rememberWearPlayerAppearance(
     playback: WearPlaybackState,
     coverColorsEnabled: Boolean = true,
     darkTheme: Boolean = MaterialTheme.colorScheme.background.luminance() < 0.5f,
+    backgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.FluidAgsl,
+    staticBlurStrength: Float = 0.5f,
 ): WearPlayerAppearance {
+    val blurSigma = remember(backgroundMode, staticBlurStrength) {
+        if (backgroundMode == PlayerBackgroundMode.StaticBlur) {
+            staticBlurStrengthToSigma(staticBlurStrength, maxSigma = 12f)
+        } else {
+            4f
+        }
+    }
+    val context = LocalContext.current
+    val persistedSeed = remember(context) { readPersistedCoverSeed(context) }
     val artwork = rememberWearPlayerArtwork(
-        playback.currentTrack?.artworkUri ?: playback.currentMediaId?.takeIf(::isLocalAudioReference),
+        artworkUri = playback.currentTrack?.artworkUri ?: playback.currentMediaId?.takeIf(::isLocalAudioReference),
+        blurSigma = blurSigma,
     )
-    val seed = artwork?.seed?.takeIf { coverColorsEnabled }
+    val artworkKey = remember(playback.currentTrack?.artworkUri, playback.currentMediaId) {
+        val uri = playback.currentTrack?.artworkUri ?: playback.currentMediaId?.takeIf(::isLocalAudioReference)
+        onlineCoverUrl(uri) ?: uri?.takeIf(::isLocalAudioReference)
+    }
+    var lastIndex by remember { mutableStateOf(playback.currentQueueIndex) }
+    var direction by remember { mutableStateOf(1f) }
+    val currentIdx = playback.currentQueueIndex
+    if (currentIdx != null && currentIdx != lastIndex) {
+        val prev = lastIndex
+        direction = if (prev != null && currentIdx < prev) -1f else 1f
+        lastIndex = currentIdx
+    }
+    val extractedSeed = artwork?.seed ?: artworkKey?.let(watchSeedCache::get)
+    LaunchedEffect(context, extractedSeed) {
+        if (extractedSeed != null) {
+            savePersistedCoverSeed(context, extractedSeed)
+        }
+    }
+    val seed = resolveStableThemeSeed(
+        extractedSeed = extractedSeed,
+        persistedSeed = persistedSeed,
+        isPlaybackReady = playback.isReady,
+        hasCurrentTrack = playback.currentTrack != null,
+        coverColorsEnabled = coverColorsEnabled,
+    )
     val colors = rememberWearPlayerColors(seed, darkTheme)
-    return remember(artwork, colors, seed, darkTheme) {
+    return remember(artwork, colors, seed, darkTheme, backgroundMode, staticBlurStrength, playback.isPlaying, direction) {
         val surface = seed?.let { lerp(colors.background, Color(it), if (darkTheme) 0.32f else 0.14f) }
             ?: colors.background
-        WearPlayerAppearance(artwork, colors, if (darkTheme) surface.limitDarkSurface() else surface)
+        WearPlayerAppearance(
+            artwork = artwork,
+            colors = colors,
+            playerSurface = if (darkTheme) surface.limitDarkSurface() else surface,
+            backgroundMode = backgroundMode,
+            staticBlurStrength = staticBlurStrength,
+            isPlaying = playback.isPlaying,
+            transitionDirection = direction,
+            hasCoverSeed = seed != null,
+        )
     }
 }
 
 @Composable
-internal fun WearPlayerBackdrop(appearance: WearPlayerAppearance, modifier: Modifier, lyrics: Boolean = false) {
+internal fun WearPlayerBackdrop(
+    appearance: WearPlayerAppearance,
+    modifier: Modifier,
+    lyrics: Boolean = false,
+    paused: Boolean = false,
+) {
     // Use the palette surface without the extra seed tint behind small lyric text.
-    PlayerArtworkBackdrop(
-        artwork = appearance.artwork,
-        surface = if (lyrics) appearance.colors.background else appearance.playerSurface,
-        modifier = modifier,
-    )
+    val surface = if (lyrics) appearance.colors.background else appearance.playerSurface
+    if (appearance.backgroundMode == PlayerBackgroundMode.FluidAgsl) {
+        FluidArtworkBackdrop(
+            artwork = appearance.artwork,
+            surface = surface,
+            modifier = modifier,
+            isPlaying = appearance.isPlaying,
+            lyricsMode = lyrics,
+            reduceMotion = LocalReduceMotion.current,
+            transitionDirection = appearance.transitionDirection,
+            paused = paused,
+            enableTouchRipple = false,
+        )
+    } else {
+        // Lower blur lets the crisp cover show slightly clearer while preserving foreground contrast.
+        val scrimStrength = if (lyrics) 1.0f else (0.68f + appearance.staticBlurStrength.coerceIn(0f, 1f) * 0.28f)
+        PlayerArtworkBackdrop(
+            artwork = appearance.artwork,
+            surface = surface,
+            modifier = modifier,
+            scrimStrength = scrimStrength,
+        )
+    }
 }
 
 @Composable
-private fun rememberWearPlayerArtwork(artworkUri: String?): PlayerArtwork? {
+private fun rememberWearPlayerArtwork(artworkUri: String?, blurSigma: Float = 4f): PlayerArtwork? {
     val override = LocalWearArtworkOverride.current(artworkUri)
-    if (override != null) return remember(override) { createPlayerArtwork(override.asAndroidBitmap(), blurSigma = 4f) }
+    if (override != null) return remember(override, blurSigma) { createPlayerArtwork(override.asAndroidBitmap(), blurSigma = blurSigma) }
     val context = LocalContext.current
     val key = remember(artworkUri) { onlineCoverUrl(artworkUri) ?: artworkUri?.takeIf(::isLocalAudioReference) }
-    var artwork by remember(context, key) { mutableStateOf(key?.let(watchArtworkCache::get)) }
-    LaunchedEffect(context, key) {
-        if (key == null || artwork != null) return@LaunchedEffect
+    val blurBucket = (blurSigma * 2f).toInt()
+    val cacheKey = remember(key, blurBucket) { key?.let { "$it#$blurBucket" } }
+    // Key state only by track `key` (not `blurBucket`) so adjusting static blur strength
+    // keeps the previous artwork & color seed visible until the newly blurred bitmap is ready.
+    var artwork by remember(context, key) { mutableStateOf(cacheKey?.let(watchArtworkCache::get)) }
+    LaunchedEffect(context, cacheKey) {
+        if (key == null || cacheKey == null) {
+            artwork = null
+            return@LaunchedEffect
+        }
+        watchArtworkCache.get(cacheKey)?.let { cached ->
+            cached.seed?.let { watchSeedCache.put(key, it) }
+            artwork = cached
+            return@LaunchedEffect
+        }
         artwork = withContext(Dispatchers.IO) {
             val local = isLocalAudioReference(key)
             val original = loadWearCover(context, key, PLAYER_ARTWORK_SIZE) ?: return@withContext null
             try {
                 withContext(Dispatchers.Default) {
                     val coroutine = currentCoroutineContext()
-                    createPlayerArtwork(original, blurSigma = 4f) { coroutine.ensureActive() }
+                    createPlayerArtwork(original, blurSigma = blurSigma) { coroutine.ensureActive() }
                 }
             } finally {
                 if (local) original.recycle() // Coil retains ownership of its decoded images.
             }
-        }?.also { watchArtworkCache.put(key, it) }
+        }?.also { created ->
+            watchArtworkCache.put(cacheKey, created)
+            created.seed?.let { watchSeedCache.put(key, it) }
+        } ?: artwork
     }
     return artwork
 }
@@ -218,29 +358,55 @@ internal fun rememberWearPlayerColors(artworkSeed: Int?, darkTheme: Boolean): Co
         runCatching { lxSystemThemeSeed(context) }.getOrDefault(LxFallbackThemeSeed)
     }
     return remember(base, artworkSeed, systemSeed, darkTheme) {
-        val colors = lxMaterialScheme(artworkSeed ?: systemSeed, darkTheme)
+        val effectiveSeed = artworkSeed ?: systemSeed
+        val variant = if (artworkSeed != null) lxAdaptiveColorVariant(effectiveSeed) else LxColorVariant.TonalSpot
+        val colors = lxMaterialScheme(effectiveSeed, darkTheme, variant = variant)
         val surface = Color(colors.surface)
         base.copy(
             primary = Color(colors.primary),
             primaryDim = Color(if (darkTheme) colors.primaryFixedDim else colors.primary),
             onPrimary = Color(colors.onPrimary),
-            primaryContainer = Color(colors.primaryContainer),
+            primaryContainer = if (darkTheme) {
+                elevateWearDarkContainer(colors.primaryContainer, minTone = 26.0, maxChroma = 42.0, alpha = 0.90f)
+            } else {
+                Color(colors.primaryContainer)
+            },
             onPrimaryContainer = Color(colors.onPrimaryContainer),
             secondary = Color(colors.secondary),
             secondaryDim = Color(if (darkTheme) colors.secondaryFixedDim else colors.secondary),
             onSecondary = Color(colors.onSecondary),
-            secondaryContainer = Color(colors.secondaryContainer),
+            secondaryContainer = if (darkTheme) {
+                elevateWearDarkContainer(colors.secondaryContainer, minTone = 24.0, maxChroma = 26.0, alpha = 0.88f)
+            } else {
+                Color(colors.secondaryContainer)
+            },
             onSecondaryContainer = Color(colors.onSecondaryContainer),
             tertiary = Color(colors.tertiary),
             tertiaryDim = Color(if (darkTheme) colors.tertiaryFixedDim else colors.tertiary),
             onTertiary = Color(colors.onTertiary),
-            tertiaryContainer = Color(colors.tertiaryContainer),
+            tertiaryContainer = if (darkTheme) {
+                elevateWearDarkContainer(colors.tertiaryContainer, minTone = 24.0, maxChroma = 26.0, alpha = 0.88f)
+            } else {
+                Color(colors.tertiaryContainer)
+            },
             onTertiaryContainer = Color(colors.onTertiaryContainer),
             background = if (darkTheme) surface.limitDarkSurface() else surface,
             onBackground = Color(colors.onSurface),
-            surfaceContainer = Color(colors.surfaceContainer),
-            surfaceContainerLow = Color(colors.surfaceContainerLow),
-            surfaceContainerHigh = Color(colors.surfaceContainerHigh),
+            surfaceContainer = if (darkTheme) {
+                elevateWearDarkContainer(colors.surfaceContainer, minTone = 20.0, maxChroma = 13.0, alpha = 0.90f)
+            } else {
+                Color(colors.surfaceContainer)
+            },
+            surfaceContainerLow = if (darkTheme) {
+                elevateWearDarkContainer(colors.surfaceContainerLow, minTone = 15.0, maxChroma = 11.0, alpha = 0.86f)
+            } else {
+                Color(colors.surfaceContainerLow)
+            },
+            surfaceContainerHigh = if (darkTheme) {
+                elevateWearDarkContainer(colors.surfaceContainerHigh, minTone = 25.0, maxChroma = 15.0, alpha = 0.94f)
+            } else {
+                Color(colors.surfaceContainerHigh)
+            },
             onSurface = Color(colors.onSurface),
             onSurfaceVariant = Color(colors.onSurfaceVariant),
             outline = Color(colors.outline),
@@ -252,4 +418,60 @@ internal fun rememberWearPlayerColors(artworkSeed: Int?, darkTheme: Boolean): Co
             onErrorContainer = Color(colors.onErrorContainer),
         )
     }
+}
+
+@Composable
+internal fun animateWearColorScheme(target: ColorScheme): ColorScheme {
+    if (LocalReduceMotion.current) return target
+    val spec = remember { tween<Color>(durationMillis = 380, easing = FastOutSlowInEasing) }
+    val primary by animateColorAsState(target.primary, spec, label = "csPrimary")
+    val primaryDim by animateColorAsState(target.primaryDim, spec, label = "csPrimaryDim")
+    val onPrimary by animateColorAsState(target.onPrimary, spec, label = "csOnPrimary")
+    val primaryContainer by animateColorAsState(target.primaryContainer, spec, label = "csPrimaryContainer")
+    val onPrimaryContainer by animateColorAsState(target.onPrimaryContainer, spec, label = "csOnPrimaryContainer")
+    val secondary by animateColorAsState(target.secondary, spec, label = "csSecondary")
+    val secondaryDim by animateColorAsState(target.secondaryDim, spec, label = "csSecondaryDim")
+    val onSecondary by animateColorAsState(target.onSecondary, spec, label = "csOnSecondary")
+    val secondaryContainer by animateColorAsState(target.secondaryContainer, spec, label = "csSecondaryContainer")
+    val onSecondaryContainer by animateColorAsState(target.onSecondaryContainer, spec, label = "csOnSecondaryContainer")
+    val tertiary by animateColorAsState(target.tertiary, spec, label = "csTertiary")
+    val tertiaryDim by animateColorAsState(target.tertiaryDim, spec, label = "csTertiaryDim")
+    val onTertiary by animateColorAsState(target.onTertiary, spec, label = "csOnTertiary")
+    val tertiaryContainer by animateColorAsState(target.tertiaryContainer, spec, label = "csTertiaryContainer")
+    val onTertiaryContainer by animateColorAsState(target.onTertiaryContainer, spec, label = "csOnTertiaryContainer")
+    val background by animateColorAsState(target.background, spec, label = "csBackground")
+    val onBackground by animateColorAsState(target.onBackground, spec, label = "csOnBackground")
+    val surfaceContainer by animateColorAsState(target.surfaceContainer, spec, label = "csSurfaceContainer")
+    val surfaceContainerLow by animateColorAsState(target.surfaceContainerLow, spec, label = "csSurfaceContainerLow")
+    val surfaceContainerHigh by animateColorAsState(target.surfaceContainerHigh, spec, label = "csSurfaceContainerHigh")
+    val onSurface by animateColorAsState(target.onSurface, spec, label = "csOnSurface")
+    val onSurfaceVariant by animateColorAsState(target.onSurfaceVariant, spec, label = "csOnSurfaceVariant")
+    val outline by animateColorAsState(target.outline, spec, label = "csOutline")
+    val outlineVariant by animateColorAsState(target.outlineVariant, spec, label = "csOutlineVariant")
+    return target.copy(
+        primary = primary,
+        primaryDim = primaryDim,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondary = secondary,
+        secondaryDim = secondaryDim,
+        onSecondary = onSecondary,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        tertiary = tertiary,
+        tertiaryDim = tertiaryDim,
+        onTertiary = onTertiary,
+        tertiaryContainer = tertiaryContainer,
+        onTertiaryContainer = onTertiaryContainer,
+        background = background,
+        onBackground = onBackground,
+        surfaceContainer = surfaceContainer,
+        surfaceContainerLow = surfaceContainerLow,
+        surfaceContainerHigh = surfaceContainerHigh,
+        onSurface = onSurface,
+        onSurfaceVariant = onSurfaceVariant,
+        outline = outline,
+        outlineVariant = outlineVariant,
+    )
 }

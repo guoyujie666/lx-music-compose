@@ -10,11 +10,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
@@ -39,15 +45,19 @@ import androidx.wear.compose.material3.TimeSource
 import androidx.wear.compose.material3.TimeTextDefaults
 import androidx.wear.compose.material3.dynamicColorScheme
 import androidx.wear.compose.navigation3.rememberSwipeDismissableSceneStrategy
+import cn.guoyujie666.music.compose.core.audio.SoundEffectPreset
+import cn.guoyujie666.music.compose.core.audio.SoundEffectSettings
 import cn.guoyujie666.music.compose.core.model.AppearanceMode
 import cn.guoyujie666.music.compose.core.model.ListIds
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.PlayerBackgroundMode
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.core.music.CommentSort
 import cn.guoyujie666.music.compose.core.music.LeaderboardItem
 import cn.guoyujie666.music.compose.core.music.SongCommentsState
 import cn.guoyujie666.music.compose.core.player.SleepTimerState
 import cn.guoyujie666.music.compose.core.player.ProbedStream
+import cn.guoyujie666.music.compose.wear.audio.WearSoundEffectScreen
 import cn.guoyujie666.music.compose.wear.comment.WearCommentImagePreviewScreen
 import cn.guoyujie666.music.compose.wear.comment.WearCommentScreen
 import cn.guoyujie666.music.compose.wear.discover.WearDiscoverHomeScreen
@@ -88,6 +98,8 @@ import cn.guoyujie666.music.compose.wear.library.WearSortField
 import cn.guoyujie666.music.compose.wear.library.WearSortOrder
 import cn.guoyujie666.music.compose.wear.library.toLocalMusicInfoFallback
 import cn.guoyujie666.music.compose.wear.library.toMusicInfo
+import cn.guoyujie666.music.compose.wear.lyrics.WearLyricCandidate
+import cn.guoyujie666.music.compose.wear.lyrics.WearLyricSourceScreen
 import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsScreen
 import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsSettings
 import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsSettingsScreen
@@ -134,6 +146,9 @@ internal data object SongQualityRoute : NavKey
 
 @Serializable
 internal data object PlayerVolumeRoute : NavKey
+
+@Serializable
+internal data object SoundEffectRoute : NavKey
 
 @Serializable
 internal data object SeekSpeedRoute : NavKey
@@ -205,6 +220,9 @@ internal data object UserApiRoute : NavKey
 internal data object SourceSwitchRoute : NavKey
 
 @Serializable
+internal data object LyricSourceRoute : NavKey
+
+@Serializable
 internal data object LyricsSettingsRoute : NavKey
 
 @Serializable
@@ -262,6 +280,7 @@ internal data class WearTrack(
     val artist: String,
     val artworkUri: String? = null,
     val mediaId: String? = null,
+    val qualityBadge: WearAudioQualityBadge? = null,
 )
 
 internal data class WearPlaybackState(
@@ -385,6 +404,9 @@ internal data class WearPhase3Callbacks(
     val onOpenLeaderboardBoard: (LeaderboardItem) -> Unit = {},
     val onLoadMoreLeaderboardSongs: () -> Unit = {},
     val onUpdateLyricsSettings: ((WearLyricsSettings) -> WearLyricsSettings) -> Unit = {},
+    val onSearchLyricSources: (String, String, Long, String?) -> Unit = { _, _, _, _ -> },
+    val onSelectLyricCandidate: (MusicInfo?, WearLyricCandidate, () -> Unit) -> Unit = { _, _, _ -> },
+    val onResetLyricSource: (MusicInfo?) -> Unit = {},
     val onSelectCommentSong: (MusicInfo?) -> Unit = {},
     val onRefreshComments: (CommentSort) -> Unit = {},
     val onLoadMoreComments: (CommentSort) -> Unit = {},
@@ -402,6 +424,7 @@ internal data class WearPhase4State(
     val availableUpdate: ReleaseUpdate.Available? = null,
     val downloads: WearDownloadUiState = WearDownloadUiState(),
     val settings: WearSettingsUiState = WearSettingsUiState(),
+    val soundEffect: SoundEffectSettings = SoundEffectSettings(),
     val tileLaunchTarget: String? = null,
 )
 
@@ -423,9 +446,18 @@ internal data class WearPhase4Callbacks(
     val onToggleSavePlayTime: (Boolean) -> Unit = {},
     val onSelectTrialPosition: (Boolean) -> Unit = {},
     val onToggleAutoSkipFailed: (Boolean) -> Unit = {},
+    val onAppVolumeChange: (Float) -> Unit = {},
     val onSelectSourceNameType: (String) -> Unit = {},
     val onToggleCoverColors: (Boolean) -> Unit = {},
     val onToggleShareBackground: (Boolean) -> Unit = {},
+    val onSelectBackgroundMode: (PlayerBackgroundMode) -> Unit = {},
+    val onStaticBlurChange: (Float) -> Unit = {},
+    val onToggleKeepScreenOnLyrics: (Boolean) -> Unit = {},
+    val onToggleSoundEffect: (Boolean) -> Unit = {},
+    val onSelectSoundEffectPreset: (SoundEffectPreset) -> Unit = {},
+    val onSoundEffectStrengthChange: (Float) -> Unit = {},
+    val onToggleSoundEffectAdaptive: (Boolean) -> Unit = {},
+    val onSoundEffectCustomParamsChange: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     val onSelectScreenType: (WearScreenType) -> Unit = {},
     val onSelectAppearanceMode: (AppearanceMode) -> Unit = {},
     val onSelectLanguage: (String?) -> Unit = {},
@@ -495,6 +527,8 @@ internal fun WearMusicApp(
         playback = displayPlayback,
         coverColorsEnabled = phase4State.settings.coverColorsEnabled,
         shareBackground = phase4State.settings.shareBackground,
+        backgroundMode = phase4State.settings.backgroundMode,
+        staticBlurStrength = phase4State.settings.staticBlurStrength,
         appearanceMode = phase4State.settings.appearanceMode,
         timeSource = timeSource,
         screenType = phase4State.settings.screenType,
@@ -506,6 +540,7 @@ internal fun WearMusicApp(
         var pendingImportFile by remember { mutableStateOf<File?>(null) }
         var previewImages by remember { mutableStateOf<List<String>>(emptyList()) }
         var previewImageIndex by remember { mutableStateOf(0) }
+        var jumpToNowPlayingSignal by remember { mutableStateOf(0) }
 
         fun open(route: NavKey) {
             if (backStack.last() == route) return
@@ -527,37 +562,70 @@ internal fun WearMusicApp(
             while (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
         }
 
+        fun returnToNowPlaying() {
+            popToPlayer()
+            jumpToNowPlayingSignal++
+        }
+
         LaunchedEffect(phase3State.openNowPlaying) {
             if (phase3State.openNowPlaying) popToPlayer()
         }
 
-        LaunchedEffect(phase4State.tileLaunchTarget) {
-            when (phase4State.tileLaunchTarget) {
-                LxWearTileService.TARGET_NOW_PLAYING -> {
-                    popToPlayer()
+        LaunchedEffect(phase4State.tileLaunchTarget, playback.isReady, localLibrary) {
+            val target = phase4State.tileLaunchTarget
+            when {
+                target == LxWearTileService.TARGET_NOW_PLAYING -> {
+                    returnToNowPlaying()
                     phase4Callbacks.onConsumeTileLaunchTarget()
                 }
-                LxWearTileService.TARGET_FAVORITES -> {
+                target == LxWearTileService.TARGET_FAVORITES -> {
                     popToPlayer()
                     open(PlaylistDetailRoute(ListIds.LOVE))
                     phase4Callbacks.onConsumeTileLaunchTarget()
                 }
-                LxWearTileService.TARGET_LOCAL -> {
+                target == LxWearTileService.TARGET_LOCAL -> {
                     popToPlayer()
                     open(LocalLibraryRoute)
                     phase4Callbacks.onConsumeTileLaunchTarget()
                 }
-                LxWearTileService.TARGET_PLAYLISTS -> {
+                target == LxWearTileService.TARGET_PLAYLISTS -> {
                     popToPlayer()
                     open(PlaylistListRoute)
                     phase4Callbacks.onConsumeTileLaunchTarget()
                 }
-                LxWearTileService.TARGET_DOWNLOADS -> {
+                target == LxWearTileService.TARGET_DOWNLOADS -> {
                     popToPlayer()
                     open(DownloadsRoute)
                     phase4Callbacks.onConsumeTileLaunchTarget()
                 }
-                null -> Unit
+                target == LxWearTileService.TARGET_DISCOVER -> {
+                    popToPlayer()
+                    open(DiscoverHomeRoute)
+                    phase4Callbacks.onConsumeTileLaunchTarget()
+                }
+                target != null && target.startsWith(LxWearTileService.TARGET_PLAY_TRACK_PREFIX) -> {
+                    if (!playback.isReady) return@LaunchedEffect
+                    val mediaId = target.removePrefix(LxWearTileService.TARGET_PLAY_TRACK_PREFIX)
+                    popToPlayer()
+                    val queueIdx = playback.queue.indexOfFirst { it.mediaId == mediaId }
+                    if (queueIdx >= 0) {
+                        onPlaybackAction?.invoke(WearPlaybackAction.PlayQueueItem(queueIdx))
+                        jumpToNowPlayingSignal++
+                        phase4Callbacks.onConsumeTileLaunchTarget()
+                    } else {
+                        if (localLibrary !is WearLocalLibraryState.Loaded) return@LaunchedEffect
+                        val localTracks = localLibrary.tracks
+                        val localIdx = localTracks.indexOfFirst {
+                            it.uri.toString() == mediaId || it.track.mediaId == mediaId
+                        }
+                        if (localIdx >= 0) {
+                            onPlayLocalTracks(localTracks, localIdx, false)
+                            jumpToNowPlayingSignal++
+                        }
+                        phase4Callbacks.onConsumeTileLaunchTarget()
+                    }
+                }
+                else -> Unit
             }
         }
 
@@ -602,28 +670,34 @@ internal fun WearMusicApp(
                         playback = displayPlayback,
                         onPlaybackAction = displayAction,
                         onOpenLocalLibrary = { open(LocalLibraryRoute) },
-                        onOpenQueue = { open(QueueRoute) },
                         onOpenFilePicker = { open(FilePickerRoute()) },
-                        onOpenSleepTimer = { open(SleepTimerRoute) },
-                        onOpenSeekSpeed = { open(SeekSpeedRoute) },
                         onOpenMore = { open(PlayerOptionsRoute) },
                         onOpenVolume = { open(PlayerVolumeRoute) },
+                        soundEffect = phase4State.soundEffect,
+                        onOpenSoundEffect = if (isPhoneRemote) null else ({ open(SoundEffectRoute) }),
                         onOpenPlaylists = { open(PlaylistListRoute) },
-                        onOpenBackup = { open(BackupRoute) },
                         onOpenDiscover = { open(DiscoverHomeRoute) },
-                        onOpenUserApi = { open(UserApiRoute) },
+                        onOpenSearch = {
+                            phase3Callbacks.onEnsureHotSearch()
+                            open(SearchRoute)
+                        },
                         onOpenDownloads = { open(DownloadsRoute) },
                         onOpenSettings = { open(SettingsHomeRoute) },
                         onOpenSync = { open(SyncHomeRoute) },
                         lyricsState = phase3State.lyrics,
                         coverColorsEnabled = phase4State.settings.coverColorsEnabled,
+                        keepScreenOnLyrics = phase4State.settings.keepScreenOnLyrics,
                         positionProvider = if (isPhoneRemote) null else phase3Callbacks.watchPositionMs,
                         showNowPlaying = phase3State.openNowPlaying,
                         onNowPlayingShown = phase3Callbacks.onNowPlayingShown,
+                        jumpToNowPlayingSignal = jumpToNowPlayingSignal,
                         playbackTarget = phase5State.sync.target,
                         playlistCount = playlistState.playlists.size,
                         downloadedCount = phase4State.downloads.downloadedFiles.size,
-                        activeUserApiName = phase3State.activeUserApiName,
+                        localLibrary = localLibrary,
+                        isPhoneRemote = isPhoneRemote,
+                        onRequestLibraryAccess = onRequestLibraryAccess,
+                        onOpenLyricSource = { open(LyricSourceRoute) },
                     )
                 }
                 entry<QueueRoute> {
@@ -632,6 +706,7 @@ internal fun WearMusicApp(
                         onAction = if (isPhoneRemote) null else activeAction,
                         remotePreview = isPhoneRemote,
                         onOpenLibrary = if (isPhoneRemote) null else ({ open(LocalLibraryRoute) }),
+                        onTrackSelected = ::returnToNowPlaying,
                     )
                 }
                 entry<PlayerOptionsRoute> {
@@ -655,10 +730,28 @@ internal fun WearMusicApp(
                                 open(SongDetailRoute(followPlayback = true))
                             }
                         },
-                        onOpenComments = { openCommentsFor(currentMusic) },
+                        onOpenComments = if (currentMusic?.isLocal == false) {
+                            { openCommentsFor(currentMusic) }
+                        } else null,
                         onOpenSourceSwitch = {
                             if (currentMusic != null) openSourceSwitchFor(currentMusic)
                         },
+                        onOpenLyricSource = if (displayPlayback.currentTrack != null) ({ open(LyricSourceRoute) }) else null,
+                        activeLyricSourceLabel = phase3State.lyrics.activeSourceLabel,
+                        keepScreenOnLyrics = phase4State.settings.keepScreenOnLyrics,
+                        onToggleKeepScreenOnLyrics = phase4Callbacks.onToggleKeepScreenOnLyrics,
+                        onOpenSleepTimer = if (isPhoneRemote) null else ({ open(SleepTimerRoute) }),
+                        onOpenSeekSpeed = if (displayPlayback.currentTrack != null) ({ open(SeekSpeedRoute) }) else null,
+                    )
+                }
+                entry<SoundEffectRoute> {
+                    WearSoundEffectScreen(
+                        settings = phase4State.soundEffect,
+                        onToggleEnabled = phase4Callbacks.onToggleSoundEffect,
+                        onSelectPreset = phase4Callbacks.onSelectSoundEffectPreset,
+                        onStrengthChange = phase4Callbacks.onSoundEffectStrengthChange,
+                        onToggleSmartAdaptive = phase4Callbacks.onToggleSoundEffectAdaptive,
+                        onCustomParamsChange = phase4Callbacks.onSoundEffectCustomParamsChange,
                     )
                 }
                 entry<SongQualityRoute> {
@@ -730,7 +823,7 @@ internal fun WearMusicApp(
                                     true
                                 } else {
                                     val played = playlistCallbacks.onPlayPlaylistSongs(songs, index, record)
-                                    if (played) popToPlayer()
+                                    if (played) returnToNowPlaying()
                                     played
                                 }
                             },
@@ -819,10 +912,21 @@ internal fun WearMusicApp(
                             if ((!route.followPlayback || displayPlayback.isReady) && backStack.lastOrNull() == route) pop()
                         }
                     } else {
+                        val isCurrentSong = song.id == displayedId
+                        val matchedLocal = if (song.isLocal) {
+                            (localLibrary as? WearLocalLibraryState.Loaded)?.tracks?.firstOrNull {
+                                it.uri.toString() == song.id
+                            }
+                        } else null
                         SongDetailScreen(
                             song = song,
                             isLoved = playlistState.isLoved(song.id),
                             canPlayNext = playback.isReady && !(route.followPlayback && isPhoneRemote),
+                            currentQuality = if (isCurrentSong) displayPlayback.currentQuality else null,
+                            localQualityBadge = matchedLocal?.track?.qualityBadge,
+                            onOpenQuality = if (isCurrentSong && !isPhoneRemote && !song.isLocal) {
+                                { open(SongQualityRoute) }
+                            } else null,
                             onToggleLove = { playlistCallbacks.onToggleLove(song) },
                             onPlayNext = {
                                 if (song.isLocal) {
@@ -962,7 +1066,7 @@ internal fun WearMusicApp(
                         onRefresh = onRefreshLibrary,
                         onPlayTracks = { tracks, index, shuffle ->
                             if (onPlayLocalTracks(tracks, index, shuffle)) {
-                                popToPlayer()
+                                returnToNowPlaying()
                             }
                         },
                         onPlayNext = onAddPlayNext,
@@ -1104,6 +1208,37 @@ internal fun WearMusicApp(
                         )
                     }
                 }
+                entry<LyricSourceRoute> {
+                    val track = displayPlayback.currentTrack
+                    val currentMusic = currentTrackAsMusicInfo()
+                    if (track == null) {
+                        pop()
+                    } else {
+                        WearLyricSourceScreen(
+                            trackTitle = track.title,
+                            trackArtist = track.artist,
+                            trackDurationMs = displayPlayback.durationMs,
+                            lyricsState = phase3State.lyrics,
+                            onSearch = { customKeyword ->
+                                phase3Callbacks.onSearchLyricSources(
+                                    track.title,
+                                    track.artist,
+                                    displayPlayback.durationMs,
+                                    customKeyword,
+                                )
+                            },
+                            onSelectCandidate = { cand ->
+                                phase3Callbacks.onSelectLyricCandidate(currentMusic, cand) {
+                                    pop()
+                                }
+                            },
+                            onResetDefault = {
+                                phase3Callbacks.onResetLyricSource(currentMusic)
+                                pop()
+                            },
+                        )
+                    }
+                }
                 entry<LyricsSettingsRoute> {
                     WearLyricsSettingsScreen(
                         settings = phase3State.lyrics.settings,
@@ -1139,7 +1274,7 @@ internal fun WearMusicApp(
                         onClearCompleted = phase4Callbacks.onClearCompletedDownloads,
                         onPlayDownloaded = { files, index ->
                             if (phase4Callbacks.onPlayDownloadedFiles(files, index)) {
-                                popToPlayer()
+                                returnToNowPlaying()
                             }
                         },
                         onDeleteDownloaded = phase4Callbacks.onDeleteDownloadedFile,
@@ -1163,6 +1298,8 @@ internal fun WearMusicApp(
                         onOpenAbout = { open(AboutRoute) },
                         onOpenSync = { open(SyncHomeRoute) },
                         connectedPhoneName = phase5State.sync.connectedDeviceName,
+                        soundEffect = phase4State.soundEffect,
+                        onOpenSoundEffect = { open(SoundEffectRoute) },
                     )
                 }
                 entry<PlaybackSettingsRoute> {
@@ -1175,6 +1312,7 @@ internal fun WearMusicApp(
                         onToggleSavePlayTime = phase4Callbacks.onToggleSavePlayTime,
                         onSelectTrialPosition = phase4Callbacks.onSelectTrialPosition,
                         onToggleAutoSkipFailed = phase4Callbacks.onToggleAutoSkipFailed,
+                        onAppVolumeChange = phase4Callbacks.onAppVolumeChange,
                     )
                 }
                 entry<SourceSettingsRoute> {
@@ -1189,6 +1327,8 @@ internal fun WearMusicApp(
                         uiState = phase4State.settings,
                         onToggleCoverColors = phase4Callbacks.onToggleCoverColors,
                         onToggleShareBackground = phase4Callbacks.onToggleShareBackground,
+                        onSelectBackgroundMode = phase4Callbacks.onSelectBackgroundMode,
+                        onStaticBlurChange = phase4Callbacks.onStaticBlurChange,
                         onSelectScreenType = phase4Callbacks.onSelectScreenType,
                         onSelectAppearanceMode = phase4Callbacks.onSelectAppearanceMode,
                         onSelectLanguage = phase4Callbacks.onSelectLanguage,
@@ -1303,81 +1443,124 @@ internal fun WearTopLevelPager(
     playback: WearPlaybackState,
     onPlaybackAction: ((WearPlaybackAction) -> Unit)?,
     onOpenLocalLibrary: () -> Unit,
-    onOpenQueue: () -> Unit,
     onOpenFilePicker: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
-    onOpenSeekSpeed: () -> Unit,
     onOpenMore: () -> Unit,
     onOpenVolume: () -> Unit,
+    soundEffect: SoundEffectSettings = SoundEffectSettings(),
+    onOpenSoundEffect: (() -> Unit)? = null,
     onOpenPlaylists: () -> Unit = {},
-    onOpenBackup: () -> Unit = {},
     onOpenDiscover: () -> Unit = {},
-    onOpenUserApi: () -> Unit = {},
+    onOpenSearch: () -> Unit = onOpenDiscover,
     onOpenDownloads: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenSync: () -> Unit = {},
     lyricsState: WearLyricsUiState = WearLyricsUiState(),
     coverColorsEnabled: Boolean = true,
+    keepScreenOnLyrics: Boolean = false,
     playbackTarget: PlaybackTarget = PlaybackTarget.Watch,
     playlistCount: Int = 2,
     downloadedCount: Int = 0,
-    activeUserApiName: String? = null,
     initialPage: Int = 1,
     positionProvider: (() -> Long?)? = null,
     showNowPlaying: Boolean = false,
     onNowPlayingShown: () -> Unit = {},
+    jumpToNowPlayingSignal: Int = 0,
+    localLibrary: WearLocalLibraryState = WearLocalLibraryState.Loaded(emptyList()),
+    isPhoneRemote: Boolean = false,
+    onRequestLibraryAccess: () -> Unit = onOpenLocalLibrary,
+    onOpenLyricSource: (() -> Unit)? = null,
 ) {
     val appearance = LocalWearAppearance.current ?: rememberWearPlayerAppearance(playback, coverColorsEnabled)
-    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 3 })
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 4 })
+    val scope = rememberCoroutineScope()
     LaunchedEffect(showNowPlaying) {
         if (showNowPlaying) {
-            pagerState.scrollToPage(1)
+            pagerState.scrollToPage(2)
             onNowPlayingShown()
         }
     }
-    WearHorizontalPager(pagerState) { page ->
-        when (page) {
-            0 -> WearHomeBrowseScreen(
-                playback = playback,
-                onOpenLocalLibrary = onOpenLocalLibrary,
-                onOpenQueue = onOpenQueue,
-                onOpenFilePicker = onOpenFilePicker,
-                onOpenSleepTimer = onOpenSleepTimer,
-                onOpenSeekSpeed = onOpenSeekSpeed,
-                onOpenPlaylists = onOpenPlaylists,
-                onOpenBackup = onOpenBackup,
-                onOpenDiscover = onOpenDiscover,
-                onOpenUserApi = onOpenUserApi,
-                onOpenDownloads = onOpenDownloads,
-                onOpenSettings = onOpenSettings,
-                onOpenSync = onOpenSync,
-                playbackTarget = playbackTarget,
-                playlistCount = playlistCount,
-                downloadedCount = downloadedCount,
-                activeUserApiName = activeUserApiName,
-            )
-            1 -> NowPlayingScreen(
+    LaunchedEffect(jumpToNowPlayingSignal) {
+        if (jumpToNowPlayingSignal > 0) {
+            pagerState.scrollToPage(2)
+        }
+    }
+    val globalBackdrop = LocalWearBackdrop.current
+    val isPagerScrolling by remember(pagerState) { derivedStateOf { pagerState.isScrollInProgress } }
+    val sharedBackdropAlpha by remember(pagerState) {
+        derivedStateOf {
+            val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction
+            ((pos - 1f).coerceIn(0f, 1f))
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        if (globalBackdrop == null && sharedBackdropAlpha > 0.01f) {
+            WearPlayerBackdrop(
                 appearance = appearance,
-                playback = playback,
-                onPlaybackAction = onPlaybackAction,
-                onOpenMore = onOpenMore,
-                onOpenVolume = onOpenVolume,
-                onOpenLibrary = onOpenLocalLibrary,
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer { alpha = sharedBackdropAlpha },
+                paused = isPagerScrolling,
             )
-            else -> WearLyricsScreen(
-                appearance = appearance,
-                playback = playback,
-                lyricsState = lyricsState,
-                positionProvider = positionProvider,
-                isVisible = pagerState.currentPage == page,
-                onPlaybackAction = onPlaybackAction,
-            )
+        }
+        CompositionLocalProvider(LocalWearBackdropPaused provides isPagerScrolling) {
+            WearHorizontalPager(pagerState) { page ->
+                when (page) {
+                    0 -> WearHomeBrowseScreen(
+                        playback = playback,
+                        onOpenLocalLibrary = onOpenLocalLibrary,
+                        onOpenFilePicker = onOpenFilePicker,
+                        onOpenPlaylists = onOpenPlaylists,
+                        onOpenDiscover = onOpenDiscover,
+                        onOpenSearch = onOpenSearch,
+                        onOpenDownloads = onOpenDownloads,
+                        onOpenSettings = onOpenSettings,
+                        onOpenSync = onOpenSync,
+                        playbackTarget = playbackTarget,
+                        playlistCount = playlistCount,
+                        downloadedCount = downloadedCount,
+                        localLibrary = localLibrary,
+                        onOpenNowPlaying = { scope.launch { pagerState.animateScrollToPage(2) } },
+                        onRequestLibraryAccess = onRequestLibraryAccess,
+                    )
+                    1 -> PlaybackQueueScreen(
+                        playback = playback,
+                        onAction = if (isPhoneRemote) null else onPlaybackAction,
+                        remotePreview = isPhoneRemote,
+                        onOpenLibrary = if (isPhoneRemote) null else ({ scope.launch { pagerState.animateScrollToPage(0) } }),
+                        onTrackSelected = { scope.launch { pagerState.animateScrollToPage(2) } },
+                    )
+                    2 -> NowPlayingScreen(
+                        appearance = appearance,
+                        playback = playback,
+                        onPlaybackAction = onPlaybackAction,
+                        onOpenMore = onOpenMore,
+                        onOpenVolume = onOpenVolume,
+                        onOpenLibrary = { scope.launch { pagerState.animateScrollToPage(0) } },
+                        soundEffect = soundEffect,
+                        onOpenSoundEffect = onOpenSoundEffect,
+                        drawBackdrop = false,
+                    )
+                    else -> WearLyricsScreen(
+                        appearance = appearance,
+                        playback = playback,
+                        lyricsState = lyricsState,
+                        positionProvider = positionProvider,
+                        isVisible = pagerState.currentPage == page,
+                        keepScreenOn = keepScreenOnLyrics,
+                        onPlaybackAction = onPlaybackAction,
+                        drawBackdrop = false,
+                        onOpenLyricSource = onOpenLyricSource,
+                    )
+                }
+            }
         }
     }
 }
 
 private val LocalWearAppearance = androidx.compose.runtime.compositionLocalOf<WearPlayerAppearance?> { null }
 internal val LocalWearBackdrop = androidx.compose.runtime.compositionLocalOf<WearPlayerAppearance?> { null }
+internal val LocalWearBackdropPaused = androidx.compose.runtime.compositionLocalOf { false }
+internal val LocalWearPlaybackPositionFlow = staticCompositionLocalOf<StateFlow<Long>?> { null }
 
 // Draw inside each navigation scene so swipe-to-dismiss also reveals the previous page's cover.
 private val wearBackdropDecorator = NavEntryDecorator<NavKey> { entry ->
@@ -1386,8 +1569,9 @@ private val wearBackdropDecorator = NavEntryDecorator<NavKey> { entry ->
 
 @Composable
 internal fun WearPageBackground(content: @Composable () -> Unit) {
+    val paused = LocalWearBackdropPaused.current
     Box(Modifier.fillMaxSize()) {
-        LocalWearBackdrop.current?.let { WearPlayerBackdrop(it, Modifier.matchParentSize()) }
+        LocalWearBackdrop.current?.let { WearPlayerBackdrop(it, Modifier.matchParentSize(), paused = paused) }
         content()
     }
 }
@@ -1402,18 +1586,26 @@ internal fun WearMusicScaffold(
     sourceNameType: String = "alias",
     appearanceMode: AppearanceMode = AppearanceMode.Dark,
     shareBackground: Boolean = false,
+    backgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.FluidAgsl,
+    staticBlurStrength: Float = 0.5f,
     content: @Composable () -> Unit,
 ) {
     val dark = appearanceMode.isDark(isSystemInDarkTheme())
     val resolvedTimeSource = timeSource ?: TimeTextDefaults.rememberTimeSource(TimeTextDefaults.timeFormat())
     MaterialTheme(colorScheme = dynamicColorScheme(LocalContext.current) ?: WatchColors) {
         WearScreenLayout(screenType, isWatch) {
-            val appearance = playback?.let { rememberWearPlayerAppearance(it, coverColorsEnabled, dark) }
+            val appearance = playback?.let {
+                rememberWearPlayerAppearance(it, coverColorsEnabled, dark, backgroundMode, staticBlurStrength)
+            }
             // Wear's default scheme is dark. Light mode needs a light palette even without a cover.
-            val scheme = when {
-                dark && (!coverColorsEnabled || appearance?.artwork?.seed == null) -> MaterialTheme.colorScheme
+            val targetScheme = when {
+                dark && (!coverColorsEnabled || appearance?.hasCoverSeed != true) -> MaterialTheme.colorScheme
                 appearance != null -> appearance.colors
                 else -> rememberWearPlayerColors(null, dark)
+            }
+            val scheme = animateWearColorScheme(targetScheme)
+            val animatedAppearance = remember(appearance, scheme) {
+                appearance?.copy(colors = scheme)
             }
             MaterialTheme(colorScheme = scheme) {
                 Box(
@@ -1431,8 +1623,8 @@ internal fun WearMusicScaffold(
                         // The scaffold scrolls its time slot away with the active screen.
                         AppScaffold(timeText = {}) {
                             CompositionLocalProvider(
-                                LocalWearAppearance provides appearance,
-                                LocalWearBackdrop provides appearance?.takeIf { shareBackground && it.artwork != null },
+                                LocalWearAppearance provides animatedAppearance,
+                                LocalWearBackdrop provides animatedAppearance?.takeIf { shareBackground && it.artwork != null },
                                 LocalShowRealSourceNames provides (sourceNameType == "real"),
                                 content = content,
                             )

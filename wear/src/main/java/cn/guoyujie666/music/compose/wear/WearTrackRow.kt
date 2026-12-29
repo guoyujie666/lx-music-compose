@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -42,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Icon
@@ -77,28 +80,41 @@ internal fun WearTrackRow(
     isCurrent: Boolean = false,
     isPlaying: Boolean = false,
     transformation: SurfaceTransformation? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val activeStatusLabel = stringResource(
         if (isPlaying) R.string.track_status_playing else R.string.track_status_paused,
     )
     val colors = if (isCurrent) {
         ButtonDefaults.filledTonalButtonColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f),
             contentColor = MaterialTheme.colorScheme.primary,
-            secondaryContentColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f),
+            secondaryContentColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.92f),
             iconColor = MaterialTheme.colorScheme.primary,
         )
     } else {
-        ButtonDefaults.filledTonalButtonColors()
+        ButtonDefaults.filledTonalButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            secondaryContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            iconColor = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+    val rowBorder = if (isCurrent) {
+        BorderStroke(1.0.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.50f))
+    } else {
+        BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
     }
 
     Button(
         onClick = onClick,
+        onLongClick = onLongClick,
         enabled = enabled,
         modifier = modifier
             .fillMaxWidth()
             .semantics { if (isCurrent) stateDescription = activeStatusLabel },
         colors = colors,
+        border = rowBorder,
         contentPadding = TrackRowContentPadding,
         transformation = transformation,
         icon = {
@@ -119,17 +135,29 @@ internal fun WearTrackRow(
             )
         },
         secondaryLabel = when {
-            isCurrent -> ({
+            isCurrent || track.qualityBadge != null -> ({
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    WearStatusDot(isPlaying = isPlaying)
-                    Text(
-                        text = track.artist.ifBlank { activeStatusLabel },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (isCurrent) {
+                        WearStatusDot(isPlaying = isPlaying)
+                    }
+                    track.qualityBadge?.let { badge ->
+                        WearQualityMicroBadge(badge = badge)
+                    }
+                    val subtitle = if (isCurrent) {
+                        track.artist.ifBlank { activeStatusLabel }
+                    } else {
+                        track.artist
+                    }
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             })
             track.artist.isNotBlank() -> ({
@@ -138,6 +166,32 @@ internal fun WearTrackRow(
             else -> null
         },
     )
+}
+
+@Composable
+internal fun WearQualityMicroBadge(badge: WearAudioQualityBadge) {
+    val tint = when (badge) {
+        WearAudioQualityBadge.HiRes -> MaterialTheme.colorScheme.tertiary
+        WearAudioQualityBadge.Lossless -> MaterialTheme.colorScheme.primary
+        WearAudioQualityBadge.High -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val bg = tint.copy(alpha = if (badge == WearAudioQualityBadge.High) 0.14f else 0.18f)
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(3.dp))
+            .background(bg)
+            .padding(horizontal = 3.5.dp, vertical = 0.5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = badge.shortLabel,
+            color = tint,
+            fontSize = 8.5.sp,
+            lineHeight = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
 }
 
 @Composable

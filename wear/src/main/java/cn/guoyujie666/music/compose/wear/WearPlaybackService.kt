@@ -1,7 +1,10 @@
 package cn.guoyujie666.music.compose.wear
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
@@ -18,13 +21,18 @@ import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import cn.guoyujie666.music.compose.core.audio.SoundEffectController
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.core.player.SleepTimerState
 import cn.guoyujie666.music.compose.wear.download.WearPlaybackCacheManager
@@ -44,6 +52,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
@@ -52,6 +62,7 @@ import kotlinx.coroutines.yield
 class WearPlaybackService : MediaSessionService() {
     @Inject internal lateinit var cacheManager: WearPlaybackCacheManager
     @Inject internal lateinit var settingsController: WearSettingsController
+    @Inject internal lateinit var soundEffectController: SoundEffectController
 
     @Inject internal lateinit var streams: WearStreamResolver
     @Inject internal lateinit var songQualities: WearSongQualities
@@ -59,6 +70,7 @@ class WearPlaybackService : MediaSessionService() {
     private var qualityChange: QualityChange? = null
     @Inject internal lateinit var userApiController: WearUserApiController
     private var artworkJob: Job? = null
+    private var prefetchJob: Job? = null
     private var artworkItem: MediaItem? = null
     private var changingArtwork = false
 
@@ -103,8 +115,28 @@ class WearPlaybackService : MediaSessionService() {
                 result
             })
         }
-        player = ExoPlayer.Builder(this)
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: android.content.Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(true)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(soundEffectController.audioProcessor))
+                .build()
+        }
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 15_000,
+                /* maxBufferMs = */ 45_000,
+                /* bufferForPlaybackMs = */ 800,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_500,
+            )
+            .build()
+        player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(sources))
+            .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus= */ true,
@@ -114,6 +146,21 @@ class WearPlaybackService : MediaSessionService() {
             .setSuppressPlaybackOnUnsuitableOutput(false)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        player.volume = WearSettingsController.softwareVolumeToGain(settingsController.getAppVolume())
+
+        serviceScope.launch {
+            soundEffectController.settings.collect {
+                applyAudioOffload(audioOffloadEnabled)
+            }
+        }
+        serviceScope.launch {
+            settingsController.uiState
+                .map { it.appVolume }
+                .distinctUntilChanged()
+                .collect { fraction ->
+                    player.volume = WearSettingsController.softwareVolumeToGain(fraction)
+                }
+        }
 
         sleepTimer = WearSleepTimerController(
             context = applicationContext,
@@ -154,6 +201,7 @@ class WearPlaybackService : MediaSessionService() {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState != Player.STATE_READY) return
+                schedulePrefetchNextOnlineTrack()
                 val change = qualityChange ?: return
                 val item = player.currentMediaItem ?: return
                 if (item.mediaId == change.original.mediaId && item.streamQuality == change.quality) {
@@ -164,6 +212,7 @@ class WearPlaybackService : MediaSessionService() {
 
             override fun onPlayerError(error: PlaybackException) {
                 android.util.Log.w("WearPlayer", "Audio failure: ${error.errorCodeName}")
+                player.currentMediaItem?.mediaId?.let { streams.invalidateCache(it) }
                 val change = qualityChange
                 qualityChange = null
                 if (change != null && player.currentMediaItem?.mediaId == change.original.mediaId) {
@@ -208,15 +257,22 @@ class WearPlaybackService : MediaSessionService() {
         applyAudioOffload(audioOffloadEnabled)
         player.setPlaybackSpeed(restored.playbackSpeed.coerceIn(0.5f, 2.0f))
 
-        if (restored.queue.isNotEmpty()) {
-            val items = restored.queue.map { it.toMediaItem() }
-            val index = restored.currentIndex.coerceIn(0, items.lastIndex)
-            val startPos = if (settingsController.isSavePlayTimeEnabled()) restored.positionMs.coerceAtLeast(0L) else 0L
-            player.setMediaItems(items, index, startPos)
-            player.prepare()
-            if (settingsController.isStartupAutoPlayEnabled()) {
+        val startup = buildStartupRestoredQueue(
+            restored = restored,
+            isNetworkAvailable = isNetworkAvailable(),
+            savePlayTime = settingsController.isSavePlayTimeEnabled(),
+        )
+        if (startup.items.isNotEmpty()) {
+            player.setMediaItems(startup.items, startup.startIndex, startup.startPositionMs)
+            if (startup.shouldAutoPrepare) {
+                player.prepare()
+            }
+            if (startup.shouldAutoPrepare && settingsController.isStartupAutoPlayEnabled()) {
                 player.playWhenReady = true
             }
+        }
+        if (startup.filteredOfflineOnlineTracks) {
+            persistCurrentState()
         }
 
         val openPlayer = PendingIntent.getActivity(
@@ -344,9 +400,10 @@ class WearPlaybackService : MediaSessionService() {
 
     private fun applyAudioOffload(enabled: Boolean) {
         audioOffloadEnabled = enabled
+        val effectiveOffload = enabled && !soundEffectController.settings.value.isActive
         val offloadPrefs = AudioOffloadPreferences.Builder()
             .setAudioOffloadMode(
-                if (enabled) AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+                if (effectiveOffload) AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
                 else AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED,
             )
             .setIsGaplessSupportRequired(false)
@@ -459,8 +516,29 @@ class WearPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun isNetworkAvailable(): Boolean {
+        return runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(false)
+    }
+
+    private fun schedulePrefetchNextOnlineTrack() {
+        prefetchJob?.cancel()
+        val nextIdx = player.nextMediaItemIndex
+        if (nextIdx !in 0 until player.mediaItemCount) return
+        val nextSong = player.getMediaItemAt(nextIdx).onlineSong() ?: return
+        if (nextSong.isLocal) return
+        prefetchJob = serviceScope.launch {
+            streams.prefetchSong(nextSong)
+        }
+    }
+
     override fun onDestroy() {
         persistCurrentState()
+        prefetchJob?.cancel()
         ongoingActivity.clear()
         sleepTimer.cancel()
         serviceScope.cancel()

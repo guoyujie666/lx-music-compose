@@ -9,7 +9,7 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-internal const val MAX_LYRIC_BYTES = 256 * 1024
+internal const val MAX_LYRIC_BYTES = 512 * 1024
 private const val MAX_TAG_BYTES = 16 * 1024 * 1024
 
 /** Read only tag blocks. Skip album pictures without retaining them or scanning the audio stream. */

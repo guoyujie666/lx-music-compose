@@ -2,6 +2,7 @@ package cn.guoyujie666.music.compose.wear
 
 import android.graphics.Bitmap
 import cn.guoyujie666.music.compose.core.lyric.LrcParser
+import cn.guoyujie666.music.compose.core.lyric.TtmlLyricParser
 import cn.guoyujie666.music.compose.core.model.LyricInfo
 import cn.guoyujie666.music.compose.wear.download.downloadLyrics
 import cn.guoyujie666.music.compose.wear.download.embedWearTags
@@ -29,9 +30,15 @@ class WearAudioTagsTest {
     @Test fun wordsAreOptInAndCanFallBackToLines() {
         assertEquals(normal, downloadLyrics(LyricInfo(words), false))
         assertEquals(normal, downloadLyrics(LyricInfo(normal), true))
-        val combined = downloadLyrics(LyricInfo(normal, lxlyric = words), true)!!
-        assertEquals(words, LrcParser().parseFileContent(combined).lxlyric)
-        assertEquals(normal, downloadLyrics(LyricInfo(combined), false))
+        val ttml = downloadLyrics(LyricInfo(normal, lxlyric = words), true)!!
+        assertTrue(TtmlLyricParser.isTtml(ttml))
+        val parsed = LrcParser().parse(ttml)
+        assertEquals(1, parsed.lines.size)
+        assertEquals("你好", parsed.lines[0].text)
+        assertEquals(2, parsed.lines[0].words?.size)
+        assertEquals("你", parsed.lines[0].words!![0].text)
+        assertEquals("好", parsed.lines[0].words!![1].text)
+        assertEquals(normal, downloadLyrics(LyricInfo(ttml), false))
     }
 
     @Test fun mp3AndFlacRoundTripWithoutChangingAudioOrDuplicatingPictures() = runBlocking {
@@ -51,12 +58,15 @@ class WearAudioTagsTest {
         for (header in listOf(byteArrayOf(), id3, flac)) {
             val file = folder.newFile()
             file.writeBytes(header + audio)
-            val combined = downloadLyrics(LyricInfo(normal, lxlyric = words), true)!!
+            val ttml = downloadLyrics(LyricInfo(normal, lxlyric = words), true)!!
             embedWearTags(file, image, normal)
             assertEquals(normal, file.inputStream().use(::readEmbeddedLyrics))
-            embedWearTags(file, image, combined)
+            embedWearTags(file, image, ttml)
             val raw = file.inputStream().use(::readEmbeddedLyrics)!!
-            assertEquals(words, LrcParser().parseFileContent(raw).lxlyric)
+            assertTrue(TtmlLyricParser.isTtml(raw))
+            val reparsed = LrcParser().parse(raw)
+            assertEquals("你好", reparsed.lines.first().text)
+            assertEquals(2, reparsed.lines.first().words?.size)
             val bytes = file.readBytes()
             assertArrayEquals(audio, bytes.copyOfRange(bytes.size - audio.size, bytes.size))
             val tags = String(bytes, 0, bytes.size - audio.size, Charsets.ISO_8859_1)

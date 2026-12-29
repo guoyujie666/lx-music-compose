@@ -29,6 +29,7 @@ android {
         versionCode = providers.gradleProperty("lxVersionCode").get().toInt()
         versionName = providers.gradleProperty("lxVersionName").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        resourceConfigurations += listOf("zh", "en")
     }
 
     signingConfigs {
@@ -86,7 +87,15 @@ android {
             }
         }
     }
-    packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
+    packaging {
+        resources {
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/DebugProbesKt.bin",
+                "/kotlin-tooling-metadata.json",
+            )
+        }
+    }
 }
 
 roborazzi {

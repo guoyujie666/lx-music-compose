@@ -3,6 +3,7 @@ package cn.guoyujie666.music.compose.wear
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -103,14 +104,21 @@ internal fun SongQualityScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = if (!checking && (failed || noAlternatives)) 6.dp else 24.dp)
+                        .transformedHeight(this, spec),
                 )
             }
             if (!checking && (failed || noAlternatives)) {
                 item {
                     FilledTonalButton(
                         onClick = { attempt++ },
-                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 16.dp)
+                            .transformedHeight(this, spec),
                         transformation = SurfaceTransformation(spec),
                         label = { Text(stringResource(R.string.retry)) },
                     )

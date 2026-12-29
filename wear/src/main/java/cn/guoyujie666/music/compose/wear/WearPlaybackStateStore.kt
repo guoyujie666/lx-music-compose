@@ -122,6 +122,78 @@ internal fun PersistedWearTrack.toMediaItem(): MediaItem = MediaItem.Builder()
     .withOnlineSong(onlineSong ?: legacyOnlineSong())
     .withStreamQuality(streamQuality)
 
+internal fun PersistedWearTrack.isOnlineTrack(): Boolean {
+    if (onlineSong != null) return true
+    val scheme = runCatching { Uri.parse(uri).scheme?.lowercase() }.getOrNull()
+    return scheme == "http" || scheme == "https" || scheme == "lxqueue"
+}
+
+internal fun PersistedWearTrack.toStartupMediaItem(): MediaItem {
+    val song = onlineSong ?: legacyOnlineSong()
+    if (song != null && !song.isLocal) {
+        // Re-wrap online songs as lazy lxqueue:// items so stale/expired HTTP URLs
+        // from a previous session resolve fresh on playback instead of failing.
+        val lazy = song.toQueueItem()?.withStreamQuality(streamQuality)
+        if (lazy != null) return lazy
+    }
+    return toMediaItem()
+}
+
+internal data class RestoredStartupQueue(
+    val items: List<MediaItem>,
+    val startIndex: Int,
+    val startPositionMs: Long,
+    val shouldAutoPrepare: Boolean,
+    val filteredOfflineOnlineTracks: Boolean,
+)
+
+internal fun buildStartupRestoredQueue(
+    restored: PersistedWearPlaybackState,
+    isNetworkAvailable: Boolean,
+    savePlayTime: Boolean,
+): RestoredStartupQueue {
+    if (restored.queue.isEmpty()) {
+        return RestoredStartupQueue(emptyList(), 0, 0L, shouldAutoPrepare = false, filteredOfflineOnlineTracks = false)
+    }
+    val safeOldIndex = restored.currentIndex.coerceIn(0, restored.queue.lastIndex)
+    val oldCurrent = restored.queue[safeOldIndex]
+    val oldCurrentOnline = oldCurrent.isOnlineTrack()
+
+    if (!isNetworkAvailable) {
+        val localTracks = restored.queue.filterNot { it.isOnlineTrack() }
+        val removedAny = localTracks.size != restored.queue.size
+        if (localTracks.isEmpty() || oldCurrentOnline) {
+            // Offline after playing online songs: never restore/locate stale online tracks.
+            return RestoredStartupQueue(
+                items = localTracks.map { it.toMediaItem() },
+                startIndex = 0,
+                startPositionMs = 0L,
+                shouldAutoPrepare = false,
+                filteredOfflineOnlineTracks = removedAny,
+            )
+        }
+        val newIndex = localTracks.indexOfFirst { it.mediaId == oldCurrent.mediaId }.coerceAtLeast(0)
+        val pos = if (savePlayTime) restored.positionMs.coerceAtLeast(0L) else 0L
+        return RestoredStartupQueue(
+            items = localTracks.map { it.toMediaItem() },
+            startIndex = newIndex,
+            startPositionMs = pos,
+            shouldAutoPrepare = true,
+            filteredOfflineOnlineTracks = removedAny,
+        )
+    }
+
+    val items = restored.queue.map { it.toStartupMediaItem() }
+    val pos = if (savePlayTime && !oldCurrentOnline) restored.positionMs.coerceAtLeast(0L) else 0L
+    return RestoredStartupQueue(
+        items = items,
+        startIndex = safeOldIndex,
+        startPositionMs = pos,
+        shouldAutoPrepare = !oldCurrentOnline,
+        filteredOfflineOnlineTracks = false,
+    )
+}
+
 internal fun MediaItem.toPersistedWearTrack(): PersistedWearTrack? {
     val uriStr = localConfiguration?.uri?.toString() ?: mediaId.takeIf { it.isNotBlank() } ?: return null
     return PersistedWearTrack(

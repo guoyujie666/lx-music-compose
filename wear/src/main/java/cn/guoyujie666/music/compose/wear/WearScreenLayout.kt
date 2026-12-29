@@ -9,18 +9,27 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
+import kotlinx.coroutines.delay
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
@@ -107,18 +116,19 @@ internal fun <T : Any> WearDialog(target: T?, onDismissRequest: () -> Unit, cont
 
 @Composable
 internal fun WearTimeText(source: TimeSource) {
-    val background = MaterialTheme.colorScheme.background.copy(alpha = 0.94f)
     if (LocalConfiguration.current.isScreenRound) {
-        val style = TimeTextDefaults.timeTextStyle(color = MaterialTheme.colorScheme.onBackground)
-        TimeText(timeSource = source, backgroundColor = background) { time ->
+        // Translucent curved time text blends seamlessly into fluid/blurred backdrops without a heavy black pill.
+        val style = TimeTextDefaults.timeTextStyle(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f))
+        TimeText(timeSource = source, backgroundColor = Color.Transparent) { time ->
             timeTextCurvedText(time, style)
         }
     } else {
+        val background = MaterialTheme.colorScheme.background.copy(alpha = 0.42f)
         Box(Modifier.fillMaxWidth().padding(top = 2.dp), contentAlignment = Alignment.TopCenter) {
             Text(
                 text = source.currentTime(),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onBackground,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.90f),
                 maxLines = 1,
                 modifier = Modifier.background(background, RoundedCornerShape(50))
                     .padding(horizontal = 5.dp),
@@ -162,10 +172,36 @@ internal fun WearHorizontalPager(
     content: @Composable (Int) -> Unit,
 ) {
     val round = LocalConfiguration.current.isScreenRound
+    var indicatorVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(state.currentPage, state.isScrollInProgress) {
+        indicatorVisible = true
+        if (!state.isScrollInProgress) {
+            delay(1100L)
+            indicatorVisible = false
+        }
+    }
+    val indicatorAlpha by animateFloatAsState(
+        targetValue = if (indicatorVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = if (indicatorVisible) 140 else 360),
+        label = "pagerIndicatorAlpha",
+    )
     HorizontalPagerScaffold(
         pagerState = state,
         pageIndicator = {
-            if (round) HorizontalPageIndicator(state) else FlatPageIndicator(state)
+            if (indicatorAlpha > 0.01f) {
+                Box(Modifier.alpha(indicatorAlpha)) {
+                    if (round) {
+                        HorizontalPageIndicator(
+                            pagerState = state,
+                            selectedColor = MaterialTheme.colorScheme.primary,
+                            unselectedColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.30f),
+                            backgroundColor = Color.Transparent,
+                        )
+                    } else {
+                        FlatPageIndicator(state)
+                    }
+                }
+            }
         },
     ) {
         HorizontalPager(state = state, gestureInclusion = gestureInclusion) { page ->
@@ -184,11 +220,10 @@ private fun FlatPageIndicator(state: PagerState) {
     val count = state.pageCount
     if (count < 2) return
     val visible = count.coerceAtMost(6)
-    val selected = PageIndicatorDefaults.selectedColor
-    val unselected = PageIndicatorDefaults.unselectedColor
+    val selected = MaterialTheme.colorScheme.primary
+    val unselected = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.30f)
     Canvas(
         Modifier.padding(bottom = 3.dp)
-            .background(PageIndicatorDefaults.backgroundColor, RoundedCornerShape(50))
             .size(width = (visible * 7 + 2).dp, height = 8.dp),
     ) {
         val progress = (state.currentPage + state.currentPageOffsetFraction).coerceIn(0f, count - 1f)
@@ -208,6 +243,46 @@ internal fun CaptureAwareScrollIndicator(state: TransformingLazyColumnState) {
         ScrollIndicator(state = state)
     } else {
         FlatScrollIndicator(state)
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun CaptureAwareScrollIndicator(state: LazyListState) {
+    if (LocalScrollCaptureInProgress.current) return
+    if (LocalConfiguration.current.isScreenRound) {
+        ScrollIndicator(state = state)
+    } else {
+        FlatScrollIndicator(state)
+    }
+}
+
+@Composable
+private fun FlatScrollIndicator(state: LazyListState) {
+    val colors = ScrollIndicatorDefaults.colors()
+    Canvas(Modifier.padding(end = 3.dp).size(width = 3.dp, height = 50.dp)) {
+        if (!state.canScrollBackward && !state.canScrollForward) return@Canvas
+        val layout = state.layoutInfo
+        val items = layout.visibleItemsInfo
+        val first = items.firstOrNull() ?: return@Canvas
+        val last = items.last()
+        val totalCount = layout.totalItemsCount
+        if (totalCount <= 0) return@Canvas
+        val viewportSpan = (layout.viewportEndOffset - layout.viewportStartOffset).coerceAtLeast(1)
+        val firstFraction = ((layout.viewportStartOffset - first.offset).toFloat() /
+            first.size.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val lastFraction = ((layout.viewportEndOffset - last.offset).toFloat() /
+            last.size.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val start = first.index + firstFraction
+        val end = last.index + lastFraction
+        val visible = (end - start).coerceAtLeast(viewportSpan.toFloat() / (viewportSpan + 1f))
+        val progress = (start / (totalCount - visible).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+        val track = size.height - size.width
+        val thumb = track * (visible / totalCount).coerceIn(0.15f, 0.8f)
+        val origin = Offset(center.x, size.width / 2)
+        val offset = origin + Offset(0f, progress * (track - thumb))
+        drawLine(colors.trackColor, origin, origin + Offset(0f, track), size.width, StrokeCap.Round)
+        drawLine(colors.indicatorColor, offset, offset + Offset(0f, thumb), size.width, StrokeCap.Round)
     }
 }
 

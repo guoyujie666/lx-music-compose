@@ -14,7 +14,10 @@ import cn.guoyujie666.music.compose.core.music.sources.TxSource
 import cn.guoyujie666.music.compose.core.music.sources.WySource
 import cn.guoyujie666.music.compose.core.songlist.SongListManager
 import cn.guoyujie666.music.compose.core.userapi.UserApiManager
+import cn.guoyujie666.music.compose.core.lyric.LrcParser
 import cn.guoyujie666.music.compose.wear.download.WearDownloadController
+import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsController
+import cn.guoyujie666.music.compose.wear.lyrics.WearMultiSourceLyricEngine
 import cn.guoyujie666.music.compose.wear.sync.WearSyncController
 import cn.guoyujie666.music.compose.wear.sync.parseHostPort
 import cn.guoyujie666.music.compose.wear.sync.toWearPlaybackState
@@ -140,7 +143,8 @@ class Phase5FeaturesTest {
         )
         val userApiManager = UserApiManager(context, eventBus, registry, httpClient)
         val userApiController = WearUserApiController(userApiManager, registry, aggregate, httpClient)
-        val downloadController = WearDownloadController(context, DownloadManager(), userApiController, httpClient)
+        val lyricsController = WearLyricsController(context, LrcParser(), aggregate, registry, WearMultiSourceLyricEngine(httpClient))
+        val downloadController = WearDownloadController(context, DownloadManager(), userApiController, lyricsController, httpClient)
         return WearSyncController(
             context = context,
             songListManager = songListManager,

@@ -65,10 +65,7 @@ private fun BrowsePreview() {
         WearHomeBrowseScreen(
             playback = previewPlayback,
             onOpenLocalLibrary = {},
-            onOpenQueue = {},
             onOpenFilePicker = {},
-            onOpenSleepTimer = {},
-            onOpenSeekSpeed = {},
         )
     }
 }

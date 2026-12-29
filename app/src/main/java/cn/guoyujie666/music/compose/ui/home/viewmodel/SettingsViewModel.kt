@@ -25,7 +25,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -62,9 +61,8 @@ class SettingsViewModel @Inject constructor(
 
     fun clearCaches() {
         viewModelScope.launch(Dispatchers.IO) {
-            // Clear media cache (ExoPlayer SimpleCache)
-            val mediaDir = java.io.File(context.cacheDir, "media_cache")
-            if (mediaDir.exists()) mediaDir.deleteRecursively()
+            // Clear live ExoPlayer SimpleCache safely via its API instead of deleting open files
+            playerController.clearMediaCache()
             // Clear cover image cache
             val coversDir = java.io.File(context.cacheDir, "covers")
             if (coversDir.exists()) coversDir.deleteRecursively()
@@ -91,20 +89,18 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    private fun computeCacheSize(): Long {
+    private suspend fun computeCacheSize(): Long {
         var total = 0L
         fun dirSize(dir: java.io.File): Long {
             if (!dir.exists()) return 0L
             return dir.walkTopDown().sumOf { if (it.isFile) it.length() else 0L }
         }
-        total += dirSize(java.io.File(context.cacheDir, "media_cache"))
+        total += playerController.mediaCacheSizeBytes()
         total += dirSize(java.io.File(context.cacheDir, "covers"))
         return total
     }
 
-    private val _settings = MutableStateFlow(
-        runCatching { kotlinx.coroutines.runBlocking { settingsManager.getSettings() } }.getOrDefault(AppSetting())
-    )
+    private val _settings = MutableStateFlow(AppSetting())
     val settings: StateFlow<AppSetting> = _settings.asStateFlow()
 
     init {

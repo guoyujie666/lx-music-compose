@@ -2,6 +2,10 @@ package cn.guoyujie666.music.compose.wear.library
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -13,6 +17,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.runtime.Composable
@@ -22,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -44,9 +50,16 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import cn.guoyujie666.music.compose.core.model.ListIds
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.MusicInfoMetaLocal
+import cn.guoyujie666.music.compose.core.model.KnownQualities
+import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.R
+import cn.guoyujie666.music.compose.wear.WearAudioQualityBadge
+import cn.guoyujie666.music.compose.wear.WearQualityMicroBadge
 import cn.guoyujie666.music.compose.wear.WearTrackCover
+import cn.guoyujie666.music.compose.wear.download.qualityLabelRes
+import cn.guoyujie666.music.compose.wear.resolveLocalQualityBadge
 import cn.guoyujie666.music.compose.wear.scrollLongTitle
 import cn.guoyujie666.music.compose.wear.wearSourceName
 
@@ -58,23 +71,44 @@ internal fun SongDetailScreen(
     onToggleLove: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToPlaylist: () -> Unit,
+    currentQuality: Quality? = null,
+    localQualityBadge: WearAudioQualityBadge? = null,
+    onOpenQuality: (() -> Unit)? = null,
     onOpenComments: (() -> Unit)? = null,
     onOpenSourceSwitch: (() -> Unit)? = null,
     onDownloadSong: (() -> Unit)? = null,
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
+    val layoutDirection = LocalLayoutDirection.current
     val sourceText = wearSourceName(song.source)
     val unknown = stringResource(R.string.unknown_group)
+    val qualityBadge = remember(song, currentQuality, localQualityBadge) {
+        resolveSongDetailQualityBadge(song, currentQuality, localQualityBadge)
+    }
+    val qualityLabelText = currentQuality?.let { stringResource(qualityLabelRes(it)) }
+        ?: qualityBadge?.let { badge ->
+            when (badge) {
+                WearAudioQualityBadge.HiRes -> stringResource(R.string.song_quality_hires)
+                WearAudioQualityBadge.Lossless -> stringResource(R.string.song_quality_sq)
+                WearAudioQualityBadge.High -> stringResource(R.string.song_quality_hq)
+            }
+        }
 
     ScreenScaffold(
         modifier = Modifier.testTag("wear-song-detail"),
         scrollState = state,
         scrollIndicator = { CaptureAwareScrollIndicator(state) },
     ) { padding ->
+        val safePadding = PaddingValues(
+            start = padding.calculateStartPadding(layoutDirection),
+            top = maxOf(padding.calculateTopPadding(), 32.dp),
+            end = padding.calculateEndPadding(layoutDirection),
+            bottom = maxOf(padding.calculateBottomPadding(), 36.dp),
+        )
         TransformingLazyColumn(
             state = state,
-            contentPadding = padding,
+            contentPadding = safePadding,
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -93,7 +127,7 @@ internal fun SongDetailScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    WearTrackCover(artworkUri = song.artworkUriOrNull(), size = 48.dp)
+                    WearTrackCover(artworkUri = song.artworkUriOrNull(), size = 44.dp)
                     Text(
                         text = song.name,
                         style = MaterialTheme.typography.titleSmall,
@@ -123,14 +157,22 @@ internal fun SongDetailScreen(
                         song.interval?.takeIf(String::isNotBlank)?.let(::add)
                         add(sourceText)
                     }.joinToString(" · ")
-                    Text(
-                        text = metaLine,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    ) {
+                        if (qualityBadge != null) {
+                            WearQualityMicroBadge(badge = qualityBadge)
+                        }
+                        Text(
+                            text = metaLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             item {
@@ -227,8 +269,49 @@ internal fun SongDetailScreen(
                     )
                 }
             }
+            if (onOpenQuality != null && !song.isLocal) {
+                item {
+                    FilledTonalButton(
+                        onClick = onOpenQuality,
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        icon = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },
+                        label = { Text(stringResource(R.string.setting_play_quality), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = qualityLabelText?.let { label ->
+                            { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        },
+                    )
+                }
+            }
         }
     }
+}
+
+internal fun resolveSongDetailQualityBadge(
+    song: MusicInfo,
+    currentQuality: Quality?,
+    localQualityBadge: WearAudioQualityBadge?,
+): WearAudioQualityBadge? {
+    if (localQualityBadge != null) return localQualityBadge
+    if (currentQuality != null) {
+        return when (currentQuality) {
+            KnownQualities.FLAC_24BIT -> WearAudioQualityBadge.HiRes
+            KnownQualities.FLAC, KnownQualities.APE, KnownQualities.WAV -> WearAudioQualityBadge.Lossless
+            KnownQualities._320K -> WearAudioQualityBadge.High
+            else -> null
+        }
+    }
+    val localMeta = song.meta as? MusicInfoMetaLocal ?: return null
+    val extName = localMeta.ext.takeIf(String::isNotBlank)?.let { "track.$it" }
+        ?: localMeta.filePath.substringAfterLast('/')
+    return resolveLocalQualityBadge(
+        displayName = extName,
+        mimeType = null,
+        sizeBytes = 0L,
+        durationMs = 0L,
+    )
 }
 
 @Composable
