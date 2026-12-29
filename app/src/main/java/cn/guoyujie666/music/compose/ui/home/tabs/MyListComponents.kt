@@ -6,6 +6,8 @@ import android.content.ClipData
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,7 +45,6 @@ import androidx.compose.material.icons.rounded.Sync
 import cn.guoyujie666.music.compose.ui.theme.AppAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
@@ -78,6 +79,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -87,8 +89,10 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.ui.common.ChoiceGroup
@@ -178,15 +182,94 @@ internal fun LibraryDestinationDialog(
     )
 }
 
+private data class LibraryAction(
+    val label: String,
+    val icon: ImageVector,
+    val enabled: Boolean,
+    val onClick: () -> Unit,
+)
+
 @Composable
 internal fun LibraryActions(hasSongs: Boolean, canReorder: Boolean, onSearch: () -> Unit, onSelect: () -> Unit, onReorder: () -> Unit) {
-    val search = t("library_search")
-    val select = t("select")
-    val reorder = t("change_position")
-    ButtonGroup(overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) }, modifier = Modifier.fillMaxWidth()) {
-        clickableItem(onClick = onSearch, label = search, icon = { Icon(Icons.Rounded.Search, null) }, weight = 1f, enabled = hasSongs)
-        clickableItem(onClick = onSelect, label = select, icon = { Icon(Icons.Rounded.SelectAll, null) }, weight = 1f, enabled = hasSongs)
-        clickableItem(onClick = onReorder, label = reorder, icon = { Icon(Icons.Rounded.DragHandle, null) }, weight = 1f, enabled = canReorder)
+    val actions = listOf(
+        LibraryAction(t("library_search"), Icons.Rounded.Search, hasSongs, onSearch),
+        LibraryAction(t("select"), Icons.Rounded.SelectAll, hasSongs, onSelect),
+        LibraryAction(t("change_position"), Icons.Rounded.DragHandle, canReorder, onReorder),
+    )
+    val measurer = rememberTextMeasurer()
+    val textStyle = MaterialTheme.typography.labelLarge
+    val density = LocalDensity.current
+    val gap = 8.dp
+    val iconSize = 24.dp
+    val iconGap = 6.dp
+    // Equal weights clip the longer, localized reorder label at narrow widths.
+    // Measure actual text in the active font/density, including app UI scaling.
+    val textWidths = actions.map { action ->
+        with(density) { measurer.measure(action.label, style = textStyle, maxLines = 1).size.width.toDp() }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val rowWidth = maxWidth
+        val available = rowWidth - gap * 2
+        fun required(padding: Dp) =
+            textWidths.map { (it + iconSize + iconGap + padding * 2 + 2.dp).coerceAtLeast(48.dp) }
+        val normal = required(12.dp)
+        val compact = required(8.dp)
+        val sameWidth = normal.max() * 3 <= available
+        val useNormal = normal.fold(0.dp) { sum, width -> sum + width } <= available
+        val widths = if (useNormal) normal else compact
+        val singleRow = widths.fold(0.dp) { sum, width -> sum + width } <= available
+        val padding = if (useNormal) 12.dp else 8.dp
+
+        if (singleRow) {
+            val spare = (available - widths.fold(0.dp) { sum, width -> sum + width }) / 3
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                actions.forEachIndexed { index, action ->
+                    LibraryActionButton(
+                        action, Modifier.weight(if (sameWidth) 1f else (widths[index] + spare).value),
+                        padding, iconSize, iconGap,
+                    )
+                }
+            }
+        } else {
+            // Keep every operation visible without reducing the chosen font size.
+            // Prefer two buttons followed by a full-width reorder button.
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
+                if (compact[0] + compact[1] + gap <= rowWidth) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        val leftover = (rowWidth - gap - compact[0] - compact[1]) / 2
+                        actions.take(2).forEachIndexed { index, action ->
+                            LibraryActionButton(action, Modifier.weight((compact[index] + leftover).value), 8.dp, iconSize, iconGap)
+                        }
+                    }
+                    LibraryActionButton(actions[2], Modifier.fillMaxWidth(), 8.dp, iconSize, iconGap)
+                } else {
+                    actions.forEach { action ->
+                        LibraryActionButton(action, Modifier.fillMaxWidth(), 8.dp, iconSize, iconGap)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryActionButton(
+    action: LibraryAction,
+    modifier: Modifier,
+    padding: Dp,
+    iconSize: Dp,
+    iconGap: Dp,
+) {
+    Button(
+        onClick = action.onClick,
+        enabled = action.enabled,
+        modifier = modifier.heightIn(min = 48.dp),
+        shapes = ButtonDefaults.shapes(),
+        contentPadding = PaddingValues(horizontal = padding, vertical = 8.dp),
+    ) {
+        Icon(action.icon, null, Modifier.size(iconSize))
+        Spacer(Modifier.width(iconGap))
+        Text(action.label, style = MaterialTheme.typography.labelLarge)
     }
 }
 

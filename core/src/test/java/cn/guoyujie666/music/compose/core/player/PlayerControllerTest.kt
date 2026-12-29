@@ -2,6 +2,9 @@ package cn.guoyujie666.music.compose.core.player
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -17,6 +20,7 @@ import cn.guoyujie666.music.compose.core.model.MusicToggleModes
 import cn.guoyujie666.music.compose.core.model.PlaybackProgress
 import cn.guoyujie666.music.compose.core.music.AggregateSearch
 import cn.guoyujie666.music.compose.core.music.MusicSource
+import cn.guoyujie666.music.compose.core.music.SearchResult
 import cn.guoyujie666.music.compose.core.music.SourceRegistry
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import io.mockk.coEvery
@@ -211,6 +215,140 @@ class PlayerControllerTest {
         assertCurrent(a)
         assertEquals(url, loads.last().url)
         assertEquals("flac", controller.currentQuality.value)
+    }
+
+    @Test
+    fun networkQualityIsSampledPerTrackAndNeverInterruptsAnActiveTrack() = regression {
+        val network = mockk<Network>()
+        val connectivity = mockk<ConnectivityManager>()
+        val caps = mockk<NetworkCapabilities>()
+        var transport = NetworkCapabilities.TRANSPORT_WIFI
+        every { context.getSystemService(Context.CONNECTIVITY_SERVICE) } returns connectivity
+        every { connectivity.activeNetwork } returns network
+        every { connectivity.getNetworkCapabilities(network) } returns caps
+        every { caps.hasTransport(any()) } answers { firstArg<Int>() == transport }
+        coEvery { source.getMusicUrl(any(), any()) } answers {
+            Result.success("https://audio.test/${firstArg<MusicInfo>().id}/${secondArg<String>()}")
+        }
+        createController(AppSetting(
+            playQuality = "320k", networkPlayQualityEnabled = true,
+            wifiPlayQuality = "flac24bit", mobilePlayQuality = "128k",
+        ))
+        controller.playInList("main", listOf(a, b, c), 0)
+        runCurrent()
+        assertEquals("flac24bit", controller.currentQuality.value)
+        transport = NetworkCapabilities.TRANSPORT_CELLULAR
+        runCurrent()
+        assertEquals(1, loads.size)
+        controller.playNext(isAuto = false)
+        runCurrent()
+        assertEquals("128k", controller.currentQuality.value)
+        assertEquals("https://audio.test/B/128k", loads.last().url)
+        transport = NetworkCapabilities.TRANSPORT_ETHERNET
+        controller.playNext(isAuto = false)
+        runCurrent()
+        assertEquals("320k", controller.currentQuality.value)
+        assertEquals("https://audio.test/C/320k", loads.last().url)
+        every { connectivity.activeNetwork } returns null
+        controller.playPrev(isAuto = false)
+        runCurrent()
+        assertEquals("320k", controller.currentQuality.value)
+    }
+
+    @Test
+    fun disabledNetworkModeAndRememberedSongChoiceKeepTheirPrecedence() = regression {
+        val connectivity = mockk<ConnectivityManager>()
+        val network = mockk<Network>()
+        val caps = mockk<NetworkCapabilities>()
+        every { context.getSystemService(Context.CONNECTIVITY_SERVICE) } returns connectivity
+        every { connectivity.activeNetwork } returns network
+        every { connectivity.getNetworkCapabilities(network) } returns caps
+        every { caps.hasTransport(any()) } answers {
+            firstArg<Int>() == NetworkCapabilities.TRANSPORT_CELLULAR
+        }
+        qualities[a.id] = "flac"
+        createController(AppSetting(
+            playQuality = "320k", networkPlayQualityEnabled = true,
+            wifiPlayQuality = "flac24bit", mobilePlayQuality = "128k",
+        ))
+        controller.playInList("main", listOf(a, b, c), 0)
+        runCurrent()
+        assertEquals("flac", controller.currentQuality.value)
+        controller.playNext(isAuto = false)
+        runCurrent()
+        assertEquals("128k", controller.currentQuality.value)
+        settingsState.value = settingsState.value.copy(networkPlayQualityEnabled = false)
+        controller.playNext(isAuto = false)
+        runCurrent()
+        assertEquals("320k", controller.currentQuality.value)
+        assertEquals("flac", qualities[a.id])
+    }
+
+    @Test
+    fun networkTierCapsAlternateSourceAndInitialRecoveryAfterNetworkChange() = regression {
+        val connectivity = mockk<ConnectivityManager>()
+        val network = mockk<Network>()
+        val caps = mockk<NetworkCapabilities>()
+        var transport = NetworkCapabilities.TRANSPORT_WIFI
+        every { context.getSystemService(Context.CONNECTIVITY_SERVICE) } returns connectivity
+        every { connectivity.activeNetwork } returns network
+        every { connectivity.getNetworkCapabilities(network) } returns caps
+        every { caps.hasTransport(any()) } answers { firstArg<Int>() == transport }
+        val alternate = mockk<MusicSource>(relaxed = true)
+        val candidate = a.copy(id = "alternateA", source = KnownSources.WY)
+        every { alternate.sourceId } returns KnownSources.WY
+        every { alternate.isEnabled } returns true
+        every { registry.getSource(KnownSources.WY) } returns alternate
+        every { aggregate.allSources } returns listOf(alternate)
+        coEvery { alternate.searchMusic(any(), any(), any()) } returns Result.success(SearchResult(listOf(candidate)))
+        coEvery { alternate.getLyric(any()) } returns Result.success(LyricInfo())
+        coEvery { alternate.getPic(any()) } returns Result.success("")
+        val primaryTiers = mutableListOf<String>()
+        val alternateTiers = mutableListOf<String>()
+        coEvery { source.getMusicUrl(a, any()) } answers {
+            primaryTiers += secondArg<String>()
+            Result.failure(IllegalStateException("unavailable"))
+        }
+        coEvery { alternate.getMusicUrl(candidate, any()) } answers {
+            val tier = secondArg<String>()
+            alternateTiers += tier
+            Result.success("https://audio.test/alternate/$tier")
+        }
+        coEvery { manager.validateAudioCache(any(), any()) } returns false
+        createController(AppSetting(
+            playQuality = "flac24bit", networkPlayQualityEnabled = true,
+            wifiPlayQuality = "flac", mobilePlayQuality = "192k",
+        ))
+        controller.playInList("main", listOf(a), 0)
+        runCurrent()
+        assertEquals(listOf("flac", "320k", "192k", "128k"), primaryTiers)
+        assertEquals(listOf("flac"), alternateTiers)
+        assertEquals("flac", controller.currentQuality.value)
+        transport = NetworkCapabilities.TRANSPORT_CELLULAR
+        assertTrue(qualityFailure!!.invoke(loads.single().requestId, "HTTP 403"))
+        runCurrent()
+        assertEquals(listOf("flac", "192k"), alternateTiers)
+        assertEquals("192k", controller.currentQuality.value)
+        assertEquals("https://audio.test/alternate/192k", loads.last().url)
+    }
+
+    @Test
+    fun localFilesIgnoreNetworkSpecificQuality() = regression {
+        val local = MusicInfo.local("local", "Local", "Artist", filePath = "/tmp/local.flac", ext = "flac")
+        val tried = mutableListOf<String>()
+        coEvery { source.getMusicUrl(local, any()) } answers {
+            tried += secondArg<String>()
+            Result.success("file:///tmp/local.flac")
+        }
+        createController(AppSetting(
+            playQuality = "320k", networkPlayQualityEnabled = true,
+            wifiPlayQuality = "flac24bit", mobilePlayQuality = "128k",
+        ))
+        controller.playInList("main", listOf(local), 0)
+        runCurrent()
+        assertEquals(listOf("320k"), tried)
+        assertEquals("file:///tmp/local.flac", loads.single().url)
+        assertNull(controller.currentQuality.value)
     }
 
     @Test

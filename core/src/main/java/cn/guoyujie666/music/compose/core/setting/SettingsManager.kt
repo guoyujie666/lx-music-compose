@@ -87,6 +87,9 @@ class SettingsManager @Inject constructor(
         private val KEY_STARTUP_PUSH_PLAY_DETAIL = booleanPreferencesKey("player.startupPushPlayDetailScreen")
         private val KEY_TOGGLE_PLAY_METHOD = stringPreferencesKey("player.togglePlayMethod")
         private val KEY_PLAY_QUALITY = stringPreferencesKey("player.playQuality")
+        private val KEY_NETWORK_PLAY_QUALITY = booleanPreferencesKey("player.networkPlayQualityEnabled")
+        private val KEY_WIFI_PLAY_QUALITY = stringPreferencesKey("player.wifiPlayQuality")
+        private val KEY_MOBILE_PLAY_QUALITY = stringPreferencesKey("player.mobilePlayQuality")
         private val KEY_IS_SAVE_PLAY_TIME = booleanPreferencesKey("player.isSavePlayTime")
         private val KEY_VOLUME = floatPreferencesKey("player.volume")
         private val KEY_PLAYBACK_RATE = floatPreferencesKey("player.playbackRate")
@@ -235,6 +238,9 @@ class SettingsManager @Inject constructor(
             startupPushPlayDetailScreen = prefs[KEY_STARTUP_PUSH_PLAY_DETAIL] ?: false,
             togglePlayMethod = prefs[KEY_TOGGLE_PLAY_METHOD] ?: "listLoop",
             playQuality = prefs[KEY_PLAY_QUALITY] ?: KnownQualities._128K,
+            networkPlayQualityEnabled = prefs[KEY_NETWORK_PLAY_QUALITY] ?: false,
+            wifiPlayQuality = prefs[KEY_WIFI_PLAY_QUALITY],
+            mobilePlayQuality = prefs[KEY_MOBILE_PLAY_QUALITY],
             isSavePlayTime = prefs[KEY_IS_SAVE_PLAY_TIME] ?: true,
             volume = prefs[KEY_VOLUME] ?: 1f,
             playbackRate = prefs[KEY_PLAYBACK_RATE] ?: 1f,
@@ -411,6 +417,9 @@ class SettingsManager @Inject constructor(
         prefs[KEY_STARTUP_PUSH_PLAY_DETAIL] = update.startupPushPlayDetailScreen
         prefs[KEY_TOGGLE_PLAY_METHOD] = update.togglePlayMethod
         prefs[KEY_PLAY_QUALITY] = update.playQuality
+        prefs[KEY_NETWORK_PLAY_QUALITY] = update.networkPlayQualityEnabled
+        update.wifiPlayQuality?.let { prefs[KEY_WIFI_PLAY_QUALITY] = it } ?: prefs.remove(KEY_WIFI_PLAY_QUALITY)
+        update.mobilePlayQuality?.let { prefs[KEY_MOBILE_PLAY_QUALITY] = it } ?: prefs.remove(KEY_MOBILE_PLAY_QUALITY)
         prefs[KEY_IS_SAVE_PLAY_TIME] = update.isSavePlayTime
         prefs[KEY_VOLUME] = update.volume
         prefs[KEY_PLAYBACK_RATE] = update.playbackRate

@@ -36,6 +36,7 @@ import cn.guoyujie666.music.compose.core.player.probePlaybackQualities
 import cn.guoyujie666.music.compose.core.player.ProbedStream
 import cn.guoyujie666.music.compose.ui.common.ExpressiveActionMenu
 import cn.guoyujie666.music.compose.ui.common.MenuChoice
+import cn.guoyujie666.music.compose.ui.i18n.playbackQualityDisplayName
 import cn.guoyujie666.music.compose.ui.i18n.t
 
 @Composable
@@ -75,7 +76,7 @@ internal fun SongQualityMenu(
         ExpressiveActionMenu(expanded, { expanded = false }, contentPadding = PaddingValues(vertical = 4.dp)) {
             playbackQualityOptions.filter { it == current || it in tiers }.forEach { quality ->
                 val stream = tiers[quality]
-                MenuChoice(qualityLabel(quality), selected = quality == current, supporting = stream?.info?.description()) {
+                MenuChoice(playbackQualityDisplayName(quality), selected = quality == current, supporting = stream?.info?.description()) {
                     if (onSelect(quality, stream?.url)) expanded = false else retry++
                 }
             }
@@ -104,17 +105,4 @@ private fun qualityBadge(quality: Quality) = when (quality) {
     KnownQualities.FLAC_24BIT -> "Hi-Res"
     KnownQualities.FLAC -> "FLAC"
     else -> quality
-}
-
-@Composable
-private fun qualityLabel(quality: Quality): String {
-    val label = when (quality) {
-        KnownQualities._128K -> t("quality_standard")
-        KnownQualities._192K -> t("quality_high")
-        KnownQualities._320K -> t("quality_hq")
-        KnownQualities.FLAC -> t("quality_lossless")
-        KnownQualities.FLAC_24BIT -> "FLAC 24-bit"
-        else -> return quality
-    }
-    return "${qualityBadge(quality)}  ·  $label"
 }

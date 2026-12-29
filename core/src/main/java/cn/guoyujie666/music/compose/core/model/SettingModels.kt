@@ -102,6 +102,15 @@ data class AppSetting(
     @SerialName("player.playQuality")
     val playQuality: Quality = KnownQualities._128K,
 
+    @SerialName("player.networkPlayQualityEnabled")
+    val networkPlayQualityEnabled: Boolean = false,
+
+    @SerialName("player.wifiPlayQuality")
+    val wifiPlayQuality: Quality? = null,
+
+    @SerialName("player.mobilePlayQuality")
+    val mobilePlayQuality: Quality? = null,
+
     @SerialName("player.isSavePlayTime")
     val isSavePlayTime: Boolean = true,
 

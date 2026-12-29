@@ -1076,10 +1076,19 @@ class PlayerController @Inject constructor(
                     return@launch
                 }
                 if (requestId != playbackRequestId || !playWhenReady) return@launch
-                val apiId = settingsManager.getSettings().apiSource
+                val settings = settingsManager.getSettings()
+                val apiId = settings.apiSource
+                // If the network changed during preparation, do not retry above its
+                // current preferred tier. A remembered per-song choice still wins.
+                val recoveryAttempts = if (settings.networkPlayQualityEnabled &&
+                    rememberedQuality(_currentMusicInfo.value?.musicInfo) == null
+                ) {
+                    val cap = settings.preferredPlaybackQuality(currentPlaybackNetwork(context))
+                    attempts.filter { it in playbackFallbackQualities(cap) }
+                } else attempts
                 cachePrefs.edit().remove(urlCacheKey(stream.song.id, stream.quality)).apply()
                 val lower = withTimeoutOrNull(PREPARATION_RESOLVE_TIMEOUT_MS) {
-                    for (tier in attempts) {
+                    for (tier in recoveryAttempts) {
                         val url = resolveUrl(stream.song, tier, playbackSource(stream.song, apiId), apiId)
                         currentCoroutineContext().ensureActive()
                         if (requestId != playbackRequestId || !playWhenReady) return@withTimeoutOrNull null
@@ -1199,6 +1208,10 @@ class PlayerController @Inject constructor(
         )
     }
 
+    private fun rememberedQuality(song: MusicInfo?): Quality? =
+        song?.takeUnless { it.isLocal }?.let { qualityPrefs.getString(it.id, null) }
+            ?.takeIf { it in playbackQualityOptions }
+
     private fun handlePlay(recordHistory: Boolean = true) {
         val playMusicInfo = _currentMusicInfo.value ?: return
         resetStream()
@@ -1280,9 +1293,15 @@ class PlayerController @Inject constructor(
                     }
                 }
 
-                val preferred = qualityPrefs.getString(musicInfo.id, null)
-                    ?.takeIf { !musicInfo.isLocal && it in playbackQualityOptions }
-                val preferredQuality = preferred ?: s.playQuality
+                val preferredQuality = rememberedQuality(musicInfo) ?: if (
+                    musicInfo.isLocal || !s.networkPlayQualityEnabled
+                ) {
+                    s.playQuality
+                } else {
+                    // Sample the active default network for each new stream, not once
+                    // at app startup. Never interrupt a playing song on network change.
+                    s.preferredPlaybackQuality(currentPlaybackNetwork(context))
+                }
                 val resolved = withTimeoutOrNull(PREPARATION_RESOLVE_TIMEOUT_MS) {
                     var quality = preferredQuality
                     val attempts = if (musicInfo.isLocal) listOf(quality) else playbackFallbackQualities(quality)

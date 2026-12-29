@@ -206,7 +206,6 @@ private fun BasicSettings(viewModel: SettingsViewModel) {
     if (sourceManager) SettingsSourceSheet(onDismiss = { sourceManager = false })
 }
 
-private val qualityChoices = listOf("128k", "192k", "320k", "flac", "flac24bit").map { it to it }
 private val cacheChoices = listOf("0" to "关闭") + listOf("100", "200", "500", "1000", "2000").map { it to "$it MB" }
 
 @Composable
@@ -222,9 +221,7 @@ private fun PlayerSettings(viewModel: SettingsViewModel, playerViewModel: Player
     val audioOffloadTitle = t("setting_audio_offload")
     val audioOffloadDescription = t("setting_audio_offload_desc")
     SettingsGroup("播放") {
-        choice("播放音质", qualityChoices, settings.playQuality, valueLabel = settings.playQuality) {
-            viewModel.update { copy(playQuality = it) }
-        }
+        playbackQualityRows(settings, viewModel::update)
         toggle("启动后自动播放", checked = settings.startupAutoPlay) { viewModel.update { copy(startupAutoPlay = it) } }
         toggle("保存播放时长", "从上次位置继续播放", settings.isSavePlayTime) { viewModel.update { copy(isSavePlayTime = it) } }
         val cacheLimitLabel = if (settings.cacheSize == "0") "关闭" else "${settings.cacheSize} MB"
