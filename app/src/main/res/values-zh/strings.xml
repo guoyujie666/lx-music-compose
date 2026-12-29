@@ -3,4 +3,13 @@
     <string name="desktop_lyric_notification">LX Music 桌面歌词</string>
     <string name="playback_preparing">正在加载歌曲…</string>
     <string name="playback_pause">暂停</string>
+    <string name="media_add_to_playlist">添加到歌单</string>
+    <string name="media_play_mode">播放顺序 · %1$s</string>
+    <string name="media_mode_shuffle">随机播放</string>
+    <string name="media_mode_sequential">顺序播放</string>
+    <string name="media_mode_repeat_one">单曲循环</string>
+    <string name="media_mode_no_switch">禁用切换</string>
+    <string name="media_mode_repeat_all">列表循环</string>
+    <string name="media_playlist_channel">歌单选择</string>
+    <string name="media_playlist_prompt">点击选择要添加这首歌的歌单。</string>
 </resources>

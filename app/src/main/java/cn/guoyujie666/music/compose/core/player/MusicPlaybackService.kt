@@ -16,7 +16,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import android.os.Build
-import android.os.Bundle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingSimpleBasePlayer
@@ -28,11 +27,10 @@ import androidx.media3.session.MediaNotification
 import com.google.common.collect.ImmutableList
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.SessionCommand
-import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import cn.guoyujie666.music.compose.R
+import cn.guoyujie666.music.compose.core.model.MusicInfo
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -135,9 +133,23 @@ class MusicPlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        mediaLibrarySession = MediaLibrarySession.Builder(this, wrappedPlayer, MyCallback())
+        val commands = PhoneMediaSessionCallback(
+            player = playerController,
+            playlistSong = ::playlistSongForSession,
+            requestPlaylist = { MediaPlaylistPickerAction.requestUserSelection(this, it) },
+        )
+        val session = MediaLibrarySession.Builder(this, wrappedPlayer, commands)
             .setSessionActivity(sessionActivity)
+            .setMediaButtonPreferences(phoneMediaButtonPreferences(
+                this, playerController.togglePlayMethod.value, playlistSongForSession() != null,
+            ))
             .build()
+        mediaLibrarySession = session
+        // Track/metadata changes refresh the direct picker PendingIntent;
+        // ordinary playback position changes do not churn custom buttons.
+        serviceScope.bindPhoneMediaButtonPreferences(this, session, playerController, exoPlayerManager.preparingPlayback) {
+            if (mediaLibrarySession === session) triggerNotificationUpdate()
+        }
         serviceScope.launch {
             exoPlayerManager.preparingPlayback.collect {
                 wrappedPlayer.preparationChanged()
@@ -147,6 +159,11 @@ class MusicPlaybackService : MediaLibraryService() {
             }
         }
     }
+
+    // While the session still projects the old timeline, don't offer a picker
+    // for the incoming track until the UI/notification agree on which song it is.
+    private fun playlistSongForSession(): MusicInfo? =
+        phoneSessionPlaylistSong(playerController.currentMusicInfo.value, exoPlayerManager.preparingPlayback.value)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_PAUSE_PREPARATION) {
@@ -294,7 +311,8 @@ class MusicPlaybackService : MediaLibraryService() {
                 actionFactory: MediaNotification.ActionFactory,
                 onNotificationChangedCallback: MediaNotification.Provider.Callback,
             ): MediaNotification = provider.createNotification(
-                mediaSession, mediaButtonPreferences, actionFactory,
+                mediaSession, mediaButtonPreferences,
+                PlaylistPickerNotificationActions(this@MusicPlaybackService, actionFactory, ::playlistSongForSession),
                 // A late album-art callback on the old notification must not
                 // replace/demote our temporary preparation notification.
                 MediaNotification.Provider.Callback { notification ->
@@ -302,46 +320,6 @@ class MusicPlaybackService : MediaLibraryService() {
                 },
             )
         })
-    }
-
-    /**
-     * MediaLibrarySession.Callback — grants full player and session commands
-     * to all controllers (system UI, Xiaomi Super Island, Bluetooth, etc.)
-     */
-    private inner class MyCallback : MediaLibrarySession.Callback {
-        override fun onConnect(
-            session: MediaSession,
-            controller: MediaSession.ControllerInfo
-        ): MediaSession.ConnectionResult {
-            // Grant all standard player commands so system UI can show
-            // play/pause, next, previous, seek bar, etc.
-            val playerCommands = Player.Commands.Builder()
-                .addAllCommands()
-                .build()
-
-            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                .add(SessionCommand("NEXT", Bundle.EMPTY))
-                .add(SessionCommand("PREV", Bundle.EMPTY))
-                .build()
-
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                .setAvailablePlayerCommands(playerCommands)
-                .setAvailableSessionCommands(sessionCommands)
-                .build()
-        }
-
-        override fun onCustomCommand(
-            session: MediaSession,
-            controller: MediaSession.ControllerInfo,
-            customCommand: SessionCommand,
-            args: Bundle
-        ): ListenableFuture<SessionResult> {
-            when (customCommand.customAction) {
-                "NEXT" -> playerController.playNext(isAuto = false)
-                "PREV" -> playerController.playPrev(isAuto = false)
-            }
-            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-        }
     }
 
     companion object {

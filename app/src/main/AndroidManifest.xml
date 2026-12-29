@@ -85,6 +85,15 @@
             </intent-filter>
         </activity>
 
+        <!-- The media notification opens the existing playlist chooser directly,
+             never via an exported deep link or a notification trampoline. -->
+        <activity
+            android:name=".core.player.MediaPlaylistPickerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.LxMusic.PlaylistPicker" />
+
         <!-- Media playback service -->
         <service
             android:name="cn.guoyujie666.music.compose.core.player.MusicPlaybackService"

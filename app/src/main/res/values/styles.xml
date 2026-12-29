@@ -7,4 +7,9 @@
         <item name="android:windowBackground">@color/launch_surface</item>
         <item name="android:windowIsTranslucent">false</item>
     </style>
+    <style name="Theme.LxMusic.PlaylistPicker" parent="Theme.LxMusic">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
 </resources>

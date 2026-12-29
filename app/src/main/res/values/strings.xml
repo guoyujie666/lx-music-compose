@@ -4,4 +4,13 @@
     <string name="desktop_lyric_notification">LX Music desktop lyrics</string>
     <string name="playback_preparing">Loading track…</string>
     <string name="playback_pause">Pause</string>
+    <string name="media_add_to_playlist">Add to playlist</string>
+    <string name="media_play_mode">Playback order · %1$s</string>
+    <string name="media_mode_shuffle">Shuffle</string>
+    <string name="media_mode_sequential">Sequential</string>
+    <string name="media_mode_repeat_one">Repeat one</string>
+    <string name="media_mode_no_switch">Disable switching</string>
+    <string name="media_mode_repeat_all">Repeat all</string>
+    <string name="media_playlist_channel">Playlist selection</string>
+    <string name="media_playlist_prompt">Tap to choose a playlist for the selected song.</string>
 </resources>

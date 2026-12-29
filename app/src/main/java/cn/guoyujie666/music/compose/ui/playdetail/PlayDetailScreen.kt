@@ -500,7 +500,7 @@ internal fun AddCurrentToPlaylistButton(
 }
 
 @Composable
-private fun NowPlayingPlaylistDialog(
+internal fun NowPlayingPlaylistDialog(
     song: MusicInfo,
     player: PlayerViewModel,
     onDismiss: () -> Unit,

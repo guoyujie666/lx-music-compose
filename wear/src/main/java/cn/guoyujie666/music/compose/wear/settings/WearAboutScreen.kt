@@ -1,5 +1,7 @@
 package cn.guoyujie666.music.compose.wear.settings
 
+import android.text.format.Formatter
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +65,7 @@ import cn.guoyujie666.music.compose.core.update.ReleaseUpdate
 import cn.guoyujie666.music.compose.core.update.UpdateInstaller
 import cn.guoyujie666.music.compose.core.update.UpdateState
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
+import cn.guoyujie666.music.compose.wear.download.WearDownloadProgressIndicator
 import cn.guoyujie666.music.compose.wear.R
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
@@ -197,20 +200,39 @@ internal fun WearAboutScreen(
     }
 }
 
+/** The updater owns transfer state; expose just the actions and render state to this screen. */
+internal data class WearUpdateDownloadControls(
+    val state: UpdateState,
+    val download: (Boolean) -> Unit,
+    val cancel: () -> Unit,
+    val install: () -> Unit,
+)
+
+@Composable
+private fun updateDownloadControls(release: ReleaseUpdate.Available): WearUpdateDownloadControls {
+    val context = LocalContext.current
+    val controller = viewModel(key = release.downloadUrl) { UpdateInstaller(context, release) }
+    return WearUpdateDownloadControls(
+        state = controller.state.collectAsStateWithLifecycle().value,
+        download = controller::download,
+        cancel = controller::cancel,
+        install = { controller.install(context) },
+    )
+}
+
 @Composable
 internal fun WearUpdateScreen(
     initial: ReleaseUpdate.Available? = null,
     onDismiss: (() -> Unit)? = null,
+    downloadControls: @Composable (ReleaseUpdate.Available) -> WearUpdateDownloadControls = { updateDownloadControls(it) },
     checkUpdates: suspend (Boolean) -> ReleaseUpdate,
 ) {
     var result by remember(initial) { mutableStateOf<ReleaseUpdate>(initial ?: ReleaseUpdate.Checking) }
     var useProxy by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val update = result
-    val installer = (update as? ReleaseUpdate.Available)?.let { release ->
-        viewModel(key = release.downloadUrl) { UpdateInstaller(context, release) }
-    }
-    val download = installer?.state?.collectAsStateWithLifecycle()?.value ?: UpdateState.Idle
+    val installer = (update as? ReleaseUpdate.Available)?.let { downloadControls(it) }
+    val download = installer?.state ?: UpdateState.Idle
     var qrLink by remember { mutableStateOf<String?>(null) }
     WearDialog(target = qrLink, onDismissRequest = { qrLink = null }) { url ->
         LinkQrCode(url)
@@ -258,7 +280,35 @@ internal fun WearUpdateScreen(
                             textAlign = TextAlign.Center,
                         )
                     }
-                    if (download != UpdateState.Idle) item {
+                    if (download is UpdateState.Downloading) item {
+                        val fraction = download.fraction?.coerceIn(0f, 1f)
+                        val total = download.total?.takeIf { it > 0L }
+                        val message = if (total != null && fraction != null) {
+                            stringResource(
+                                R.string.update_download_progress_known,
+                                if (download.proxy) "GH-Proxy" else "GitHub",
+                                Formatter.formatShortFileSize(context, download.bytes.coerceAtLeast(0L)),
+                                Formatter.formatShortFileSize(context, total),
+                                (fraction * 100f).toInt(),
+                            )
+                        } else download.message(context)
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = if (round) 16.dp else 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = message,
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.testTag("wear-update-download-status"),
+                            )
+                            WearDownloadProgressIndicator(
+                                progress = fraction,
+                                modifier = Modifier.fillMaxWidth().testTag("wear-update-download-progress"),
+                            )
+                        }
+                    } else if (download != UpdateState.Idle) item {
                         Text(
                             download.message(context),
                             textAlign = TextAlign.Center,
@@ -279,14 +329,14 @@ internal fun WearUpdateScreen(
                         }
                         is UpdateState.Downloading -> item {
                             FilledTonalButton(
-                                onClick = controller::cancel,
+                                onClick = controller.cancel,
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text(stringResource(CoreR.string.update_cancel_download)) },
                             )
                         }
                         else -> item {
                             FilledTonalButton(
-                                onClick = { controller.install(context) },
+                                onClick = controller.install,
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text(stringResource(CoreR.string.update_install)) },
                             )

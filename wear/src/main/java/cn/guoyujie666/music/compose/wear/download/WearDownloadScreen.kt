@@ -1,5 +1,11 @@
 package cn.guoyujie666.music.compose.wear.download
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Arrangement
@@ -89,12 +95,27 @@ internal val wearDownloadQualityOptions = cn.guoyujie666.music.compose.core.play
 // background. Some renderers also lose its stroked lines but still show the end dot.
 // Keep the native dimensions, round ends and stop dot using filled primitives instead.
 @Composable
-private fun DownloadProgressIndicator(progress: Float, modifier: Modifier = Modifier) {
-    val fraction = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+internal fun WearDownloadProgressIndicator(progress: Float?, modifier: Modifier = Modifier) {
+    val fraction = progress?.let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+    // Unknown-length transfers have a travelling segment, not a guessed percentage.
+    // Keep animation state out of recomposition by reading it only during draw.
+    val phase = if (fraction == null) {
+        rememberInfiniteTransition(label = "download-progress").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "download-progress-offset",
+        )
+    } else null
     val indicator = MaterialTheme.colorScheme.primary
     val track = indicator.copy(alpha = .24f)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    Canvas(modifier.height(12.dp).padding(horizontal = 2.dp).progressSemantics(fraction)) {
+    val semantics = if (fraction == null) Modifier.progressSemantics()
+        else Modifier.progressSemantics(fraction)
+    Canvas(modifier.height(12.dp).padding(horizontal = 2.dp).then(semantics)) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
         val stroke = minOf(size.height, size.width)
         val top = (size.height - stroke) / 2f
@@ -105,6 +126,18 @@ private fun DownloadProgressIndicator(progress: Float, modifier: Modifier = Modi
             size = Size(size.width, stroke),
             cornerRadius = trackRadius,
         )
+        if (fraction == null) {
+            val segment = (size.width * .30f).coerceIn(stroke, size.width)
+            val start = ((size.width - segment) * checkNotNull(phase).value)
+                .coerceIn(0f, size.width - segment)
+            drawRoundRect(
+                color = indicator,
+                topLeft = Offset(if (rtl) size.width - segment - start else start, top),
+                size = Size(segment, stroke),
+                cornerRadius = trackRadius,
+            )
+            return@Canvas
+        }
         val filled = if (fraction > 0f) stroke + (size.width - stroke) * fraction else 0f
         if (filled > 0f) {
             drawRoundRect(
@@ -288,7 +321,7 @@ internal fun WearDownloadScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (task.status == DownloadTaskStatuses.RUN || task.status == DownloadTaskStatuses.WAITING) {
-                                DownloadProgressIndicator(
+                                WearDownloadProgressIndicator(
                                     progress = task.progress,
                                     modifier = Modifier.fillMaxWidth().testTag("wear-download-progress-${task.id}"),
                                 )
