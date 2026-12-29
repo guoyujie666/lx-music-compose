@@ -184,7 +184,7 @@ internal fun WearSettingsHomeScreen(
                     transformation = SurfaceTransformation(spec),
                     icon = { Icon(Icons.Rounded.Info, contentDescription = null) },
                     label = { Text(stringResource(R.string.settings_about), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text("v${uiState.versionName}", maxLines = 1) },
+                    secondaryLabel = { Text("v${uiState.versionName.removePrefix("v")}", maxLines = 1) },
                 )
             }
         }

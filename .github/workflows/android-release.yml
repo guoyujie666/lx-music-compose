@@ -49,7 +49,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          # CI version numbers depend on complete ancestry and stable tags.
+          fetch-depth: 0
 
       - name: Check project layout
         run: |
@@ -57,6 +58,25 @@ jobs:
             echo "::error::当前提交缺少根目录 gradlew，无法构建。"
             exit 1
           fi
+
+      - name: Test Android version policy
+        run: python3 .github/scripts/test_ci_version.py
+
+      - name: Derive Android version from Git
+        id: version
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/ci_version.py --ref "$GITHUB_REF" --github-output "$GITHUB_OUTPUT"
+
+      - name: Summarize Android version
+        env:
+          VERSION_LABEL: ${{ steps.version.outputs.label }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          echo "### Android build: $VERSION_LABEL" >> "$GITHUB_STEP_SUMMARY"
+          echo "- versionName: $VERSION_NAME" >> "$GITHUB_STEP_SUMMARY"
+          echo "- versionCode: $VERSION_CODE" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -114,6 +134,8 @@ jobs:
       - name: Build release
         env:
           TARGETS: ${{ github.event.inputs.targets || 'both' }}
+          LX_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          LX_VERSION_CODE: ${{ steps.version.outputs.version_code }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -125,19 +147,25 @@ jobs:
             wear)  TASKS=":wear:assembleRelease" ;;
             *)     TASKS=":app:assembleRelease :wear:assembleRelease" ;;
           esac
-          echo "gradle $TASKS"
+          echo "gradle $TASKS (versionName=$LX_VERSION_NAME, versionCode=$LX_VERSION_CODE)"
           # runner 有 16GB 内存，但默认 4G 堆在「双模块 + 4 ABI splits + universal」打包时
           # 会在 ApkFlinger 压缩阶段抛 OutOfMemoryError，这里显式抬高 daemon 堆。
           # 串行构建两端，避免手机多架构打包与手表 R8 同时占用内存。
-          ./gradlew $TASKS -PwearArmPackages=true --stacktrace --no-configuration-cache --no-parallel --max-workers=2 \
+          ./gradlew $TASKS -PwearArmPackages=true "-PlxVersionName=$LX_VERSION_NAME" "-PlxVersionCode=$LX_VERSION_CODE" \
+            --stacktrace --no-configuration-cache --no-parallel --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=2048m -Dfile.encoding=UTF-8"
 
       # 签名材料缺失时 Gradle 会产出 unsigned APK，这一关会明确失败而不是蒙混过关。
-      - name: Verify APK signatures
+      - name: Verify APK signatures and versions
+        env:
+          LX_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          LX_VERSION_CODE: ${{ steps.version.outputs.version_code }}
         run: |
           set -uo pipefail
           APKSIGNER="$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)"
           if [ -z "$APKSIGNER" ]; then echo "::error::找不到 apksigner"; exit 1; fi
+          AAPT2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$AAPT2" ]; then echo "::error::找不到 aapt2"; exit 1; fi
           found=0
           failed=0
           while IFS= read -r apk; do
@@ -146,6 +174,18 @@ jobs:
             if ! "$APKSIGNER" verify --verbose --print-certs "$apk"; then
               echo "::error::签名校验失败：$apk"
               failed=1
+            fi
+            if ! badging="$("$AAPT2" dump badging "$apk")"; then
+              echo "::error::无法读取 APK 版本：$apk"
+              failed=1
+            else
+              package="$(sed -n '/^package:/p' <<< "$badging")"
+              code="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<< "$package")"
+              name="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package")"
+              if [ "$code" != "$LX_VERSION_CODE" ] || [ "$name" != "$LX_VERSION_NAME" ]; then
+                echo "::error::$apk: expected $LX_VERSION_NAME ($LX_VERSION_CODE), found $name ($code)"
+                failed=1
+              fi
             fi
             echo "::endgroup::"
           done < <(find app/build/outputs/apk/release wear/build/outputs/apk/release -name '*.apk' 2>/dev/null || true)
