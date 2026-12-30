@@ -1,7 +1,5 @@
 package cn.guoyujie666.music.compose.wear
 
-import android.app.PendingIntent
-import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
@@ -20,7 +18,6 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -33,7 +30,8 @@ import cn.guoyujie666.music.compose.wear.download.WearPlaybackCacheManager
 import cn.guoyujie666.music.compose.wear.download.wearDownloadQualityOptions
 import cn.guoyujie666.music.compose.wear.settings.WearSettingsController
 import cn.guoyujie666.music.compose.wear.system.LxWearTileService
-import cn.guoyujie666.music.compose.wear.system.WearOngoingActivityHelper
+import cn.guoyujie666.music.compose.wear.system.createWearMediaNotificationProvider
+import cn.guoyujie666.music.compose.wear.system.wearPlaybackSessionActivity
 import cn.guoyujie666.music.compose.wear.userapi.WearUserApiController
 import cn.guoyujie666.music.compose.wear.userapi.WearResolveUrlResult
 import com.google.common.util.concurrent.Futures
@@ -69,7 +67,6 @@ class WearPlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private lateinit var stateStore: WearPlaybackStateStore
     private lateinit var sleepTimer: WearSleepTimerController
-    private lateinit var ongoingActivity: WearOngoingActivityHelper
     private var session: MediaSession? = null
 
     private var playMode: WearPlayMode = WearPlayMode.ListLoop
@@ -82,17 +79,11 @@ class WearPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         stateStore = WearPlaybackStateStore(applicationContext)
-        ongoingActivity = WearOngoingActivityHelper(applicationContext)
         val restored = stateStore.load()
         playMode = parseWearPlayMode(restored.playMode)
         audioOffloadEnabled = settingsController.isAudioOffloadEnabled()
 
-        val notification = DefaultMediaNotificationProvider.Builder(this)
-            .setChannelId("wear_music_playback")
-            .setChannelName(R.string.now_playing)
-            .build()
-        notification.setSmallIcon(R.drawable.ic_launcher_foreground)
-        setMediaNotificationProvider(notification)
+        setMediaNotificationProvider(createWearMediaNotificationProvider(this))
 
         val upstream = cacheManager.buildDataSourceFactory()
         val sources = DataSource.Factory {
@@ -146,13 +137,11 @@ class WearPlaybackService : MediaSessionService() {
                 } else {
                     sleepTimer.onPlaybackInterrupted()
                 }
-                ongoingActivity.update(mediaItem?.mediaMetadata?.title?.toString(), player.isPlaying)
                 persistCurrentState()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) failedIndices.clear()
-                ongoingActivity.update(player.currentMediaItem?.mediaMetadata?.title?.toString(), isPlaying)
                 if (!isPlaying) {
                     sleepTimer.onPlaybackInterrupted()
                     persistCurrentState()
@@ -213,13 +202,8 @@ class WearPlaybackService : MediaSessionService() {
             }
         }
 
-        val openPlayer = PendingIntent.getActivity(
-            this, 0, Intent(this, WearActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
         session = MediaSession.Builder(this, player)
-            .setSessionActivity(openPlayer)
+            .setSessionActivity(wearPlaybackSessionActivity(this))
             .setExtras(buildSessionExtras(sleepTimer.state.value))
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(
@@ -511,7 +495,6 @@ class WearPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         persistCurrentState()
-        ongoingActivity.clear()
         sleepTimer.cancel()
         serviceScope.cancel()
         session?.release()

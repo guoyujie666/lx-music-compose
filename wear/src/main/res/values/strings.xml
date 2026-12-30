@@ -393,7 +393,6 @@
     <string name="tile_favorites">Favorites</string>
     <string name="tile_local">Local</string>
     <string name="tile_playlists">Playlists</string>
-    <string name="ongoing_playing">Playing · %1$s</string>
 
     <!-- Phase 5: Dual-Mode & Dual-Channel Companion Sync -->
     <string name="sync_title">Phone companion</string>

@@ -36,7 +36,6 @@ import cn.guoyujie666.music.compose.wear.download.parseDownloadedFileName
 import cn.guoyujie666.music.compose.wear.download.qualityExtension
 import cn.guoyujie666.music.compose.wear.download.sanitizeDownloadFileName
 import cn.guoyujie666.music.compose.wear.system.LxWearTileSnapshot
-import cn.guoyujie666.music.compose.wear.system.WearOngoingActivityHelper
 import cn.guoyujie666.music.compose.wear.system.buildLxWearTileLayout
 import cn.guoyujie666.music.compose.wear.userapi.WearUserApiController
 import io.ktor.client.HttpClient
@@ -225,12 +224,4 @@ class Phase4FeaturesTest {
         assertNotNull(emptyRoot)
     }
 
-    @Test
-    fun ongoingActivityHelperUpdatesAndClearsWithoutError() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val helper = WearOngoingActivityHelper(context)
-        helper.update("Blue Hour", isPlaying = true)
-        helper.update("Blue Hour", isPlaying = false)
-        helper.clear()
-    }
 }

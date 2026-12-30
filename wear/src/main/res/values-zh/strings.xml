@@ -390,7 +390,6 @@
     <string name="tile_favorites">收藏</string>
     <string name="tile_local">本地</string>
     <string name="tile_playlists">歌单</string>
-    <string name="ongoing_playing">正在播放 · %1$s</string>
 
     <!-- Phase 5: Dual-Mode & Dual-Channel Companion Sync -->
     <string name="sync_title">手机协同</string>
