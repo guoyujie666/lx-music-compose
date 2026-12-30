@@ -16,6 +16,7 @@ import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.net.URL
 import java.security.MessageDigest
+import java.util.UUID
 
 /** The public, logged-out Luna endpoints used by lx-music-mobile PR #1218. */
 internal class SodaOfficialApi(
@@ -130,7 +131,11 @@ internal class SodaOfficialApi(
         val headers = baseHeaders + mapOf("x-ss-req-ticket" to now.toString()) +
             (if (body != null || path == "/luna/comments") sign(query, bodyText, now / 1000) else emptyMap()) +
             (if (body != null) mapOf("Content-Type" to "application/json; charset=utf-8") else emptyMap())
-        val raw = transport("https://api.qishui.com$path?$query", headers, bodyText.takeIf { body != null })
+        return read("https://api.qishui.com$path?$query", headers, bodyText.takeIf { body != null }, path)
+    }
+
+    private suspend fun read(url: String, headers: Map<String, String>, body: String?, path: String): JsonObject {
+        val raw = transport(url, headers, body)
         require(raw.isNotBlank()) { "汽水音乐接口返回空响应" }
         val response = Json.parseToJsonElement(raw).jsonObject
         if (path.startsWith("/luna/search/") && response.obj("extra").value("empty_search") == "1" && response["result_groups"] == null) {
@@ -144,12 +149,19 @@ internal class SodaOfficialApi(
 
     suspend fun search(type: String, keyword: String, cursor: String = ""): JsonObject {
         require(type == "track" || type == "playlist")
-        return request("/luna/search/$type", body = buildJsonObject {
+        val now = clock()
+        val query = SodaMobileSigner.query(now)
+        val body = buildJsonObject {
             put("ab_param", "{\"enable_search_all_video\":1,\"enable_search_video\":1}")
-            put("q", keyword); put("search_id", "${clock()}${kotlin.random.Random.nextDouble().let { java.lang.Double.toHexString(it).substringAfter('.').substringBefore('p') }}")
+            put("q", keyword); put("search_id", UUID.randomUUID().toString())
             put("search_method", "input"); put("search_scene", "main")
             if (cursor.isNotEmpty()) put("cursor", cursor)
-        })
+        }.toString()
+        val headers = mapOf("User-Agent" to "okhttp/3.10.0", "x-ss-req-ticket" to now.toString(),
+            "Content-Type" to "application/json") + sign(query, body, now / 1000) +
+            SodaMobileSigner.extraHeaders(query, md5(body), now / 1000)
+        val path = "/luna/search/$type"
+        return read("https://api5-lq.qishui.com$path?$query", headers, body, path)
     }
 
     suspend fun track(id: String): JsonObject = request("/luna/track_v2", mapOf(

@@ -19,12 +19,16 @@ class SodaOfficialSourceTest {
     @Test fun searchKeepsLongIdsAndBuffersOpaqueCursorPages() = runTest {
         val cursors = mutableListOf<String>()
         val api = SodaOfficialApi({ url, headers, body ->
-            assertTrue(url.startsWith("https://api.qishui.com/luna/search/track?"))
-            assertTrue(url.contains("device_platform=android&os=android&ssmix=a&_rticket=1700000000000&channel="))
-            assertTrue(url.contains("resolution=1600*900"))
-            assertEquals("application/json", headers["Accept"])
+            assertTrue(url.startsWith("https://api5-lq.qishui.com/luna/search/track?"))
+            assertTrue(url.contains("device_platform=android&os=android&ssmix=a&cdid="))
+            assertTrue(url.contains("resolution=1080*2250"))
+            assertTrue(url.contains("&_rticket=1700000000000&charge=1"))
+            assertEquals("okhttp/3.10.0", headers["User-Agent"])
             assertEquals("1700000000000", headers["x-ss-req-ticket"])
             assertNotNull(headers["X-Gorgon"])
+            assertNotNull(headers["x-argus"])
+            assertNotNull(headers["x-ladon"])
+            assertEquals("application/json", headers["Content-Type"])
             val cursor = body?.let { Json.parseToJsonElement(it).jsonObject["cursor"]?.toString()?.trim('"') }.orEmpty()
             cursors += cursor
             val ids = if (cursor.isEmpty()) listOf("9223372036854775801", "9223372036854775802") else listOf("9223372036854775803")
