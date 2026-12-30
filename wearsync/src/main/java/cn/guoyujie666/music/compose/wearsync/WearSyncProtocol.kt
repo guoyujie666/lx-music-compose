@@ -15,14 +15,6 @@ enum class PlaybackTarget {
 }
 
 @Serializable
-enum class WearTransportKind {
-    Auto,
-    DataLayer,
-    Lan,
-    BluetoothRfcomm,
-}
-
-@Serializable
 enum class SyncMergeStrategy {
     Merge,
     Overwrite,

@@ -3,15 +3,8 @@ package cn.guoyujie666.music.compose.wearsync
 import androidx.annotation.RequiresApi
 import java.io.File
 
-/**
- * Unified transport abstraction implemented by:
- * 1. [WearDataLayerTransport] (standard GMS watches via Wear Data Layer)
- * 2. [LanSyncClient] (GMS-free / restricted watches via LAN Wi-Fi + 6-digit pairing code)
- * 3. [BluetoothRfcommTransport] (reserved extension slot for future direct Bluetooth SPP)
- */
+/** Watch-to-phone LAN transport contract. */
 interface WearPeerTransport {
-    val kind: WearTransportKind
-
     suspend fun isAvailable(): Boolean
 
     suspend fun ping(): Result<PingResponse>
@@ -37,7 +30,7 @@ interface WearPeerTransport {
 }
 
 /**
- * Phone-side handler invoked identically by both [LanCompanionServer] and [WearDataLayerServerBridge].
+ * Phone-side handler for [LanCompanionServer].
  */
 interface WearSyncServerHandler {
     fun deviceName(): String
@@ -59,49 +52,19 @@ interface WearSyncServerHandler {
     suspend fun acceptIncomingAudioFile(fileName: String, bytes: ByteArray): Boolean = false
 }
 
-/**
- * Selects the best available transport according to the user's [WearTransportKind] preference.
- */
-suspend fun selectActiveTransport(
-    preferred: WearTransportKind,
-    dataLayer: WearPeerTransport,
-    lan: WearPeerTransport,
-    bluetooth: WearPeerTransport? = null,
-): WearPeerTransport? = when (preferred) {
-    WearTransportKind.DataLayer -> dataLayer.takeIf { it.isAvailable() }
-    WearTransportKind.Lan -> lan.takeIf { it.isAvailable() }
-    WearTransportKind.BluetoothRfcomm -> bluetooth?.takeIf { it.isAvailable() }
-    WearTransportKind.Auto -> when {
-        dataLayer.isAvailable() -> dataLayer
-        lan.isAvailable() -> lan
-        bluetooth?.isAvailable() == true -> bluetooth
-        else -> null
-    }
-}
-
 data class VerifiedWearPeer(val transport: WearPeerTransport, val ping: PingResponse)
 
-/** Only probe with an idempotent ping. Never replay a command/write on a second transport. */
-suspend fun verifyWearPeer(
-    preferred: WearTransportKind,
-    dataLayer: WearPeerTransport,
-    lan: WearPeerTransport,
-    bluetooth: WearPeerTransport? = null,
-): Result<VerifiedWearPeer> {
-    val candidates = when (preferred) {
-        WearTransportKind.Auto -> listOfNotNull(dataLayer, lan, bluetooth)
-        else -> listOfNotNull(selectActiveTransport(preferred, dataLayer, lan, bluetooth))
+/** Verify the paired LAN endpoint with a single idempotent ping before sending commands. */
+suspend fun verifyWearPeer(lan: WearPeerTransport): Result<VerifiedWearPeer> {
+    if (!lan.isAvailable()) {
+        return Result.failure(IllegalStateException("请先填写手机局域网地址和 6 位配对码"))
     }
-    var failure: Throwable? = null
-    for (transport in candidates) {
-        if (preferred == WearTransportKind.Auto && !transport.isAvailable()) continue
-        val response = transport.ping()
-        val ping = response.getOrNull()
-        if (ping != null && ping.ok && ping.protocolVersion == PingResponse.PROTOCOL_VERSION) {
-            return Result.success(VerifiedWearPeer(transport, ping))
-        }
-        failure = response.exceptionOrNull() ?: IllegalStateException("手机拒绝连接或协议版本不匹配")
-        if (failure is kotlinx.coroutines.CancellationException) throw failure
+    val response = lan.ping()
+    val ping = response.getOrNull()
+    if (ping != null && ping.ok && ping.protocolVersion == PingResponse.PROTOCOL_VERSION) {
+        return Result.success(VerifiedWearPeer(lan, ping))
     }
-    return Result.failure(failure ?: IllegalStateException("未找到可用通道，请检查手机互联设置和配对信息"))
+    val failure = response.exceptionOrNull() ?: IllegalStateException("手机拒绝连接或协议版本不匹配")
+    if (failure is kotlinx.coroutines.CancellationException) throw failure
+    return Result.failure(failure)
 }

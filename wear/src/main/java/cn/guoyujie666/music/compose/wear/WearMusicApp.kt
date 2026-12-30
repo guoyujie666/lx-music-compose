@@ -464,7 +464,6 @@ internal data class WearPhase5State(
 
 internal data class WearPhase5Callbacks(
     val onSelectTarget: (PlaybackTarget) -> Unit = {},
-    val onCycleChannel: () -> Unit = {},
     val onToggleStrategy: () -> Unit = {},
     val onStartLanScan: () -> Unit = {},
     val onSelectPeer: (DiscoveredLanPeer) -> Unit = {},
@@ -1360,7 +1359,6 @@ internal fun WearMusicApp(
                     WearSyncHomeScreen(
                         uiState = phase5State.sync,
                         onSelectTarget = phase5Callbacks.onSelectTarget,
-                        onCycleChannel = phase5Callbacks.onCycleChannel,
                         onToggleStrategy = phase5Callbacks.onToggleStrategy,
                         onOpenLanPairing = { open(LanPairingRoute) },
                         onPullSync = phase5Callbacks.onPullSync,

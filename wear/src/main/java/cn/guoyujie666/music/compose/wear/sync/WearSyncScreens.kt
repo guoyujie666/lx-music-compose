@@ -11,7 +11,6 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Sync
@@ -58,20 +57,11 @@ import cn.guoyujie666.music.compose.wearsync.DiscoveredLanPeer
 import cn.guoyujie666.music.compose.wearsync.OfflineTrackDescriptor
 import cn.guoyujie666.music.compose.wearsync.PlaybackTarget
 import cn.guoyujie666.music.compose.wearsync.SyncMergeStrategy
-import cn.guoyujie666.music.compose.wearsync.WearTransportKind
-
-private fun channelLabelRes(kind: WearTransportKind): Int = when (kind) {
-    WearTransportKind.Auto -> R.string.sync_channel_auto
-    WearTransportKind.DataLayer -> R.string.sync_channel_datalayer
-    WearTransportKind.Lan -> R.string.sync_channel_lan
-    WearTransportKind.BluetoothRfcomm -> R.string.sync_channel_auto
-}
 
 @Composable
 internal fun WearSyncHomeScreen(
     uiState: WearSyncUiState,
     onSelectTarget: (PlaybackTarget) -> Unit,
-    onCycleChannel: () -> Unit,
     onToggleStrategy: () -> Unit,
     onOpenLanPairing: () -> Unit,
     onPullSync: () -> Unit,
@@ -83,7 +73,7 @@ internal fun WearSyncHomeScreen(
     val spec = rememberTransformationSpec()
 
     val statusText = if (uiState.isConnected) {
-        val channelText = uiState.activeChannel?.let { stringResource(channelLabelRes(it)) }.orEmpty()
+        val channelText = stringResource(R.string.sync_channel_lan)
         stringResource(R.string.sync_status_connected, listOfNotNull(uiState.connectedDeviceName, channelText.takeIf(String::isNotBlank)).joinToString(" · "))
     } else {
         stringResource(R.string.sync_status_disconnected)
@@ -185,18 +175,6 @@ internal fun WearSyncHomeScreen(
                     secondaryLabel = uiState.lanHost.takeIf(String::isNotBlank)?.let { host ->
                         { Text("$host:${uiState.lanPort}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     },
-                )
-            }
-            item {
-                FilledTonalButton(
-                    onClick = onCycleChannel,
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    icon = { Icon(Icons.Rounded.Link, contentDescription = null) },
-                    label = { Text(stringResource(R.string.sync_channel_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text(stringResource(channelLabelRes(uiState.preferredChannel)), maxLines = 1) },
                 )
             }
             item {

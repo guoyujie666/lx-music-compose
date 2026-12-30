@@ -5,15 +5,11 @@ import cn.guoyujie666.music.compose.core.player.removeRetiredPlaylistPickerArtif
 import cn.guoyujie666.music.compose.core.diagnostics.CrashActivity
 import cn.guoyujie666.music.compose.core.diagnostics.CrashReports
 import cn.guoyujie666.music.compose.ui.diagnostics.showPhoneCrashPage
-import cn.guoyujie666.music.compose.wearsync.PhoneWearSyncManager
 import dagger.hilt.android.HiltAndroidApp
-import javax.inject.Inject
 
 @HiltAndroidApp
 class LxApplication : Application(), CrashActivity.Host {
     override fun showCrashPage(activity: CrashActivity) = activity.showPhoneCrashPage()
-
-    @Inject lateinit var wearSync: dagger.Lazy<PhoneWearSyncManager>
 
     override fun onCreate() {
         val viewer = CrashReports.inViewerProcess(this)
@@ -21,7 +17,6 @@ class LxApplication : Application(), CrashActivity.Host {
         super.onCreate()
         if (!viewer) {
             removeRetiredPlaylistPickerArtifacts(this)
-            wearSync.get().startDataLayer()
         }
     }
 }

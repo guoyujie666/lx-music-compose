@@ -39,8 +39,6 @@ data class PhoneWearSyncUiState(
     val lanHost: String = "",
     val lanPort: Int = WearSyncCodec.DEFAULT_LAN_PORT,
     val pairingCode: String = "",
-    val dataLayerReady: Boolean = false,
-    val preferredChannel: WearTransportKind = WearTransportKind.Auto,
     val syncStrategy: SyncMergeStrategy = SyncMergeStrategy.Merge,
     val offlineAudioCount: Int = 0,
     val customSourceCount: Int = 0,
@@ -52,7 +50,7 @@ data class PhoneWearSyncUiState(
  * - Remote playback state & controls ([PlayerController])
  * - Bi-directional playlist, favorite, settings & user-imported custom JS script sync
  * - Proxy `musicUrl` resolution (strictly via user's custom JS source)
- * - Chunked offline audio transfer over LAN (zero-GMS) or Wear Data Layer (GMS)
+ * - Chunked offline audio transfer over LAN
  */
 @Singleton
 class PhoneWearSyncManager @Inject constructor(
@@ -68,7 +66,6 @@ class PhoneWearSyncManager @Inject constructor(
     private val scriptsPrefs = context.getSharedPreferences("lx_user_api_scripts", Context.MODE_PRIVATE)
     private val lanServer = LanCompanionServer(handler = this)
     private val nsdDiscovery = LanNsdDiscovery(context)
-    private val dataLayerBridge = WearDataLayerServerBridge(context, scope, this)
 
     private val _uiState = MutableStateFlow(
         PhoneWearSyncUiState(
@@ -77,12 +74,6 @@ class PhoneWearSyncManager @Inject constructor(
         ),
     )
     val uiState: StateFlow<PhoneWearSyncUiState> = _uiState.asStateFlow()
-
-    fun startDataLayer() {
-        dataLayerBridge.start { ready ->
-            _uiState.update { it.copy(dataLayerReady = ready) }
-        }
-    }
 
     fun setLanCompanionEnabled(enabled: Boolean) {
         if (enabled) {
@@ -96,9 +87,6 @@ class PhoneWearSyncManager @Inject constructor(
                 lanServer.start(0).getOrThrow()
             }
             portResult.onSuccess { port ->
-                if (_uiState.value.preferredChannel == WearTransportKind.DataLayer) {
-                    setPreferredChannel(WearTransportKind.Auto)
-                }
                 nsdDiscovery.registerService("LX-Music-${Build.MODEL.take(12)}", port)
                 _uiState.update {
                     it.copy(
@@ -122,20 +110,6 @@ class PhoneWearSyncManager @Inject constructor(
     fun refreshPairingCode() {
         val next = lanServer.regeneratePairingCode()
         _uiState.update { it.copy(pairingCode = next, lastEvent = "已刷新 6 位配对码") }
-    }
-
-    fun setPreferredChannel(channel: WearTransportKind) {
-        if (channel == _uiState.value.preferredChannel) return
-        _uiState.update { it.copy(preferredChannel = channel) }
-        if (channel == WearTransportKind.Lan) {
-            dataLayerBridge.stop()
-            _uiState.update { it.copy(dataLayerReady = false) }
-        } else if (!_uiState.value.dataLayerReady) {
-            startDataLayer()
-        }
-        if (channel == WearTransportKind.DataLayer && _uiState.value.lanEnabled) {
-            setLanCompanionEnabled(false)
-        }
     }
 
     fun setSyncStrategy(strategy: SyncMergeStrategy) {
@@ -373,7 +347,6 @@ class PhoneWearSyncViewModel @Inject constructor(
 
     fun toggleLanServer(enabled: Boolean) = manager.setLanCompanionEnabled(enabled)
     fun refreshPairingCode() = manager.refreshPairingCode()
-    fun setPreferredChannel(channel: WearTransportKind) = manager.setPreferredChannel(channel)
     fun setSyncStrategy(strategy: SyncMergeStrategy) = manager.setSyncStrategy(strategy)
     fun refreshInventory() = manager.refreshInventory()
 }

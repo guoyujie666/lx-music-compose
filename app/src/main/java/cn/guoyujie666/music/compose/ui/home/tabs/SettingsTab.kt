@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -63,17 +64,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.guoyujie666.music.compose.core.model.AppSetting
+import cn.guoyujie666.music.compose.core.setting.rememberSyncAddress
+import cn.guoyujie666.music.compose.core.setting.saveServerSyncAddress
+import cn.guoyujie666.music.compose.core.setting.serverSyncAddress
 import cn.guoyujie666.music.compose.core.setting.syncHistoryEntries
 import cn.guoyujie666.music.compose.ui.common.ExpressiveFormField
 import cn.guoyujie666.music.compose.ui.common.SettingsGroup
@@ -93,7 +100,6 @@ import cn.guoyujie666.music.compose.ui.navigation.Navigator
 import cn.guoyujie666.music.compose.ui.navigation.SettingsDetailRoute
 import cn.guoyujie666.music.compose.wearsync.PhoneWearSyncViewModel
 import cn.guoyujie666.music.compose.wearsync.SyncMergeStrategy
-import cn.guoyujie666.music.compose.wearsync.WearTransportKind
 
 private data class SettingsEntry(
     val route: String,
@@ -410,11 +416,34 @@ private fun SyncSettings(viewModel: SettingsViewModel) {
 @Composable
 private fun ServerSyncSettings(viewModel: SettingsViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    ServerSyncSettingsContent(settings, viewModel::update)
+}
+
+@Composable
+internal fun ServerSyncSettingsContent(settings: AppSetting, update: (AppSetting.() -> AppSetting) -> Unit) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     var ip by rememberSaveable(settings.syncIpAddress) { mutableStateOf(settings.syncIpAddress) }
     var port by rememberSaveable(settings.syncPort) { mutableStateOf(settings.syncPort) }
+    val validAddress = serverSyncAddress(ip, port)
+    val saveAddress: () -> Unit = {
+        // Capture the complete form before the asynchronous DataStore transaction.
+        val currentIp = ip
+        val currentPort = port
+        if (serverSyncAddress(currentIp, currentPort) != null) {
+            update { saveServerSyncAddress(currentIp, currentPort) }
+            focusManager.clearFocus()
+        }
+    }
     SettingsGroup("开关") {
-        toggle("启用同步", "跨设备同步歌单", settings.syncEnable) { viewModel.update { copy(syncEnable = it) } }
+        toggle("启用同步", "跨设备同步歌单", settings.syncEnable) { enabled ->
+            val currentIp = ip
+            val currentPort = port
+            update {
+                val updated = copy(syncEnable = enabled)
+                if (enabled) updated.saveServerSyncAddress(currentIp, currentPort) else updated
+            }
+        }
     }
     SettingsHeading("配置")
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
@@ -423,13 +452,14 @@ private fun ServerSyncSettings(viewModel: SettingsViewModel) {
             value = ip,
             onValueChange = {
                 ip = it
-                if (isSyncAddressValid(it)) viewModel.update { copy(syncIpAddress = it.trim()) }
+                if (isSyncAddressValid(it)) update { copy(syncIpAddress = it.trim()) }
             },
             label = "IP 地址",
             shape = ListItemDefaults.segmentedShapes(index = 0, count = 2).shape,
             isError = !ipValid,
             supportingText = if (ipValid) "同步服务所在设备的 IPv4 地址" else "请输入有效 IP 地址",
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { saveAddress() }),
         )
         val portValid = port.toIntOrNull() in 1..65535
         ExpressiveFormField(
@@ -437,28 +467,39 @@ private fun ServerSyncSettings(viewModel: SettingsViewModel) {
             onValueChange = {
                 val filtered = it.filter(Char::isDigit).take(5)
                 port = filtered
-                if (filtered.isEmpty() || filtered.toIntOrNull() in 1..65535) viewModel.update { copy(syncPort = filtered) }
+                if (filtered.isEmpty() || filtered.toIntOrNull() in 1..65535) update { copy(syncPort = filtered) }
             },
             label = "端口号",
             shape = ListItemDefaults.segmentedShapes(index = 1, count = 2).shape,
             isError = !portValid,
             supportingText = if (portValid) "本地同步服务端口" else "端口范围为 1–65535",
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { saveAddress() }),
         )
+        TextButton(onClick = saveAddress, enabled = validAddress != null, modifier = Modifier.align(Alignment.End)) {
+            Text("保存地址")
+        }
     }
     val history = remember(settings.syncHistory) { syncHistoryEntries(settings.syncHistory) }
     val selected = history.firstOrNull { address ->
         val uri = address.toUri()
         uri.host == settings.syncIpAddress && (uri.port.takeIf { it > 0 } ?: 8088).toString() == settings.syncPort
     }
-    SettingsGroup("连接记录") {
-        choice("历史连接", history.map { it to it }, selected, valueLabel = selected ?: if (history.isEmpty()) "暂无记录" else "选择记录") { address ->
-            val uri = address?.toUri() ?: return@choice
+    SettingsGroup("地址记录") {
+        choice("历史地址", history.map { it to it }, selected,
+            valueLabel = selected ?: if (history.isEmpty()) "暂无记录" else "选择记录",
+            enabled = history.isNotEmpty(),
+        ) { address ->
+            val selectedAddress = address ?: return@choice
+            val uri = selectedAddress.toUri()
             val host = uri.host ?: return@choice
             val newPort = (uri.port.takeIf { it > 0 } ?: 8088).toString()
             ip = host
             port = newPort
-            viewModel.update { copy(syncIpAddress = host, syncPort = newPort) }
+            update {
+                copy(syncIpAddress = host, syncPort = newPort,
+                    syncHistory = rememberSyncAddress(syncHistory, selectedAddress))
+            }
         }
     }
     val deviceAddress = remember { localIpv4Address() }
@@ -487,7 +528,7 @@ private fun localIpv4Address(): String? = runCatching {
 }.getOrNull()
 
 private fun isSyncAddressValid(address: String): Boolean =
-    address.isBlank() || android.util.Patterns.IP_ADDRESS.matcher(address.trim()).matches()
+    address.isBlank() || serverSyncAddress(address, "8088") != null
 
 @Composable
 private fun BackupSettings(viewModel: SettingsViewModel) {
@@ -769,24 +810,12 @@ private fun WearCompanionSettings() {
         onPauseOrDispose {}
     }
 
-    SettingsGroup("连接通道") {
+    SettingsGroup("局域网连接") {
         toggle(
             "局域网配对",
             "手机和手表连接同一 Wi-Fi 后，在手表上输入配对码。无需 Google 服务。",
             state.lanEnabled,
         ) { syncViewModel.toggleLanServer(it) }
-
-        val channels = listOf(
-            WearTransportKind.Auto to "自动（优先 Data Layer，无 GMS 自动降级局域网）",
-            WearTransportKind.DataLayer to "仅 Wear Data Layer（标准 GMS）",
-            WearTransportKind.Lan to "仅局域网 Wi-Fi（无 GMS）",
-        )
-        choice(
-            "首选通道",
-            channels,
-            state.preferredChannel,
-            valueLabel = channels.firstOrNull { it.first == state.preferredChannel }?.second ?: "自动",
-        ) { syncViewModel.setPreferredChannel(it) }
 
         val strategies = listOf(
             SyncMergeStrategy.Merge to "合并（保留双方歌单与自定义音源）",
@@ -804,7 +833,7 @@ private fun WearCompanionSettings() {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                "Wear Data Layer：${if (state.dataLayerReady) "已就绪" else "不可用，可开启局域网配对"}",
+                "局域网配对：${if (state.lanEnabled) "已开启" else "未开启"}",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(

@@ -261,8 +261,6 @@ class LanSyncClient(
     private val context: Context? = null,
 ) : WearPeerTransport {
 
-    override val kind: WearTransportKind = WearTransportKind.Lan
-
     override suspend fun isAvailable(): Boolean {
         val host = hostProvider().trim()
         val port = portProvider()

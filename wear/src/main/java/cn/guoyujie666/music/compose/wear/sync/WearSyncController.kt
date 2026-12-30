@@ -20,7 +20,6 @@ import cn.guoyujie666.music.compose.wear.WearPlaybackState
 import cn.guoyujie666.music.compose.wear.WearTrack
 import cn.guoyujie666.music.compose.wear.download.WearDownloadController
 import cn.guoyujie666.music.compose.wear.filepicker.WearFileRepository
-import cn.guoyujie666.music.compose.wearsync.BluetoothRfcommTransport
 import cn.guoyujie666.music.compose.wearsync.DiscoveredLanPeer
 import cn.guoyujie666.music.compose.wearsync.LanNsdDiscovery
 import cn.guoyujie666.music.compose.wearsync.LanSyncClient
@@ -35,10 +34,8 @@ import cn.guoyujie666.music.compose.wearsync.SyncBundlePayload
 import cn.guoyujie666.music.compose.wearsync.SyncMergeStrategy
 import cn.guoyujie666.music.compose.wearsync.SyncPlaylistMeta
 import cn.guoyujie666.music.compose.wearsync.UserApiSyncScript
-import cn.guoyujie666.music.compose.wearsync.WearDataLayerTransport
 import cn.guoyujie666.music.compose.wearsync.WearPeerTransport
 import cn.guoyujie666.music.compose.wearsync.WearSyncCodec
-import cn.guoyujie666.music.compose.wearsync.WearTransportKind
 import cn.guoyujie666.music.compose.wearsync.verifyWearPeer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -64,8 +61,6 @@ internal data class PendingWearVolume(val id: Long, val percent: Int)
 
 internal data class WearSyncUiState(
     val target: PlaybackTarget = PlaybackTarget.Watch,
-    val preferredChannel: WearTransportKind = WearTransportKind.Auto,
-    val activeChannel: WearTransportKind? = null,
     val connectedDeviceName: String? = null,
     val lanHost: String = "",
     val lanPort: Int = WearSyncCodec.DEFAULT_LAN_PORT,
@@ -180,10 +175,7 @@ internal class WearSyncController @Inject constructor(
     private val scriptsPrefs = context.getSharedPreferences("lx_user_api_scripts", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Lazily initialize sync transports so Hilt injection during cold start does not
-    // eagerly construct Wearable DataLayer, Bluetooth RFCOMM, or NSD system services.
-    private val dataLayerTransport by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { WearDataLayerTransport(context) }
-    private val bluetoothTransport by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { BluetoothRfcommTransport() }
+    // Keep discovery lazy so cold start does not eagerly construct NSD system services.
     private val nsdDiscoveryLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { LanNsdDiscovery(context) }
     private val nsdDiscovery: LanNsdDiscovery get() = nsdDiscoveryLazy.value
     private var nsdPeersJob: Job? = null
@@ -202,11 +194,15 @@ internal class WearSyncController @Inject constructor(
     )
 
     private fun WearSyncUiState.samePeer(other: WearSyncUiState) =
-        preferredChannel == other.preferredChannel && lanHost == other.lanHost &&
+        lanHost == other.lanHost &&
             lanPort == other.lanPort && pairingCode == other.pairingCode
 
+    private fun WearSyncUiState.sameConnection(other: WearSyncUiState) =
+        isConnected && other.isConnected && samePeer(other) &&
+            connectedDeviceName == other.connectedDeviceName && remoteVolumeEpoch == other.remoteVolumeEpoch
+
     private fun WearSyncUiState.disconnected() = copy(
-        activeChannel = null, connectedDeviceName = null, statusMessage = null,
+        connectedDeviceName = null, statusMessage = null,
         remotePlayback = RemotePlaybackState(), remoteSampleTimeMs = null, phoneOfflineCatalog = emptyList(),
         remoteVolumeEpoch = remoteVolumeEpoch + 1, pendingRemoteVolume = null,
     )
@@ -223,15 +219,10 @@ internal class WearSyncController @Inject constructor(
                 val peer = _uiState.value
                 val request = peer.pendingRemoteVolume ?: continue
                 if (!peer.isConnected || peer.target != PlaybackTarget.Phone) continue
-                val transport = when (peer.activeChannel) {
-                    WearTransportKind.DataLayer -> dataLayerTransport
-                    WearTransportKind.Lan -> peer.lanClient()
-                    else -> null
-                }
+                val transport = peer.lanClient()
                 val current = _uiState.value
-                if (transport == null || current.remoteVolumeEpoch != peer.remoteVolumeEpoch ||
+                if (current.remoteVolumeEpoch != peer.remoteVolumeEpoch ||
                     current.pendingRemoteVolume != request || !current.samePeer(peer) ||
-                    current.activeChannel != peer.activeChannel ||
                     current.connectedDeviceName != peer.connectedDeviceName) continue
                 val remote = transport.sendCommand(
                     RemoteControlCommand(RemoteControlCommand.ACTION_SET_VOLUME, intArg = request.percent),
@@ -239,7 +230,7 @@ internal class WearSyncController @Inject constructor(
                 _uiState.update {
                     if (it.remoteVolumeEpoch != peer.remoteVolumeEpoch ||
                         it.pendingRemoteVolume != request || !it.samePeer(peer) ||
-                        it.activeChannel != peer.activeChannel || it.connectedDeviceName != peer.connectedDeviceName) it
+                        it.connectedDeviceName != peer.connectedDeviceName) it
                     else it.copy(pendingRemoteVolume = null).let { state ->
                         if (remote == null) state else state.withRemotePlayback(remote, SystemClock.elapsedRealtime())
                     }
@@ -250,18 +241,15 @@ internal class WearSyncController @Inject constructor(
     }
 
     private fun loadInitialState(): WearSyncUiState {
+        if (prefs.contains(KEY_RETIRED_CHANNEL)) prefs.edit().remove(KEY_RETIRED_CHANNEL).apply()
         val target = runCatching {
             PlaybackTarget.valueOf(prefs.getString(KEY_TARGET, PlaybackTarget.Watch.name)!!)
         }.getOrDefault(PlaybackTarget.Watch)
-        val channel = runCatching {
-            WearTransportKind.valueOf(prefs.getString(KEY_CHANNEL, WearTransportKind.Auto.name)!!)
-        }.getOrDefault(WearTransportKind.Auto)
         val strategy = runCatching {
             SyncMergeStrategy.valueOf(prefs.getString(KEY_STRATEGY, SyncMergeStrategy.Merge.name)!!)
         }.getOrDefault(SyncMergeStrategy.Merge)
         return WearSyncUiState(
             target = target,
-            preferredChannel = channel,
             syncStrategy = strategy,
             lanHost = prefs.getString(KEY_LAN_HOST, "").orEmpty(),
             lanPort = prefs.getInt(KEY_LAN_PORT, WearSyncCodec.DEFAULT_LAN_PORT),
@@ -281,18 +269,6 @@ internal class WearSyncController @Inject constructor(
         } else {
             stopRemotePolling()
         }
-    }
-
-    fun setPreferredChannel(channel: WearTransportKind) {
-        if (channel == _uiState.value.preferredChannel) return
-        prefs.edit().putString(KEY_CHANNEL, channel.name).apply()
-        _uiState.update { it.disconnected().copy(preferredChannel = channel) }
-    }
-
-    fun cycleChannel() {
-        val order = listOf(WearTransportKind.Auto, WearTransportKind.DataLayer, WearTransportKind.Lan)
-        val next = order[(order.indexOf(_uiState.value.preferredChannel) + 1) % order.size]
-        setPreferredChannel(next)
     }
 
     fun setSyncStrategy(strategy: SyncMergeStrategy) {
@@ -348,7 +324,6 @@ internal class WearSyncController @Inject constructor(
 
     fun connectLanAndVerify() {
         stopLanScan()
-        setPreferredChannel(WearTransportKind.Lan)
         connectAndVerify()
     }
 
@@ -393,8 +368,9 @@ internal class WearSyncController @Inject constructor(
                     current.remoteVolumeEpoch != expectedSeek.remoteVolumeEpoch ||
                     !current.samePeer(expectedSeek)) return@launch
             }
+            val peer = _uiState.value
             transport.sendCommand(command).onSuccess { remote ->
-                _uiState.update { if (it.activeChannel == transport.kind) it.withRemotePlayback(remote, SystemClock.elapsedRealtime()) else it }
+                _uiState.update { if (it.sameConnection(peer)) it.withRemotePlayback(remote, SystemClock.elapsedRealtime()) else it }
             }
         }
     }
@@ -566,11 +542,11 @@ internal class WearSyncController @Inject constructor(
         val transport = resolveTransport() ?: return
         val peer = _uiState.value
         transport.fetchRemoteState().onSuccess { remote ->
-            _uiState.update { if (it.samePeer(peer) && it.activeChannel == transport.kind) it.withRemotePlayback(remote, SystemClock.elapsedRealtime()) else it }
+            _uiState.update { if (it.sameConnection(peer)) it.withRemotePlayback(remote, SystemClock.elapsedRealtime()) else it }
         }.onFailure {
             Log.d(TAG, "Remote state poll failed: ${it.javaClass.simpleName}")
             _uiState.update { state ->
-                if (state.samePeer(peer) && state.activeChannel == transport.kind) {
+                if (state.sameConnection(peer)) {
                     state.disconnected().copy(statusMessage = "手机连接已中断")
                 } else state
             }
@@ -579,16 +555,8 @@ internal class WearSyncController @Inject constructor(
 
     private suspend fun resolveTransport(verify: Boolean = false): WearPeerTransport? = handshake.withLock {
         val peer = _uiState.value
-        if (!verify && peer.isConnected) {
-            when (peer.activeChannel) {
-                WearTransportKind.DataLayer -> return@withLock dataLayerTransport
-                WearTransportKind.Lan -> return@withLock peer.lanClient()
-                else -> Unit
-            }
-        }
-        val result = verifyWearPeer(
-            peer.preferredChannel, dataLayerTransport, peer.lanClient(), bluetoothTransport,
-        )
+        if (!verify && peer.isConnected) return@withLock peer.lanClient()
+        val result = verifyWearPeer(peer.lanClient())
         val verified = result.getOrNull()
         _uiState.update { state ->
             when {
@@ -598,10 +566,8 @@ internal class WearSyncController @Inject constructor(
                 )
                 else -> {
                     val name = verified.ping.deviceName.ifBlank { "Phone" }
-                    val newConnection = verify || state.activeChannel != verified.transport.kind ||
-                        state.connectedDeviceName != name
+                    val newConnection = verify || state.connectedDeviceName != name
                     state.copy(
-                        activeChannel = verified.transport.kind,
                         connectedDeviceName = name,
                         statusMessage = if (verify) "已连接 $name" else state.statusMessage,
                         remoteVolumeEpoch = state.remoteVolumeEpoch + if (newConnection) 1 else 0,
@@ -664,7 +630,7 @@ internal class WearSyncController @Inject constructor(
         private const val TAG = "WearSync"
         private const val PREFS_NAME = "wear_companion_sync_prefs"
         private const val KEY_TARGET = "playback_target"
-        private const val KEY_CHANNEL = "preferred_channel"
+        private const val KEY_RETIRED_CHANNEL = "preferred_channel"
         private const val KEY_STRATEGY = "sync_strategy"
         private const val KEY_LAN_HOST = "lan_host"
         private const val KEY_LAN_PORT = "lan_port"

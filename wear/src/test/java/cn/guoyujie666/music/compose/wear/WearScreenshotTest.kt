@@ -1152,8 +1152,6 @@ class WearScreenshotTest {
         cn.guoyujie666.music.compose.wear.sync.WearSyncHomeScreen(
             uiState = cn.guoyujie666.music.compose.wear.sync.WearSyncUiState(
                 target = cn.guoyujie666.music.compose.wearsync.PlaybackTarget.Phone,
-                preferredChannel = cn.guoyujie666.music.compose.wearsync.WearTransportKind.Auto,
-                activeChannel = cn.guoyujie666.music.compose.wearsync.WearTransportKind.Lan,
                 connectedDeviceName = "Pixel 9 Pro",
                 lanHost = "192.168.1.24",
                 lanPort = 23339,
@@ -1162,7 +1160,6 @@ class WearScreenshotTest {
                 statusMessage = "歌单与音源已同步",
             ),
             onSelectTarget = {},
-            onCycleChannel = {},
             onToggleStrategy = {},
             onOpenLanPairing = {},
             onPullSync = {},

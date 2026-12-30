@@ -34,7 +34,7 @@ import javax.inject.Singleton
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     name = "lx_settings",
-    produceMigrations = { listOf(AppearancePreferenceMigration) },
+    produceMigrations = { listOf(AppearancePreferenceMigration, SyncHistoryPreferenceMigration) },
 )
 
 /**
@@ -159,9 +159,6 @@ class SettingsManager @Inject constructor(
 
         // Sync
         private val KEY_SYNC_ENABLE = booleanPreferencesKey("sync.enable")
-        private val KEY_SYNC_IP = stringPreferencesKey("sync.ipAddress")
-        private val KEY_SYNC_PORT = stringPreferencesKey("sync.port")
-        private val KEY_SYNC_HISTORY = stringPreferencesKey("sync.history")
     }
 
     /**
@@ -304,9 +301,9 @@ class SettingsManager @Inject constructor(
 
             downloadFileName = prefs[KEY_DOWNLOAD_FILE_NAME] ?: "歌名 - 歌手",
             syncEnable = prefs[KEY_SYNC_ENABLE] ?: false,
-            syncIpAddress = prefs[KEY_SYNC_IP] ?: "",
-            syncPort = prefs[KEY_SYNC_PORT] ?: "8088",
-            syncHistory = syncHistoryEntries(prefs[KEY_SYNC_HISTORY].orEmpty()).joinToString(";")
+            syncIpAddress = prefs[SYNC_IP_KEY] ?: "",
+            syncPort = prefs[SYNC_PORT_KEY] ?: "8088",
+            syncHistory = syncHistoryEntries(prefs[SYNC_HISTORY_KEY].orEmpty()).joinToString(";")
         )
 
     /** Get current settings as a one-shot snapshot */
@@ -470,9 +467,9 @@ class SettingsManager @Inject constructor(
 
         prefs[KEY_DOWNLOAD_FILE_NAME] = update.downloadFileName
         prefs[KEY_SYNC_ENABLE] = update.syncEnable
-        prefs[KEY_SYNC_IP] = update.syncIpAddress
-        prefs[KEY_SYNC_PORT] = update.syncPort
-        prefs[KEY_SYNC_HISTORY] = syncHistoryEntries(update.syncHistory).joinToString(";")
+        prefs[SYNC_IP_KEY] = update.syncIpAddress
+        prefs[SYNC_PORT_KEY] = update.syncPort
+        prefs[SYNC_HISTORY_KEY] = syncHistoryEntries(update.syncHistory).joinToString(";")
     }
 
     /** Apply desktop lyric edits to the latest preferences without overwriting other settings. */

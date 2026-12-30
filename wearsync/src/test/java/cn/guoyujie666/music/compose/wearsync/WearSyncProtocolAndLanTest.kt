@@ -12,7 +12,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -166,7 +165,7 @@ class WearSyncProtocolAndLanTest {
             // Wrong pairing code must be rejected with HTTP 401
             val badClient = LanSyncClient({ "127.0.0.1" }, { boundPort }, { "000000" })
             assertTrue(badClient.ping().isFailure)
-            val wrongCode = verifyWearPeer(WearTransportKind.Lan, BluetoothRfcommTransport(), badClient)
+            val wrongCode = verifyWearPeer(badClient)
             assertTrue(wrongCode.isFailure)
             assertTrue(wrongCode.exceptionOrNull()?.message.orEmpty().contains("配对码"))
 
@@ -176,6 +175,7 @@ class WearSyncProtocolAndLanTest {
             val ping = client.ping().getOrThrow()
             assertTrue(ping.ok)
             assertEquals("TestPhone", ping.deviceName)
+            assertEquals(client, verifyWearPeer(client).getOrThrow().transport)
 
             val toggled = client.sendCommand(RemoteControlCommand(RemoteControlCommand.ACTION_TOGGLE_PLAY)).getOrThrow()
             assertTrue(toggled.isPlaying)
@@ -235,53 +235,33 @@ class WearSyncProtocolAndLanTest {
     }
 
     @Test
-    fun selectActiveTransportFallsBackToLanWhenDataLayerUnavailable(): Unit = runBlocking {
-        val unavailableDl = BluetoothRfcommTransport() // isAvailable == false
-        val fakeLan = LanSyncClient({ "192.168.1.20" }, { 18426 }, { "123456" })
-        val autoSelected = selectActiveTransport(WearTransportKind.Auto, unavailableDl, fakeLan)
-        assertEquals(WearTransportKind.Lan, autoSelected?.kind)
-
-        val forcedDl = selectActiveTransport(WearTransportKind.DataLayer, unavailableDl, fakeLan)
-        assertNull(forcedDl)
-    }
-
-    @Test
-    fun autoUsesActualHandshakeAndForcedChannelsNeverFallBack(): Unit = runBlocking {
-        val attempted = mutableListOf<WearTransportKind>()
-        fun peer(channel: WearTransportKind, response: Result<PingResponse>) =
-            object : WearPeerTransport by BluetoothRfcommTransport() {
-                override val kind = channel
-                override suspend fun isAvailable() = true
+    fun lanHandshakeValidatesEndpointAndNeverRetriesAnotherChannel(): Unit = runBlocking {
+        val client = LanSyncClient({ "192.168.1.20" }, { 18426 }, { "123456" })
+        var attempts = 0
+        fun peer(available: Boolean, response: Result<PingResponse>) =
+            object : WearPeerTransport by client {
+                override suspend fun isAvailable() = available
                 override suspend fun ping(): Result<PingResponse> {
-                    attempted += channel
+                    attempts++
                     return response
                 }
             }
-        val dl = WearTransportKind.DataLayer
-        val lan = WearTransportKind.Lan
         val valid = Result.success(PingResponse(true, "Phone"))
-        val phone = peer(lan, valid)
+        assertTrue(verifyWearPeer(peer(false, valid)).isFailure)
+        assertEquals(0, attempts)
         for (response in listOf(
-            Result.failure(IllegalStateException("No RPC listener")),
+            Result.failure(IllegalStateException("pairing rejected")),
             Result.success(PingResponse(false)),
             Result.success(PingResponse(true, protocolVersion = PingResponse.PROTOCOL_VERSION + 1)),
         )) {
-            val stale = peer(dl, response)
-            attempted.clear()
-            val verified = verifyWearPeer(WearTransportKind.Auto, stale, phone).getOrThrow()
-            assertEquals(phone, verified.transport)
-            assertEquals(listOf(dl, lan), attempted)
-            attempted.clear()
-            assertTrue(verifyWearPeer(dl, stale, phone).isFailure)
-            assertEquals(listOf(dl), attempted)
+            attempts = 0
+            assertTrue(verifyWearPeer(peer(true, response)).isFailure)
+            assertEquals(1, attempts)
         }
-        attempted.clear()
-        val ready = peer(dl, valid)
-        assertEquals(ready, verifyWearPeer(WearTransportKind.Auto, ready, phone).getOrThrow().transport)
-        assertEquals(listOf(dl), attempted)
-        attempted.clear()
-        assertEquals(phone, verifyWearPeer(lan, ready, phone).getOrThrow().transport)
-        assertEquals(listOf(lan), attempted)
+        attempts = 0
+        val ready = peer(true, valid)
+        assertEquals(ready, verifyWearPeer(ready).getOrThrow().transport)
+        assertEquals(1, attempts)
     }
 
     @Test

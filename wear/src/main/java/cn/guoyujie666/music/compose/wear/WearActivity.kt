@@ -341,7 +341,6 @@ class WearActivity : ComponentActivity() {
                         if (target == PlaybackTarget.Phone) coverFlowPlayback.cancel()
                         syncController.setTarget(target)
                     },
-                    onCycleChannel = syncController::cycleChannel,
                     onToggleStrategy = syncController::toggleSyncStrategy,
                     onStartLanScan = syncController::startLanScan,
                     onSelectPeer = syncController::selectDiscoveredPeer,

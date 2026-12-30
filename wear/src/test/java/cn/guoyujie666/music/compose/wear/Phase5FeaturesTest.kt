@@ -24,7 +24,6 @@ import cn.guoyujie666.music.compose.wearsync.RemotePlaybackState
 import cn.guoyujie666.music.compose.wearsync.RemoteTrackSnapshot
 import cn.guoyujie666.music.compose.wearsync.SyncMergeStrategy
 import cn.guoyujie666.music.compose.wearsync.WearSyncCodec
-import cn.guoyujie666.music.compose.wearsync.WearTransportKind
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import org.junit.Assert.assertEquals
@@ -93,34 +92,33 @@ class Phase5FeaturesTest {
     }
 
     @Test
-    fun syncControllerPersistsTargetChannelStrategyAndLanEndpoint() {
+    fun syncControllerPersistsTargetStrategyAndLanEndpointWhenLegacyChannelRemoved() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        context.getSharedPreferences("wear_companion_sync_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        val prefs = context.getSharedPreferences("wear_companion_sync_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
 
         val httpClient = HttpClient(OkHttp)
         try {
             val controller = createSyncController(context, httpClient)
             assertEquals(PlaybackTarget.Watch, controller.uiState.value.target)
-            assertEquals(WearTransportKind.Auto, controller.uiState.value.preferredChannel)
             assertEquals(SyncMergeStrategy.Merge, controller.uiState.value.syncStrategy)
 
             controller.setTarget(PlaybackTarget.Phone)
-            controller.cycleChannel() // Auto -> DataLayer
-            assertEquals(WearTransportKind.DataLayer, controller.uiState.value.preferredChannel)
-            controller.cycleChannel() // DataLayer -> Lan
-            assertEquals(WearTransportKind.Lan, controller.uiState.value.preferredChannel)
             controller.toggleSyncStrategy() // Merge -> Overwrite
             controller.updateLanEndpoint("192.168.50.10", 24444)
             controller.updatePairingCode("12ab34cd5678") // keeps 6 digits: 123456
             controller.stopRemotePolling()
 
-            val reloaded = createSyncController(context, httpClient)
-            assertEquals(PlaybackTarget.Phone, reloaded.uiState.value.target)
-            assertEquals(WearTransportKind.Lan, reloaded.uiState.value.preferredChannel)
-            assertEquals(SyncMergeStrategy.Overwrite, reloaded.uiState.value.syncStrategy)
-            assertEquals("192.168.50.10", reloaded.uiState.value.lanHost)
-            assertEquals(24444, reloaded.uiState.value.lanPort)
-            assertEquals("123456", reloaded.uiState.value.pairingCode)
+            for (legacyChannel in listOf("Auto", "DataLayer", "BluetoothRfcomm", "Lan")) {
+                prefs.edit().putString("preferred_channel", legacyChannel).commit()
+                val reloaded = createSyncController(context, httpClient)
+                assertFalse(prefs.contains("preferred_channel"))
+                assertEquals(PlaybackTarget.Phone, reloaded.uiState.value.target)
+                assertEquals(SyncMergeStrategy.Overwrite, reloaded.uiState.value.syncStrategy)
+                assertEquals("192.168.50.10", reloaded.uiState.value.lanHost)
+                assertEquals(24444, reloaded.uiState.value.lanPort)
+                assertEquals("123456", reloaded.uiState.value.pairingCode)
+            }
         } finally {
             httpClient.close()
         }
