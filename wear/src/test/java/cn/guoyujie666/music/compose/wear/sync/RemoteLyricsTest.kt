@@ -41,6 +41,17 @@ class RemoteLyricsTest {
         assertEquals(false, WearSyncCodec.decode<PingResponse>("""{"ok":true,"protocolVersion":1}""").sodaAliasRouting)
     }
 
+    @Test fun builtInSodaSnapshotRetainsItsPlaybackNamespace() {
+        val raw = "9223372036854775801"
+        val song = MusicInfo("sd_$raw", "Synthetic", "", "sd",
+            meta = MusicInfoMetaOnline(raw, "", extra = mapOf("_lx_soda_native" to "1")))
+        val snapshot = RemoteTrackSnapshot(song.id, song.name, source = song.source, lyricId = raw,
+            sodaOrigin = song.sodaSyncOrigin())
+        val restored = WearSyncCodec.decode<RemoteTrackSnapshot>(WearSyncCodec.encode(snapshot)).lyricSong()
+        assertEquals(song.id, restored?.id)
+        assertEquals(mapOf("_lx_soda_native" to "1"), restored?.sodaSyncOrigin())
+    }
+
     @Test fun delayedPollCannotUndoBackwardSeekOrRestartItsClock() {
         val poll = RemotePlaybackState(positionMs = 30_000, isPlaying = true, updatedAtMs = 100)
         val seek = poll.copy(positionMs = 2_000, playbackSpeed = 1.5f, updatedAtMs = 200)

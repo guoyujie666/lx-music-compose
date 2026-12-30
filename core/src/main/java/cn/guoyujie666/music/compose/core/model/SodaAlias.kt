@@ -105,6 +105,6 @@ fun MusicInfo.hasUsableSodaIdentity(): Boolean {
             (source == KnownSources.SD && !hasSodaOriginMarkers() && !isScopedSodaTrackId(id) && !id.startsWith("qs_")))
 }
 
-/** Only the explicit non-secret origin metadata is needed for phone/watch snapshots. */
+/** Preserve script provenance and the built-in catalog marker across phone/watch snapshots. */
 fun MusicInfo.sodaSyncOrigin(): Map<String, String> =
-    sodaTrackOrigin()?.asExtra().orEmpty()
+    sodaTrackOrigin()?.asExtra() ?: if (isNativeSodaTrack()) mapOf(NATIVE_SODA_TRACK to "1") else emptyMap()
