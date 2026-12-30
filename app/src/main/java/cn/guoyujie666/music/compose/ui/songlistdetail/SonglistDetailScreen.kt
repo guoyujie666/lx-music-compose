@@ -124,9 +124,10 @@ fun SonglistDetailScreen(
                 Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
                 contentAlignment = Alignment.TopCenter,
             ) {
+                val visibleState = state
                 key(listId, source) {
                     SongListDetailContent(
-                        state = state,
+                        state = visibleState,
                         current = current?.musicInfo,
                         showAlbum = settings.listIsShowAlbumName,
                         showDuration = settings.listIsShowInterval,
@@ -145,7 +146,9 @@ fun SonglistDetailScreen(
                                 library.setSongs(list.id, state.songs.distinctBy(MusicInfo::id))
                             }
                         },
-                        onPlay = { index -> player.playInList(playbackId, state.songs, index) },
+                        onPlay = { index ->
+                            player.playOnlineListSong(playbackId, visibleState.songs, index, settings.listIsClickPlayList)
+                        },
                         onPlayLater = { player.addToTempPlayList(it) },
                         onAdd = { pendingSong = it },
                         onRefresh = viewModel::refresh,

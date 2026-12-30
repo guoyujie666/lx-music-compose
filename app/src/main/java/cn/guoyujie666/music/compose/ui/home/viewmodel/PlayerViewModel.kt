@@ -119,6 +119,8 @@ class PlayerViewModel @Inject constructor(
         playerController.playListById(listId, musicId)
 
     fun playSong(song: MusicInfo) = playerController.playFromDefault(song)
+    fun playOnlineListSong(listId: String, songs: List<MusicInfo>, index: Int, switchToCurrentList: Boolean) =
+        playOnlineListSelection(listId, songs, index, switchToCurrentList, ::playInList, ::playSong)
     fun playInList(listId: String, list: List<MusicInfo>, index: Int) = playerController.playInList(listId, list, index)
     fun getDefaultList(): List<MusicInfo> = playerController.getDefaultList()
     fun onListSongsRemoved(listId: String, ids: Set<String>) = playerController.onListSongsRemoved(listId, ids)

@@ -187,7 +187,7 @@ fun HomeScreen(navigator: Navigator, onDockMeasured: (widthPx: Int, bottomAboveS
                                     isActivePage = searchPageActive,
                                 )
                                 1 -> SongListTab(onSongListClick = openList)
-                                2 -> LeaderboardTab(onPlay = playSong)
+                                2 -> LeaderboardTab()
                                 3 -> MyListTab(isActivePage = pager.settledPage == 3)
                                 4 -> SettingsTab(navigator)
                             }

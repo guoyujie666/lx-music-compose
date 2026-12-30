@@ -70,7 +70,6 @@ import kotlinx.coroutines.flow.first
 
 @Composable
 fun LeaderboardTab(
-    onPlay: (MusicInfo) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: LeaderboardViewModel = hiltViewModel(),
 ) {
@@ -101,14 +100,23 @@ fun LeaderboardTab(
             scrollBehavior = topBarScroll,
         )
         Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
-            key(state.selectedSource, state.selectedBoard?.id) {
+            // Bind the click index to the same immutable snapshot that rendered the row.
+            val visibleState = state
+            key(visibleState.selectedSource, visibleState.selectedBoard?.id) {
                 LeaderboardSongs(
-                    state = state,
+                    state = visibleState,
                     onChooseBoard = { choosingBoard = true },
                     current = currentTrack?.musicInfo,
                     showAlbum = settings.listIsShowAlbumName,
                     showDuration = settings.listIsShowInterval,
-                    onPlay = onPlay,
+                    onPlay = { index ->
+                        visibleState.selectedBoard?.let { board ->
+                            player.playOnlineListSong(
+                                "leaderboard:${visibleState.selectedSource}:${board.id}",
+                                visibleState.songs, index, settings.listIsClickPlayList,
+                            )
+                        }
+                    },
                     onPlayLater = { player.addToTempPlayList(it) },
                     onAdd = { pendingSong = it },
                     onRefresh = viewModel::refresh,
@@ -169,7 +177,7 @@ private fun LeaderboardSongs(
     current: MusicInfo?,
     showAlbum: Boolean,
     showDuration: Boolean,
-    onPlay: (MusicInfo) -> Unit,
+    onPlay: (Int) -> Unit,
     onPlayLater: (MusicInfo) -> Unit,
     onAdd: (MusicInfo) -> Unit,
     onRefresh: () -> Unit,
@@ -223,7 +231,7 @@ private fun LeaderboardSongs(
                         current = current?.source == song.source && current.id == song.id,
                         showAlbum = showAlbum,
                         showDuration = showDuration,
-                        onPlay = { onPlay(song) },
+                        onPlay = { onPlay(index) },
                         onPlayLater = { onPlayLater(song) },
                         onAdd = { onAdd(song) },
                     )
