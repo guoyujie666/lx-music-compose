@@ -4,9 +4,13 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import cn.guoyujie666.music.compose.ui.theme.AppAlertDialog as AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -16,8 +20,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import cn.guoyujie666.music.compose.core.model.BackGestureSettings
+import cn.guoyujie666.music.compose.core.model.UserApiUpdateAlert
 import cn.guoyujie666.music.compose.ui.common.LocalPlayerCover
 import cn.guoyujie666.music.compose.ui.common.rememberPlayerCover
 import cn.guoyujie666.music.compose.ui.navigation.AppNavigation
@@ -80,24 +87,55 @@ fun LxMusicApp(viewModel: MainViewModel, onDarkThemeChanged: (Boolean) -> Unit) 
             update?.let { PhoneUpdateResult(it, onDismiss = viewModel.updates::dismiss) }
         }
         alert?.let { a ->
-            AlertDialog(
-                onDismissRequest = { viewModel.dismissUpdateAlert() },
-                title = { Text(if (a.isError) "音源初始化失败 - ${a.name}" else "音源更新 - ${a.name}") },
-                text = { Text(text = a.log, style = MaterialTheme.typography.bodyMedium) },
-                confirmButton = {
-                    if (a.updateUrl != null) {
-                        TextButton(onClick = {
-                            try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(a.updateUrl))) } catch (_: Exception) {}
-                            viewModel.dismissUpdateAlert()
-                        }) { Text("更新") }
+            UserApiUpdateDialog(
+                alert = a,
+                onTryOriginalLink = { viewModel.tryOriginalLinkUpdate(a) },
+                onOpenUpdateLink = {
+                    a.updateUrl?.let { url ->
+                        try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {}
+                        viewModel.dismissUpdateAlert()
                     }
                 },
-                dismissButton = {
-                    TextButton(onClick = { viewModel.dismissUpdateAlert() }) { Text("关闭") }
-                }
+                onDismiss = viewModel::dismissUpdateAlert,
             )
         }
     }
+}
+
+@Composable
+internal fun UserApiUpdateDialog(
+    alert: UserApiUpdateAlert,
+    onTryOriginalLink: () -> Unit,
+    onOpenUpdateLink: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { if (!alert.isUpdating) onDismiss() },
+        title = { Text(if (alert.isError) "音源初始化失败 - ${alert.name}" else "音源更新 - ${alert.name}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(alert.log, style = MaterialTheme.typography.bodyMedium)
+                if (alert.isUpdating) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("正在原链接更新…", style = MaterialTheme.typography.bodySmall)
+                }
+                alert.updateAttemptMessage?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            }
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                if (!alert.isError && alert.canUpdateFromOriginalUrl) {
+                    TextButton(onClick = onTryOriginalLink, enabled = !alert.isUpdating) { Text("尝试原链接更新") }
+                }
+                if (alert.updateUrl != null) {
+                    TextButton(onClick = onOpenUpdateLink, enabled = !alert.isUpdating) { Text("更新") }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !alert.isUpdating) { Text("关闭") }
+        },
+    )
 }
 
 @Composable

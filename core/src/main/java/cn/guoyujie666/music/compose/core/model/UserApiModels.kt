@@ -64,5 +64,9 @@ data class UserApiUpdateAlert(
     val name: String,
     val log: String,
     val updateUrl: String?,
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val apiId: String? = null,
+    val canUpdateFromOriginalUrl: Boolean = false,
+    val isUpdating: Boolean = false,
+    val updateAttemptMessage: String? = null,
 )

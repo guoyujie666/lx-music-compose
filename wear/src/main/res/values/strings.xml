@@ -231,6 +231,9 @@
     <string name="user_api_status_failed">Init failed: %1$s</string>
     <string name="user_api_delete_confirm">Delete custom source "%1$s"?</string>
     <string name="user_api_update_title">Source notice: %1$s</string>
+    <string name="user_api_importing">Importing source…</string>
+    <string name="user_api_update_original">Try original link update</string>
+    <string name="user_api_updating_original">Updating from original link…</string>
     <string name="user_api_imported">Imported: %1$s</string>
     <string name="user_api_import_failed">Import failed</string>
     <string name="user_api_release_memory">Release JS engine</string>

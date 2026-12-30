@@ -4,6 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.AlertDialogContent
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import cn.guoyujie666.music.compose.wear.R
@@ -40,11 +44,14 @@ internal fun WearTextInputDialog(
     allowBlank: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
+    busy: Boolean = false,
+    feedback: String? = null,
+    validInput: (String) -> Boolean = { true },
 ) {
-    WearDialog(visible = visible, onDismissRequest = onDismiss) {
+    WearDialog(visible = visible, onDismissRequest = { if (!busy) onDismiss() }) {
         val fieldState = remember(initialText) { TextFieldState(initialText) }
         val currentText = fieldState.text.toString()
-        val canConfirm = allowBlank || currentText.trim().isNotEmpty()
+        val canConfirm = !busy && (allowBlank || currentText.trim().isNotEmpty()) && validInput(currentText.trim())
 
         AlertDialogContent(
             title = {
@@ -56,7 +63,7 @@ internal fun WearTextInputDialog(
                 )
             },
             confirmButton = {
-                AlertDialogDefaults.ConfirmButton(
+                if (!busy) AlertDialogDefaults.ConfirmButton(
                     onClick = {
                         if (canConfirm) {
                             onConfirm(currentText.trim())
@@ -67,7 +74,7 @@ internal fun WearTextInputDialog(
                 }
             },
             dismissButton = {
-                AlertDialogDefaults.DismissButton(onClick = onDismiss) {
+                if (!busy) AlertDialogDefaults.DismissButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_cancel))
                 }
             },
@@ -93,6 +100,7 @@ internal fun WearTextInputDialog(
                     }
                     BasicTextField(
                         state = fieldState,
+                        enabled = !busy,
                         lineLimits = TextFieldLineLimits.SingleLine,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             color = MaterialTheme.colorScheme.onSurface,
@@ -104,6 +112,21 @@ internal fun WearTextInputDialog(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+            }
+            if (busy || feedback != null) {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (busy) {
+                            CircularProgressIndicator(Modifier.size(24.dp))
+                            Text(stringResource(R.string.user_api_importing), textAlign = TextAlign.Center)
+                        }
+                        feedback?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
+                    }
                 }
             }
         }

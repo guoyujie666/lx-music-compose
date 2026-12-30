@@ -228,6 +228,9 @@
     <string name="user_api_status_failed">初始化失败：%1$s</string>
     <string name="user_api_delete_confirm">确定删除自定义音源「%1$s」？</string>
     <string name="user_api_update_title">音源提示：%1$s</string>
+    <string name="user_api_importing">正在导入音源…</string>
+    <string name="user_api_update_original">尝试原链接更新</string>
+    <string name="user_api_updating_original">正在原链接更新…</string>
     <string name="user_api_imported">已导入：%1$s</string>
     <string name="user_api_import_failed">导入失败</string>
     <string name="user_api_release_memory">释放 JS 引擎内存</string>

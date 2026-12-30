@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +50,9 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.rememberRevealState
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.UserApiInfo
+import cn.guoyujie666.music.compose.core.model.UserApiUpdateAlert
+import cn.guoyujie666.music.compose.core.userapi.UserApiUrlImportState
+import cn.guoyujie666.music.compose.core.userapi.isValidUserApiImportUrl
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
 import cn.guoyujie666.music.compose.wear.WearSwipeToReveal
 import cn.guoyujie666.music.compose.wear.WearDialog
@@ -71,12 +75,20 @@ internal fun WearUserApiScreen(
     onDeleteSource: (String) -> Unit,
     onReleaseEngine: () -> Unit,
     onDismissUpdateAlert: () -> Unit,
+    onTryOriginalLinkUpdate: (UserApiUpdateAlert) -> Unit = {},
+    onClearUrlImportState: () -> Unit = {},
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
     val scope = rememberCoroutineScope()
     var showUrlDialog by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<UserApiInfo?>(null) }
+    LaunchedEffect(uiState.urlImportState) {
+        if (uiState.urlImportState == UserApiUrlImportState.Success) {
+            showUrlDialog = false
+            onClearUrlImportState()
+        }
+    }
 
     ScreenScaffold(
         modifier = Modifier.testTag("wear-user-api"),
@@ -108,20 +120,22 @@ internal fun WearUserApiScreen(
                 ) {
                     FilledTonalButton(
                         onClick = onImportFromFile,
+                        enabled = !uiState.isImporting,
                         modifier = Modifier.weight(1f),
                         transformation = SurfaceTransformation(spec),
                         icon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
                         label = { Text(stringResource(R.string.user_api_import_file), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     )
                     FilledTonalIconButton(
-                        onClick = { showUrlDialog = true },
+                        onClick = { onClearUrlImportState(); showUrlDialog = true },
+                        enabled = !uiState.isImporting,
                         modifier = Modifier.size(48.dp),
                     ) {
                         Icon(Icons.Rounded.Link, contentDescription = stringResource(R.string.user_api_import_url))
                     }
                 }
             }
-            if (uiState.isImporting) {
+            if (uiState.isImporting && !showUrlDialog) {
                 item {
                     CircularProgressIndicator(modifier = Modifier.padding(vertical = 6.dp).size(24.dp))
                 }
@@ -243,11 +257,11 @@ internal fun WearUserApiScreen(
         visible = showUrlDialog,
         title = stringResource(R.string.user_api_import_url),
         placeholder = stringResource(R.string.user_api_url_hint),
-        onDismiss = { showUrlDialog = false },
-        onConfirm = { url ->
-            showUrlDialog = false
-            onImportFromUrl(url)
-        },
+        onDismiss = { showUrlDialog = false; onClearUrlImportState() },
+        onConfirm = onImportFromUrl,
+        busy = uiState.urlImportState == UserApiUrlImportState.Loading,
+        feedback = (uiState.urlImportState as? UserApiUrlImportState.Failed)?.message,
+        validInput = ::isValidUserApiImportUrl,
     )
 
     WearDialog(target = pendingDelete, onDismissRequest = { pendingDelete = null }) { target ->
@@ -262,7 +276,9 @@ internal fun WearUserApiScreen(
         )
     }
 
-    WearDialog(target = uiState.updateAlert, onDismissRequest = onDismissUpdateAlert) { alert ->
+    WearDialog(target = uiState.updateAlert, onDismissRequest = {
+        if (uiState.updateAlert?.isUpdating != true) onDismissUpdateAlert()
+    }) { alert ->
         AlertDialogContent(
             title = {
                 Text(
@@ -273,10 +289,25 @@ internal fun WearUserApiScreen(
                 )
             },
             text = {
-                Text(alert.log, textAlign = TextAlign.Center)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(alert.log, textAlign = TextAlign.Center)
+                    if (alert.isUpdating) {
+                        CircularProgressIndicator(Modifier.size(24.dp))
+                        Text(stringResource(R.string.user_api_updating_original), textAlign = TextAlign.Center)
+                    }
+                    alert.updateAttemptMessage?.let { Text(it, textAlign = TextAlign.Center) }
+                    if (!alert.isError && alert.canUpdateFromOriginalUrl) {
+                        FilledTonalButton(
+                            onClick = { onTryOriginalLinkUpdate(alert) },
+                            enabled = !alert.isUpdating,
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(stringResource(R.string.user_api_update_original)) },
+                        )
+                    }
+                }
             },
             edgeButton = {
-                WearEdgeButton(onClick = onDismissUpdateAlert) {
+                WearEdgeButton(onClick = onDismissUpdateAlert, enabled = !alert.isUpdating) {
                     Text(stringResource(R.string.action_done), maxLines = 1)
                 }
             },

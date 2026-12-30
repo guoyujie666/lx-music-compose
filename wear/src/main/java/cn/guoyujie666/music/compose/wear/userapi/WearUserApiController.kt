@@ -20,14 +20,14 @@ import cn.guoyujie666.music.compose.core.player.FastSourceRateLimitException
 import cn.guoyujie666.music.compose.core.player.isSourceRateLimited
 import cn.guoyujie666.music.compose.core.music.SourceRegistry
 import cn.guoyujie666.music.compose.core.userapi.UserApiManager
+import cn.guoyujie666.music.compose.core.userapi.UserApiUrlImportState
+import cn.guoyujie666.music.compose.core.userapi.downloadUserApiScript
 import cn.guoyujie666.music.compose.core.userapi.UserApiSourceBridge
 import cn.guoyujie666.music.compose.wear.buildOnlineMediaItem
 import cn.guoyujie666.music.compose.wear.download.downloadLyrics
 import cn.guoyujie666.music.compose.wear.library.toPlayableMediaItem
 import cn.guoyujie666.music.compose.wear.onlineCoverUrl
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -57,6 +57,7 @@ internal data class WearUserApiUiState(
     val updateAlert: UserApiUpdateAlert? = null,
     val isImporting: Boolean = false,
     val feedbackMessage: String? = null,
+    val urlImportState: UserApiUrlImportState = UserApiUrlImportState.Idle,
 )
 
 internal sealed interface WearResolveUrlResult {
@@ -137,6 +138,7 @@ internal class WearUserApiController @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeIdFlow = MutableStateFlow(userApiManager.getActiveId())
     private val importingFlow = MutableStateFlow(false)
+    private val urlImportFlow = MutableStateFlow<UserApiUrlImportState>(UserApiUrlImportState.Idle)
     private val feedbackFlow = MutableStateFlow<String?>(null)
     private var idleReleaseJob: Job? = null
 
@@ -150,8 +152,8 @@ internal class WearUserApiController @Inject constructor(
                 userApiManager.status,
                 userApiManager.updateAlert,
                 activeIdFlow,
-                importingFlow,
-            ) { apis, status, alert, activeId, importing ->
+                combine(importingFlow, urlImportFlow) { importing, urlState -> importing to urlState },
+            ) { apis, status, alert, activeId, (importing, urlState) ->
                 WearUserApiUiState(
                     apis = apis,
                     activeId = activeId,
@@ -160,6 +162,7 @@ internal class WearUserApiController @Inject constructor(
                     updateAlert = alert,
                     isImporting = importing,
                     feedbackMessage = feedbackFlow.value,
+                    urlImportState = urlState,
                 )
             }.collect { _uiState.value = it }
         }
@@ -173,6 +176,7 @@ internal class WearUserApiController @Inject constructor(
         updateAlert = userApiManager.updateAlert.value,
         isImporting = importingFlow.value,
         feedbackMessage = feedbackFlow.value,
+        urlImportState = urlImportFlow.value,
     )
 
     fun selectSource(apiId: String) {
@@ -201,12 +205,27 @@ internal class WearUserApiController @Inject constructor(
         _uiState.update { it.copy(isEngineLoaded = false) }
     }
 
+    fun tryOriginalLinkUpdate(alert: UserApiUpdateAlert) {
+        userApiManager.tryOriginalLinkUpdate(alert)
+        if (userApiManager.updateAlert.value?.isUpdating == true) {
+            idleReleaseJob?.cancel()
+            scope.launch {
+                userApiManager.updateAlert.first { it?.isUpdating != true }
+                if (activeIdFlow.value != null) scheduleIdleRelease()
+            }
+        }
+    }
+
+    fun clearUrlImportState() {
+        if (urlImportFlow.value != UserApiUrlImportState.Loading) urlImportFlow.value = UserApiUrlImportState.Idle
+    }
+
     fun dismissUpdateAlert() {
         userApiManager.dismissUpdateAlert()
     }
 
     suspend fun importFromFile(file: File): Result<UserApiInfo> = withContext(Dispatchers.IO) {
-        importingFlow.value = true
+        if (!importingFlow.compareAndSet(false, true)) return@withContext Result.failure(IllegalStateException("Import already running"))
         try {
             if (!file.exists() || !file.isFile) {
                 return@withContext Result.failure<UserApiInfo>(IllegalArgumentException("File not found"))
@@ -219,6 +238,8 @@ internal class WearUserApiController @Inject constructor(
                 return@withContext Result.failure<UserApiInfo>(IllegalArgumentException("Empty script"))
             }
             importScriptContent(script, file.name)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Result.failure(e)
         } finally {
@@ -228,29 +249,32 @@ internal class WearUserApiController @Inject constructor(
     }
 
     suspend fun importFromUrl(rawUrl: String): Result<UserApiInfo> = withContext(Dispatchers.IO) {
-        val url = rawUrl.trim()
-        if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            return@withContext Result.failure(IllegalArgumentException("Invalid URL"))
-        }
-        importingFlow.value = true
+        if (!importingFlow.compareAndSet(false, true)) return@withContext Result.failure(IllegalStateException("Import already running"))
+        urlImportFlow.value = UserApiUrlImportState.Loading
         try {
-            val script = httpClient.get(url).bodyAsText()
-            if (script.isBlank() || script.length > MAX_SCRIPT_BYTES) {
-                return@withContext Result.failure(IllegalArgumentException("Invalid script content"))
-            }
-            val fallback = Uri.parse(url).lastPathSegment ?: "URL Source"
-            importScriptContent(script, fallback)
-        } catch (e: Exception) {
-            Result.failure(e)
+            val download = downloadUserApiScript(rawUrl)
+            val fallback = Uri.parse(download.originalUrl).lastPathSegment ?: "URL Source"
+            val result = importScriptContent(download.script, fallback, download.originalUrl)
+            urlImportFlow.value = result.fold(
+                onSuccess = { UserApiUrlImportState.Success },
+                onFailure = { UserApiUrlImportState.Failed(it.message ?: "Import failed") },
+            )
+            result
+        } catch (cancelled: CancellationException) {
+            urlImportFlow.value = UserApiUrlImportState.Idle
+            throw cancelled
+        } catch (failure: Exception) {
+            urlImportFlow.value = UserApiUrlImportState.Failed(failure.message ?: "Import failed")
+            Result.failure(failure)
         } finally {
             importingFlow.value = false
             _uiState.value = snapshot()
         }
     }
 
-    private fun importScriptContent(script: String, fallbackName: String): Result<UserApiInfo> {
+    private fun importScriptContent(script: String, fallbackName: String, originalUrl: String? = null): Result<UserApiInfo> {
         val meta = parseUserApiScriptHeader(script, fallbackName)
-        val result = userApiManager.importApi(script, meta)
+        val result = userApiManager.importApi(script, meta, originalUrl)
         result.onSuccess { imported ->
             feedbackFlow.value = imported.name
             if (activeIdFlow.value == null) {

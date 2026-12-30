@@ -29,6 +29,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -85,7 +86,16 @@ class UserApiManager @Inject constructor(
     private val _updateAlert = MutableStateFlow<UserApiUpdateAlert?>(null)
     val updateAlert: StateFlow<UserApiUpdateAlert?> = _updateAlert.asStateFlow()
 
-    fun dismissUpdateAlert() { _updateAlert.value = null }
+    fun dismissUpdateAlert() {
+        _updateAlert.update { if (it?.isUpdating == true) it else null }
+    }
+
+    private val apiStoreLock = Any()
+    private val originalUpdateLock = Mutex()
+    @Volatile private var originalLinkUpdateId: String? = null
+    private fun originalImportUrl(apiId: String): String? = prefs.getString("origin_url_$apiId", null)
+    fun hasOriginalImportUrl(apiId: String): Boolean =
+        _apiList.value.any { it.id == apiId } && originalImportUrl(apiId)?.let(::isValidUserApiImportUrl) == true
 
     // Persistence
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -189,27 +199,133 @@ class UserApiManager @Inject constructor(
      */
     fun importApi(
         script: String,
-        metadata: UserApiInfo
-    ): Result<UserApiInfo> {
-        if (metadata.name.isBlank()) return Result.failure(IllegalArgumentException("Name required"))
-        if (metadata.id.isBlank()) return Result.failure(IllegalArgumentException("ID required"))
-
+        metadata: UserApiInfo,
+        originalUrl: String? = null,
+    ): Result<UserApiInfo> = synchronized(apiStoreLock) {
+        if (metadata.name.isBlank()) return@synchronized Result.failure(IllegalArgumentException("Name required"))
+        if (metadata.id.isBlank()) return@synchronized Result.failure(IllegalArgumentException("ID required"))
         if (_apiList.value.any { it.id == metadata.id }) {
-            return Result.failure(IllegalStateException("API with this ID already exists"))
+            return@synchronized Result.failure(IllegalStateException("API with this ID already exists"))
         }
-
+        val origin = originalUrl?.let(::validatedUserApiImportUrl)
+        if (originalUrl != null && origin == null) {
+            return@synchronized Result.failure(IllegalArgumentException("Invalid source URL"))
+        }
         val apiInfo = metadata.copy()
+        // Local provenance only: never serialize potentially private import URLs into sync or backup metadata.
+        if (origin != null) prefs.edit().putString("origin_url_${apiInfo.id}", origin).apply()
+        scriptsStore.edit().putString(apiInfo.id, script).apply()
         _apiList.update { it + apiInfo }
         saveApiList()
-        scriptsStore.edit().putString(apiInfo.id, script).apply()
+        Result.success(apiInfo)
+    }
 
-        return Result.success(apiInfo)
+    /**
+     * Attempt the original user-imported URL only on an explicit update-dialog action.
+     * Keep the stored script and metadata unchanged until the candidate initializes.
+     */
+    fun tryOriginalLinkUpdate(alert: UserApiUpdateAlert) {
+        val id = alert.apiId ?: return
+        if (alert.isError || alert.isUpdating || !alert.canUpdateFromOriginalUrl || !hasOriginalImportUrl(id)) return
+        if (!originalUpdateLock.tryLock()) return
+        val busy = alert.copy(isUpdating = true, updateAttemptMessage = null)
+        if (!_updateAlert.compareAndSet(alert, busy)) {
+            originalUpdateLock.unlock()
+            return
+        }
+        scope.launch {
+            originalLinkUpdateId = id
+            var oldInfo: UserApiInfo? = null
+            var trial: QuickJsEngine? = null
+            var trialStarted = false
+            var committed = false
+            var message = "更新失败，已保留原音源"
+            try {
+                val original = synchronized(apiStoreLock) {
+                    val info = _apiList.value.firstOrNull { it.id == id }
+                    val script = scriptsStore.getString(id, null)
+                    val url = originalImportUrl(id)
+                    if (info == null || script == null || url == null) null else Triple(info, script, url)
+                } ?: throw IllegalStateException("原音源已不存在")
+                oldInfo = original.first
+                if (getActiveId() != id) throw IllegalStateException("音源已切换，请重新打开更新提示")
+                val downloaded = downloadUserApiScript(original.third)
+                if (downloaded.script == original.second) {
+                    message = "原链接内容未变化，已保留当前音源"
+                    return@launch
+                }
+                // An old alert must not reactivate or overwrite a deleted or switched source.
+                if (getActiveId() != id || synchronized(apiStoreLock) {
+                        _apiList.value.none { it.id == id } || scriptsStore.getString(id, null) != original.second
+                    }) throw IllegalStateException("音源状态已变化")
+                val candidate = updatedUserApiMetadata(original.first, downloaded.script)
+                val init = CompletableDeferred<Boolean>()
+                val startedAt = android.os.SystemClock.elapsedRealtime()
+                trialStarted = true
+                trial = loadApiInternal(candidate, downloaded.script, init)
+                val initialized = withTimeoutOrNull(15_000L) { init.await() } == true
+                if (!initialized) throw IllegalStateException("新音源初始化失败或超时")
+                // Existing engines may report a late rejection during their ten-second init window.
+                val remaining = (10_000L - (android.os.SystemClock.elapsedRealtime() - startedAt)).coerceAtLeast(0)
+                if (remaining > 0) {
+                    withTimeoutOrNull(remaining) {
+                        status.first { it.apiInfo?.id == id && !it.status && it.message != null }
+                    }?.let { throw IllegalStateException("新音源初始化失败") }
+                }
+                synchronized(engineStateLock) {
+                    if (getActiveId() != id || trial == null || activeEngines[id] !== trial ||
+                        !_status.value.status || _status.value.apiInfo?.id != id) {
+                        throw IllegalStateException("音源状态已变化或初始化失败")
+                    }
+                    synchronized(apiStoreLock) {
+                        if (_apiList.value.none { it.id == id } || scriptsStore.getString(id, null) != original.second) {
+                            throw IllegalStateException("音源状态已变化")
+                        }
+                        scriptsStore.edit().putString(id, downloaded.script).apply()
+                        _apiList.update { list -> list.map { if (it.id == id) candidate else it } }
+                        saveApiList()
+                        committed = true
+                    }
+                }
+                message = "已从原链接更新音源"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Never display a private URL or a script-provided error in this summary.
+                message = "原链接更新失败，已保留原音源"
+            } finally {
+                if (trialStarted && !committed) {
+                    // Only restore the source if still selected and unchanged; do not resurrect removed sources.
+                    val restore = synchronized(apiStoreLock) { _apiList.value.firstOrNull { it.id == id } }
+                    if (restore != null && restore == oldInfo && getActiveId() == id &&
+                        synchronized(engineStateLock) { activeEngines[id] === trial || activeEngines[id] == null }) {
+                        runCatching { loadApiInternal(restore, requireSelected = true) }
+                    }
+                }
+                originalLinkUpdateId = null
+                _updateAlert.compareAndSet(busy, alert.copy(
+                    isUpdating = false,
+                    updateAttemptMessage = message,
+                    canUpdateFromOriginalUrl = hasOriginalImportUrl(id),
+                ))
+                originalUpdateLock.unlock()
+            }
+        }
     }
 
     /**
      * Load a user API script into the QuickJS engine.
      */
     fun loadApi(apiInfo: UserApiInfo) {
+        loadApiInternal(apiInfo)
+    }
+
+    private fun loadApiInternal(
+        apiInfo: UserApiInfo,
+        scriptOverride: String? = null,
+        initResult: CompletableDeferred<Boolean>? = null,
+        requireSelected: Boolean = initResult != null,
+    ): QuickJsEngine? {
         val sourceId = "user_api_${apiInfo.id}"
         val engine = QuickJsEngine(context)
         val loadStartTime = System.currentTimeMillis()
@@ -442,6 +558,7 @@ class UserApiManager @Inject constructor(
                 }
             } catch (e: Exception) {
                 android.util.Log.e("UserApi", "Failed to parse init data: ${e.message}")
+                initResult?.complete(false)
                 return@onInitOk
             }
 
@@ -457,6 +574,9 @@ class UserApiManager @Inject constructor(
                     registerAsSource(sourceId, updatedApiInfo)
                     _status.value = UserApiStatus(status = true, apiInfo = updatedApiInfo)
                     android.util.Log.d("UserApi", "Registered sources: ${sourcesMap.keys}")
+                    initResult?.complete(true)
+                } else {
+                    initResult?.complete(false)
                 }
             }
         }
@@ -485,23 +605,31 @@ class UserApiManager @Inject constructor(
                     message = error,
                     apiInfo = apiInfo
                 )
-                _updateAlert.value = UserApiUpdateAlert(
-                    name = apiInfo.name,
-                    log = "初始化失败: $error",
-                    updateUrl = null,
-                    isError = true
-                )
+                initResult?.complete(false)
+                if (originalLinkUpdateId != apiInfo.id) {
+                    _updateAlert.value = UserApiUpdateAlert(
+                        name = apiInfo.name,
+                        log = "初始化失败: $error",
+                        updateUrl = null,
+                        isError = true,
+                        apiId = apiInfo.id,
+                    )
+                }
             }
         }
 
         engine.onShowUpdateAlert = onAlert@{ log, updateUrl ->
             synchronized(engineStateLock) {
-                if (!isCurrentEngine()) return@onAlert
+                if (!isCurrentEngine() || originalLinkUpdateId == apiInfo.id ||
+                    _updateAlert.value?.let { it.apiId == apiInfo.id && (it.isUpdating || it.updateAttemptMessage != null) } == true
+                ) return@onAlert
                 android.util.Log.d("UserApi", "Update alert from ${apiInfo.name}: $log, url=$updateUrl")
                 _updateAlert.value = UserApiUpdateAlert(
                     name = apiInfo.name,
                     log = log,
-                    updateUrl = updateUrl
+                    updateUrl = updateUrl,
+                    apiId = apiInfo.id,
+                    canUpdateFromOriginalUrl = hasOriginalImportUrl(apiInfo.id),
                 )
             }
         }
@@ -514,7 +642,7 @@ class UserApiManager @Inject constructor(
             putString("version", apiInfo.version)
             putString("author", apiInfo.author)
             putString("homepage", apiInfo.homepage)
-            putString("script", scriptsStore.getString(apiInfo.id, "") ?: "")
+            putString("script", scriptOverride ?: scriptsStore.getString(apiInfo.id, "").orEmpty())
         }
 
         // Register engine BEFORE loadScript so fast HTTP requests / init callbacks
@@ -522,7 +650,12 @@ class UserApiManager @Inject constructor(
         var previousEngine: QuickJsEngine? = null
         var previousJobs: List<Job> = emptyList()
         synchronized(engineStateLock) {
+            if (_apiList.value.none { it.id == apiInfo.id } || (requireSelected && getActiveId() != apiInfo.id)) {
+                initResult?.complete(false)
+                return null
+            }
             previousEngine = activeEngines.put(apiInfo.id, engine)
+            if (initResult != null) _status.value = UserApiStatus(status = false, apiInfo = apiInfo)
             loadTimeByApi[apiInfo.id] = loadStartTime
             if (previousEngine != null) {
                 clearEngineCallbacks(previousEngine!!)
@@ -531,9 +664,9 @@ class UserApiManager @Inject constructor(
             }
         }
         previousJobs.forEach { it.cancel() }
-        previousEngine?.destroy()
+        previousEngine?.let { runCatching { it.destroy() } }
 
-        if (engine.loadScript(bundle)) {
+        if (runCatching { engine.loadScript(bundle) }.getOrDefault(false)) {
             android.util.Log.d("UserApi", "loadApi: loadScript OK, waiting for init...")
             var staleJobs: List<Job> = emptyList()
             val stillCurrent = synchronized(engineStateLock) {
@@ -549,7 +682,10 @@ class UserApiManager @Inject constructor(
             if (!stillCurrent) {
                 staleJobs.forEach { it.cancel() }
                 engine.destroy()
+                initResult?.complete(false)
+                return null
             }
+            return engine
         } else {
             android.util.Log.e("UserApi", "loadApi: loadScript FAILED for ${apiInfo.name}")
             val failedJobs = synchronized(engineStateLock) {
@@ -565,6 +701,8 @@ class UserApiManager @Inject constructor(
             }
             failedJobs.forEach { it.cancel() }
             engine.destroy()
+            initResult?.complete(false)
+            return null
         }
     }
 
@@ -603,12 +741,18 @@ class UserApiManager @Inject constructor(
      * Remove a user API completely.
      */
     fun removeApi(apiId: String) {
+        synchronized(engineStateLock) {
+            synchronized(apiStoreLock) {
+                // Retire the stored identity first. A concurrent late update/rollback
+                // cannot re-register it after deletion.
+                _apiList.update { list -> list.filterNot { it.id == apiId } }
+                saveApiList()
+                scriptsStore.edit().remove(apiId).apply()
+                prefs.edit().remove("soda_actions_$apiId").remove("origin_url_$apiId").apply()
+                if (getActiveId() == apiId) prefs.edit().remove("active_id").apply()
+            }
+        }
         unloadApi(apiId)
-        _apiList.update { list -> list.filterNot { it.id == apiId } }
-        saveApiList()
-        scriptsStore.edit().remove(apiId).apply()
-        prefs.edit().remove("soda_actions_$apiId").apply()
-        if (getActiveId() == apiId) prefs.edit().remove("active_id").apply()
     }
 
     /**
@@ -677,7 +821,7 @@ class UserApiManager @Inject constructor(
      */
     fun getActiveSourceIds(): List<String> = registeredSourceIds.values.toList()
     fun getActiveId(): String? = prefs.getString("active_id", null)
-    fun setActiveId(id: String) = prefs.edit().putString("active_id", id).apply()
+    fun setActiveId(id: String) = synchronized(engineStateLock) { prefs.edit().putString("active_id", id).apply() }
 
     /**
      * Check if a source ID is a user API.

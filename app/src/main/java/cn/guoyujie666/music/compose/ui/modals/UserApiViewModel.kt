@@ -3,17 +3,16 @@ package cn.guoyujie666.music.compose.ui.modals
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cn.guoyujie666.music.compose.core.model.UserApiInfo
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import cn.guoyujie666.music.compose.core.userapi.UserApiManager
+import cn.guoyujie666.music.compose.core.userapi.UserApiUrlImportState
+import cn.guoyujie666.music.compose.core.userapi.downloadUserApiScript
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.net.HttpURLConnection
-import java.net.URL
 import javax.inject.Inject
 
 @HiltViewModel
@@ -28,6 +27,8 @@ class UserApiViewModel @Inject constructor(
     val activeId: StateFlow<String?> = _activeId
     private val _initResults = MutableStateFlow<Map<String, String>>(emptyMap())
     val initResults: StateFlow<Map<String, String>> = _initResults
+    private val _urlImportState = MutableStateFlow<UserApiUrlImportState>(UserApiUrlImportState.Idle)
+    val urlImportState: StateFlow<UserApiUrlImportState> = _urlImportState
 
     init {
         // Watch real init status from UserApiManager — only track the active source
@@ -76,18 +77,24 @@ class UserApiViewModel @Inject constructor(
         apiManager.importApi(script, meta)
     }
 
+    fun clearUrlImportState() {
+        if (_urlImportState.value != UserApiUrlImportState.Loading) _urlImportState.value = UserApiUrlImportState.Idle
+    }
+
     fun importFromUrl(url: String) {
+        if (_urlImportState.value == UserApiUrlImportState.Loading) return
+        _urlImportState.value = UserApiUrlImportState.Loading
         viewModelScope.launch {
             try {
-                val script = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                    val conn = URL(url).openConnection() as HttpURLConnection
-                    conn.connectTimeout = 10000; conn.readTimeout = 15000
-                    conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-                    if (conn.contentLength > 9_000_000) throw Exception("File too large")
-                    conn.inputStream.bufferedReader().readText().also { conn.disconnect() }
-                }
-                if (script.isNotBlank()) importScript(script)
-            } catch (_: Exception) {}
+                val download = downloadUserApiScript(url)
+                apiManager.importApi(download.script, parseHeader(download.script), download.originalUrl).getOrThrow()
+                _urlImportState.value = UserApiUrlImportState.Success
+            } catch (cancelled: CancellationException) {
+                _urlImportState.value = UserApiUrlImportState.Idle
+                throw cancelled
+            } catch (failure: Exception) {
+                _urlImportState.value = UserApiUrlImportState.Failed(failure.message ?: "音源导入失败")
+            }
         }
     }
 

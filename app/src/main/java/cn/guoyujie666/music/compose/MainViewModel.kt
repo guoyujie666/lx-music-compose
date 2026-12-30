@@ -50,6 +50,8 @@ class MainViewModel @Inject constructor(
         updates.onForeground(viewModelScope, ReleaseTarget.Phone, BuildConfig.VERSION_CODE.toLong())
     }
 
+    fun tryOriginalLinkUpdate(alert: UserApiUpdateAlert) = userApiManager.tryOriginalLinkUpdate(alert)
+
     fun dismissUpdateAlert() {
         userApiManager.dismissUpdateAlert()
     }

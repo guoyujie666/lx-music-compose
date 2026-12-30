@@ -374,6 +374,8 @@ internal data class WearPhase3Callbacks(
     val onDeleteUserApi: (String) -> Unit = {},
     val onReleaseUserApiEngine: () -> Unit = {},
     val onDismissUserApiUpdateAlert: () -> Unit = {},
+    val onTryOriginalLinkUpdate: (cn.guoyujie666.music.compose.core.model.UserApiUpdateAlert) -> Unit = {},
+    val onClearUserApiUrlImportState: () -> Unit = {},
     val onDismissNoCustomSourcePrompt: () -> Unit = {},
     val onNowPlayingShown: () -> Unit = {},
     val watchPositionMs: (() -> Long?)? = null,
@@ -1215,6 +1217,8 @@ internal fun WearMusicApp(
                         onDeleteSource = phase3Callbacks.onDeleteUserApi,
                         onReleaseEngine = phase3Callbacks.onReleaseUserApiEngine,
                         onDismissUpdateAlert = phase3Callbacks.onDismissUserApiUpdateAlert,
+                        onTryOriginalLinkUpdate = phase3Callbacks.onTryOriginalLinkUpdate,
+                        onClearUrlImportState = phase3Callbacks.onClearUserApiUrlImportState,
                     )
                 }
                 entry<SourceSwitchRoute> {

@@ -215,6 +215,8 @@ class WearActivity : ComponentActivity() {
                     onDeleteUserApi = userApiController::removeSource,
                     onReleaseUserApiEngine = userApiController::releaseIdleEngineNow,
                     onDismissUserApiUpdateAlert = userApiController::dismissUpdateAlert,
+                    onTryOriginalLinkUpdate = userApiController::tryOriginalLinkUpdate,
+                    onClearUserApiUrlImportState = userApiController::clearUrlImportState,
                     onDismissNoCustomSourcePrompt = { needsCustomSourcePrompt = false },
                     onNowPlayingShown = { openNowPlaying = false },
                     watchPositionMs = player::currentPositionMs,

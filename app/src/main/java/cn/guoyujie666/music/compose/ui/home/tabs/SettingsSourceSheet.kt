@@ -24,7 +24,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
@@ -33,6 +33,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,12 +42,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.guoyujie666.music.compose.ui.common.ExpressiveFormField
 import cn.guoyujie666.music.compose.ui.common.SettingsBottomSheet
 import cn.guoyujie666.music.compose.ui.modals.UserApiViewModel
+import cn.guoyujie666.music.compose.core.userapi.UserApiUrlImportState
+import cn.guoyujie666.music.compose.core.userapi.isValidUserApiImportUrl
 
 @Composable
 internal fun SettingsSourceSheet(onDismiss: () -> Unit) {
@@ -55,8 +57,16 @@ internal fun SettingsSourceSheet(onDismiss: () -> Unit) {
     val sources by viewModel.apiList.collectAsStateWithLifecycle()
     val activeId by viewModel.activeId.collectAsStateWithLifecycle()
     val initResults by viewModel.initResults.collectAsStateWithLifecycle()
+    val urlImportState by viewModel.urlImportState.collectAsStateWithLifecycle()
     var showUrlImport by rememberSaveable { mutableStateOf(false) }
     var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(urlImportState) {
+        if (urlImportState == UserApiUrlImportState.Success) {
+            showUrlImport = false
+            viewModel.clearUrlImportState()
+        }
+    }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -117,22 +127,28 @@ internal fun SettingsSourceSheet(onDismiss: () -> Unit) {
                     }
                 }
             }
-            if (showUrlImport) {
-                SourceUrlForm { url ->
-                    viewModel.importFromUrl(url)
-                    showUrlImport = false
-                }
-            }
             ButtonGroup(overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) }, modifier = Modifier.fillMaxWidth()) {
-                if (!showUrlImport) {
-                    clickableItem(onClick = { showUrlImport = true }, label = "从网址导入", icon = { Icon(Icons.Rounded.Link, null) }, weight = 1f)
-                }
+                clickableItem(onClick = {
+                    viewModel.clearUrlImportState()
+                    showUrlImport = true
+                }, label = "从网址导入", icon = { Icon(Icons.Rounded.Link, null) }, weight = 1f)
                 clickableItem(
                     onClick = { filePicker.launch(arrayOf("application/javascript", "text/javascript", "*/*")) },
                     label = "从文件导入", icon = { Icon(Icons.Rounded.FileOpen, null) }, weight = 1f,
                 )
             }
         }
+    }
+
+    if (showUrlImport) {
+        SourceUrlImportDialog(
+            state = urlImportState,
+            onImport = viewModel::importFromUrl,
+            onDismiss = {
+                showUrlImport = false
+                viewModel.clearUrlImportState()
+            },
+        )
     }
 
     val deleting = sources.firstOrNull { it.id == pendingDeleteId }
@@ -153,20 +169,44 @@ internal fun SettingsSourceSheet(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun SourceUrlForm(onImport: (String) -> Unit) {
+internal fun SourceUrlImportDialog(
+    state: UserApiUrlImportState,
+    onImport: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
     var url by rememberSaveable { mutableStateOf("") }
     val value = url.trim()
-    val parsed = value.toUri()
-    val valid = !parsed.host.isNullOrBlank() && (parsed.scheme == "https" || parsed.scheme == "http")
-    ExpressiveFormField(
-        value = url,
-        onValueChange = { url = it },
-        label = "音源网址",
-        placeholder = "https://…",
-        supportingText = "请输入以 https:// 或 http:// 开头的链接",
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+    val valid = isValidUserApiImportUrl(value)
+    val loading = state == UserApiUrlImportState.Loading
+    val error = (state as? UserApiUrlImportState.Failed)?.message
+    AlertDialog(
+        onDismissRequest = { if (!loading) onDismiss() },
+        title = { Text("从网址导入") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ExpressiveFormField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = "音源网址",
+                    placeholder = "https://…",
+                    supportingText = error ?: "请输入以 https:// 或 http:// 开头的链接",
+                    isError = error != null,
+                    enabled = !loading,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                )
+                if (loading) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text("正在导入音源…", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onImport(value) }, enabled = valid && !loading) {
+                Text(if (error == null) "导入" else "重试")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !loading) { Text("取消") }
+        },
     )
-    FilledTonalButton(onClick = { onImport(value) }, enabled = valid, modifier = Modifier.fillMaxWidth()) {
-        Text("导入")
-    }
 }
