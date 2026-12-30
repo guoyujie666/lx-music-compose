@@ -58,7 +58,6 @@ fun SearchTab(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settingsVM: SettingsViewModel = hiltViewModel()
     val settings by settingsVM.settings.collectAsStateWithLifecycle()
-    val sodaActions by settingsVM.sodaActions.collectAsStateWithLifecycle()
     val player: PlayerViewModel = hiltViewModel()
     val current by player.currentMusicInfo.collectAsStateWithLifecycle()
     val library: UserListViewModel = hiltViewModel()
@@ -112,8 +111,6 @@ fun SearchTab(
                 onTypeChange = viewModel::setSearchType,
                 onSourceChange = viewModel::selectSource,
             )
-            SodaSourceNotice(state.selectedSource == KnownSources.SD &&
-                (if (state.searchType == 1) "searchSongList" else "searchMusic") !in sodaActions)
             if (!state.hasSearched) {
                 SearchDiscovery(
                     state = state,

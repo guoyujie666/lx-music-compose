@@ -12,6 +12,7 @@ private const val ORIGIN_API = "_lx_soda_api"
 private const val ORIGIN_ALIAS = "_lx_soda_alias"
 private const val ORIGIN_SONG = "_lx_soda_song"
 private const val ORIGIN_MUSIC = "_lx_soda_music"
+internal const val NATIVE_SODA_TRACK = "_lx_soda_native"
 private val originKeys = setOf(ORIGIN_API, ORIGIN_ALIAS, ORIGIN_SONG, ORIGIN_MUSIC)
 private const val ALIAS_TRACK_PREFIX = "sd_qsref1_"
 
@@ -45,7 +46,13 @@ internal data class SodaTrackOrigin(
     }
 }
 
-internal fun Map<String, String>.withoutSodaOrigin(): Map<String, String> = filterKeys { it !in originKeys }
+internal fun Map<String, String>.withoutSodaOrigin(): Map<String, String> = filterKeys { it !in originKeys && it != NATIVE_SODA_TRACK }
+
+internal fun MusicInfo.isNativeSodaTrack(): Boolean {
+    val metadata = meta as? MusicInfoMetaOnline ?: return false
+    return source == KnownSources.SD && id == "sd_${metadata.songId}" &&
+        !hasSodaOriginMarkers() && metadata.extra[NATIVE_SODA_TRACK] == "1"
+}
 
 internal fun MusicInfo.hasSodaOriginMarkers(): Boolean =
     (meta as? MusicInfoMetaOnline)?.extra?.keys?.any { it in originKeys } == true

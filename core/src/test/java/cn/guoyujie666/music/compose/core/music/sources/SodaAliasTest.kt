@@ -45,6 +45,24 @@ class SodaAliasTest {
 
     private fun songDto() = Json.parseToJsonElement("""{"list":[{"songId":"$raw","id":"$wireId","name":"Synthetic track","qualitys":[{"type":"flac"}],"extra":{"_lx_soda_alias":"sd","_lx_soda_api":"injected"}}],"total":1,"page":1}""")
 
+    @Test fun builtInTrackMayUseExplicitQsPlaybackDeclaration() = runTest {
+        val sent = mutableListOf<JsonObject>()
+        val bridge = bridge("fixture-A", mapOf("qs" to declaration("musicUrl")), sent)
+        val song = SodaOfficialSource.track(Json.parseToJsonElement("""{"id":"$raw","name":"Synthetic","bit_rates":[{"quality":"highest"}]}""").jsonObject)!!
+        assertTrue(song.isNativeSodaTrack())
+        assertEquals(listOf("320k", "flac"), bridge.declaredPlaybackQualities(song))
+        val url = async { bridge.getMusicUrl(song, "320k") }
+        runCurrent()
+        val request = sent.single()["data"]!!.jsonObject
+        assertEquals("qs", request["source"]!!.jsonPrimitive.content)
+        val info = request["info"]!!.jsonObject["musicInfo"]!!.jsonObject
+        assertEquals(raw, info["id"]!!.jsonPrimitive.content)
+        assertFalse(info.toString().contains("_lx_soda_native"))
+        respond(bridge, sent.single(), buildJsonObject { put("url", "https://example.invalid/synthetic") })
+        assertEquals("https://example.invalid/synthetic", url.await().getOrThrow())
+        bridge.destroy()
+    }
+
     @Test fun qsOnlyUsesExactWireNamespaceAndNoHiResOrPrivateOriginFields() = runTest {
         val sent = mutableListOf<JsonObject>()
         val bridge = bridge("fixture-A", mapOf("qs" to declaration("searchMusic", "musicUrl", "pic", "lyric")), sent)

@@ -40,6 +40,12 @@ internal fun UserApiInfo.sodaTrackRoute(song: MusicInfo): SodaRoute? {
             it.declaration(this) != null
         }
     }
+    // IDs emitted by the built-in catalog are known SD track IDs. A user API
+    // may resolve those through its declared QS alias without reinterpreting
+    // older, unscoped SD or QS imports.
+    if (song.isNativeSodaTrack()) return sodaRoutes().firstOrNull {
+        "musicUrl" in it.declaration(this)?.actions.orEmpty()
+    }
     // A raw QS import without origin, or a damaged scoped identity, cannot be
     // resolved by rewriting its ID or trying whatever script alias is available.
     if (!song.hasUsableSodaIdentity()) return null

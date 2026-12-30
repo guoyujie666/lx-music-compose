@@ -17,14 +17,15 @@ internal class SodaSource(
     private val hasAction: (String) -> Boolean,
     private val activeBridge: suspend () -> UserApiSourceBridge?,
     private val isCurrentBridge: (UserApiSourceBridge) -> Boolean = { true },
+    private val official: SodaOfficialSource = SodaOfficialSource(),
 ) : MusicSource {
     override val sourceId = KnownSources.SD
     override val sourceName = "汽水音乐"
-    override val isEnabled: Boolean get() = hasAction("searchMusic")
+    override val isEnabled: Boolean get() = true
     override val supportedQualities = listOf(KnownQualities._128K, KnownQualities._320K, KnownQualities.FLAC)
-    override val supportsSongList: Boolean get() = hasAction("getSongList") && hasAction("getSongListDetail")
-    override val supportsLeaderboard: Boolean get() = hasAction("getLeaderboards") && hasAction("getLeaderboardDetail")
-    override val supportsComments: Boolean get() = hasAction("getHotComments") || hasAction("getNewComments")
+    override val supportsSongList: Boolean get() = true
+    override val supportsLeaderboard: Boolean get() = true
+    override val supportsComments: Boolean get() = true
 
     private fun unsupported(action: String) = UnsupportedOperationException(
         "汽水音乐：请启用支持 $action 的自定义音源"
@@ -70,17 +71,21 @@ internal class SodaSource(
     }
 
     override suspend fun searchMusic(keyword: String, page: Int, limit: Int): Result<SearchResult> {
+        if (!hasAction("searchMusic")) return official.searchMusic(keyword, page, limit)
         val p = page.coerceAtLeast(1); val l = limit.coerceIn(1, 100)
         return request("searchMusic", pageInfo(p, l, "keyword" to keyword)) { data, route -> SodaMetadata.search(data, p, l, route) }
     }
 
     override suspend fun tipSearch(keyword: String): Result<TipSearchResult> =
-        request("tipSearch", buildJsonObject { put("keyword", keyword) }) { data, _ -> TipSearchResult(SodaMetadata.words(data)) }
+        if (hasAction("tipSearch")) request("tipSearch", buildJsonObject { put("keyword", keyword) }) { data, _ -> TipSearchResult(SodaMetadata.words(data)) }
+        else official.tipSearch(keyword)
 
     override suspend fun hotSearch(): Result<List<String>> =
-        request("hotSearch", buildJsonObject {}) { data, _ -> SodaMetadata.words(data) }
+        if (hasAction("hotSearch")) request("hotSearch", buildJsonObject {}) { data, _ -> SodaMetadata.words(data) }
+        else official.hotSearch()
 
     override suspend fun getSongListTags(): Result<List<SongListTag>> {
+        if (!hasAction("getSongListTags") || !hasAction("getSongList") || !hasAction("getSongListDetail")) return official.getSongListTags()
         // Tags are optional. A missing declaration is not a browse error, while
         // initialization/transport errors remain Results and cancellation propagates.
         val result = request("getSongListTags", buildJsonObject {}) { data, route -> SodaMetadata.tags(data, route) }
@@ -89,6 +94,7 @@ internal class SodaSource(
     }
 
     override suspend fun getSongList(sortId: String, tagId: String, page: Int): Result<List<SongListItem>> {
+        if (!hasAction("getSongList") || !hasAction("getSongListDetail")) return official.getSongList(sortId, tagId, page)
         val p = page.coerceAtLeast(1)
         val makeInfo: (String) -> JsonObject = { rawTag -> pageInfo(p, 100, "sortId" to sortId, "tagId" to rawTag) }
         val decode: (JsonObject, SodaRoute) -> List<SongListItem> = { data, route ->
@@ -99,20 +105,27 @@ internal class SodaSource(
     }
 
     override suspend fun searchSongList(keyword: String, page: Int): Result<List<SongListItem>> =
-        request("searchSongList", pageInfo(page, 30, "keyword" to keyword)) { data, route ->
+        if (!hasAction("searchSongList") || !hasAction("getSongListDetail")) official.searchSongList(keyword, page)
+        else request("searchSongList", pageInfo(page, 30, "keyword" to keyword)) { data, route ->
             SodaMetadata.playlists(data, page.coerceAtLeast(1), 30, route)
         }
 
     override suspend fun getSongListDetail(listId: String, page: Int, limit: Int): Result<SongListDetailResult> {
+        if (SodaOfficialSource.isNativeRef(listId) || listId.matches(Regex("(?:chart|album|artist)_[0-9]+")) ||
+            Regex("https?://(?:qishui\\.douyin\\.com|music\\.douyin\\.com|(?:www\\.)?qishui\\.com)/").containsMatchIn(listId) ||
+            !hasAction("getSongListDetail")) return official.getSongListDetail(listId, page, limit)
         val p = page.coerceAtLeast(1); val l = limit.coerceIn(1, 100)
         return requestBound("getSongListDetail", listId, SodaRefKind.Playlist,
             { raw -> pageInfo(p, l, "listId" to raw) }) { data, route -> SodaMetadata.playlistDetail(data, p, l, route) }
     }
 
     override suspend fun getLeaderboards(): Result<List<LeaderboardItem>> =
-        request("getLeaderboards", buildJsonObject {}) { data, route -> SodaMetadata.leaderboards(data, route) }
+        if (!hasAction("getLeaderboards") || !hasAction("getLeaderboardDetail")) official.getLeaderboards()
+        else request("getLeaderboards", buildJsonObject {}) { data, route -> SodaMetadata.leaderboards(data, route) }
 
     override suspend fun getLeaderboardDetail(boardId: String, page: Int, limit: Int): Result<SearchResult> {
+        if (SodaOfficialSource.isNativeRef(boardId) || boardId.startsWith("sd__") || !hasAction("getLeaderboardDetail"))
+            return official.getLeaderboardDetail(boardId, page, limit)
         val p = page.coerceAtLeast(1); val l = limit.coerceIn(1, 100)
         return requestBound("getLeaderboardDetail", boardId, SodaRefKind.Board,
             { raw -> pageInfo(p, l, "boardId" to raw) }) { data, route -> SodaMetadata.search(data, p, l, route) }
@@ -124,11 +137,17 @@ internal class SodaSource(
 
     override suspend fun getLyric(musicInfo: MusicInfo): Result<LyricInfo> =
         if (musicInfo.canonicalizeSodaAlias().source != sourceId) Result.failure(unsupported("lyric"))
-        else useBridge("lyric") { it.getLyric(musicInfo) }
+        else if (musicInfo.sodaTrackOrigin() == null && !hasAction("lyric")) official.getLyric(musicInfo)
+        else useBridge("lyric") { it.getLyric(musicInfo) }.let { result ->
+            if (result.isFailure && musicInfo.sodaTrackOrigin() == null) official.getLyric(musicInfo) else result
+        }
 
     override suspend fun getPic(musicInfo: MusicInfo): Result<String> =
         if (musicInfo.canonicalizeSodaAlias().source != sourceId) Result.failure(unsupported("pic"))
-        else useBridge("pic") { it.getPic(musicInfo) }
+        else if (musicInfo.sodaTrackOrigin() == null && !hasAction("pic")) official.getPic(musicInfo)
+        else useBridge("pic") { it.getPic(musicInfo) }.let { result ->
+            if (result.isFailure && musicInfo.sodaTrackOrigin() == null) official.getPic(musicInfo) else result
+        }
 
     override suspend fun getHotComments(musicInfo: MusicInfo, page: Int, limit: Int): Result<CommentResult> =
         comments("getHotComments", musicInfo, page, limit)
@@ -138,12 +157,17 @@ internal class SodaSource(
 
     private suspend fun comments(action: String, song: MusicInfo, page: Int, limit: Int): Result<CommentResult> {
         if (song.canonicalizeSodaAlias().source != sourceId) return Result.failure(unsupported(action))
+        if (song.sodaTrackOrigin() == null && !hasAction(action)) return if (action == "getHotComments")
+            official.getHotComments(song, page, limit) else official.getNewComments(song, page, limit)
         val p = page.coerceAtLeast(1); val l = limit.coerceIn(1, 100)
-        return useBridge(action) { bridge ->
+        val result = useBridge(action) { bridge ->
             val route = bridge.apiInfo.sodaTrackRoute(song) ?: return@useBridge Result.failure(unsupported(action))
             bridge.requestSodaMetadata(route, action, pageInfo(p, l, "songId" to song.meta.songId))
                 .mapCatching { SodaMetadata.comments(it, p, l) }
         }
+        return if (result.isFailure && song.sodaTrackOrigin() == null) {
+            if (action == "getHotComments") official.getHotComments(song, page, limit) else official.getNewComments(song, page, limit)
+        } else result
     }
 }
 

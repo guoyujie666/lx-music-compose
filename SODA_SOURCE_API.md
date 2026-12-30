@@ -1,7 +1,7 @@
 # 汽水音乐（SD）自定义音源 / Soda Music custom source
-本应用仅提供 `sd` 来源识别、界面及自定义音源适配，不内置平台接口或播放地址。请在设置的自定义音源中导入并启用**有权使用**的脚本。普通仅声明 `musicUrl` 的旧脚本仍可用于已知曲目；如果脚本不提供搜索或浏览能力，对应页面会提示导入支持该功能的脚本。未声明搜索能力的 SD 不参加聚合搜索或自动跨源搜索。
+本应用内置 `sd` 的搜索、歌单、排行榜、歌词、封面及评论目录接口。播放地址仍由设置中启用的自定义音源脚本提供。只声明 `musicUrl` 的脚本即可配合内置目录使用；脚本若声明下方的元数据动作，对应功能优先使用脚本结果。
 
-The app provides source registration, UI and a custom-source adapter, not a bundled service endpoint or media source. Import and enable a script that is authorized to use its provider. URL-only legacy scripts can still resolve known tracks; discovery requires the optional metadata actions below.
+The app includes built-in Soda discovery, playlists, charts, lyrics, artwork and comments. Playback URL resolution still requires an enabled custom source. When that source declares one of the optional metadata actions below, the adapter uses its response for that action.
 
 ## Optional metadata actions
 

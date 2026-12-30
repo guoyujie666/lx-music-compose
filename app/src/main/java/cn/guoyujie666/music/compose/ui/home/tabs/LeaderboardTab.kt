@@ -6,7 +6,6 @@
 package cn.guoyujie666.music.compose.ui.home.tabs
 
 import cn.guoyujie666.music.compose.core.model.KnownSources
-import cn.guoyujie666.music.compose.ui.common.SodaSourceNotice
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,7 +79,6 @@ fun LeaderboardTab(
     val library: UserListViewModel = hiltViewModel()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
-    val sodaActions by settingsViewModel.sodaActions.collectAsStateWithLifecycle()
     val currentTrack by player.currentMusicInfo.collectAsStateWithLifecycle()
     val userLists by library.userLists.collectAsStateWithLifecycle()
     var pendingSong by remember { mutableStateOf<MusicInfo?>(null) }
@@ -103,7 +101,6 @@ fun LeaderboardTab(
             scrollBehavior = topBarScroll,
         )
         Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
-            SodaSourceNotice(state.selectedSource == KnownSources.SD && ("getLeaderboards" !in sodaActions || "getLeaderboardDetail" !in sodaActions))
             key(state.selectedSource, state.selectedBoard?.id) {
                 LeaderboardSongs(
                     state = state,

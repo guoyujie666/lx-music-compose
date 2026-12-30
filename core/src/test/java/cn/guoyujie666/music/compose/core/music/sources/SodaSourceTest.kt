@@ -37,15 +37,18 @@ class SodaSourceTest {
         bridge.onScriptResponse(key, """{"requestKey":"$key","status":true,"result":{"source":"sd","action":"searchMusic","data":{"list":[{"songId":"$id","name":"Synthetic track"}],"total":1}}}""")
     }
 
-    @Test fun noProviderOrUrlOnlyScriptDoesNotEnterSearchOrSendMetadata() = runTest {
+    @Test fun noProviderOrUrlOnlyScriptUsesBuiltInDiscoveryWithoutSendingMetadata() = runTest {
         val pending = mutableListOf<JsonObject>()
         val bridge = bridge(listOf("musicUrl"), pending)
-        val noSource = SodaSource({ false }, { null })
-        assertFalse(noSource.isEnabled)
-        assertTrue(noSource.searchMusic("example", 1, 30).isFailure)
-        val urlOnly = SodaSource({ it == "musicUrl" }, { bridge })
-        assertFalse(urlOnly.isEnabled)
-        assertTrue(urlOnly.searchMusic("example", 1, 30).isFailure)
+        val official = SodaOfficialSource(SodaOfficialApi({ _, _, _ ->
+            """{"result_groups":[{"id":"tracks","data":[{"entity":{"track":{"id":"9223372036854775801","name":"Synthetic track"}}}],"has_more":false}]}"""
+        }))
+        val noSource = SodaSource({ false }, { null }, official = official)
+        assertTrue(noSource.isEnabled)
+        assertEquals("sd_9223372036854775801", noSource.searchMusic("example", 1, 30).getOrThrow().list.single().id)
+        val urlOnly = SodaSource({ it == "musicUrl" }, { bridge }, official = official)
+        assertTrue(urlOnly.isEnabled)
+        assertEquals(1, urlOnly.searchMusic("example", 1, 30).getOrThrow().list.size)
         assertEquals(0, pending.size)
         val song = MusicInfo("sd_123", "Synthetic", "", "sd", meta = MusicInfoMetaOnline("123",""))
         assertTrue(bridge.getMusicUrl(song, "flac24bit").isFailure)

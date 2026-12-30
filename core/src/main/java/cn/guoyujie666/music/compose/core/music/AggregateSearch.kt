@@ -42,7 +42,10 @@ class AggregateSearch @Inject constructor(
 
     val allSources: List<MusicSource> get() = listOf(kwSource, kgSource, txSource, wySource, mgSource, sodaSource)
 
-    fun isSodaActionAvailable(action: String): Boolean = userApiManager?.hasActiveSodaAction(action) == true
+    fun isSodaActionAvailable(action: String): Boolean = action in setOf(
+        "searchMusic", "searchSongList", "hotSearch", "tipSearch", "getSongList", "getSongListDetail",
+        "getLeaderboards", "getLeaderboardDetail", "getHotComments", "getNewComments", "lyric", "pic",
+    ) || userApiManager?.hasActiveSodaAction(action) == true
 
     fun discoverySources(action: String = "searchMusic"): List<MusicSource> =
         allSources.filter { if (it.sourceId == KnownSources.SD) isSodaActionAvailable(action) else it.isEnabled }
