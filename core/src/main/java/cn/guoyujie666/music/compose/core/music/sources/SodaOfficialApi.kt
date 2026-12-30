@@ -34,13 +34,18 @@ internal class SodaOfficialApi(
             }
         }
 
-        private suspend fun http(url: String, headers: Map<String, String>, body: String?): String =
-            if (body == null) client.get(url) {
+        private suspend fun http(url: String, headers: Map<String, String>, body: String?): String {
+            val response = if (body == null) client.get(url) {
                 headers.forEach { (key, value) -> header(key, value) }
-            }.bodyAsText() else client.post(url) {
+            } else client.post(url) {
                 headers.forEach { (key, value) -> header(key, value) }
                 setBody(body)
-            }.bodyAsText()
+            }
+            require(response.headers["bdturing-verify"].isNullOrBlank()) {
+                "汽水音乐要求滑块验证，当前请求无法完成"
+            }
+            return response.bodyAsText()
+        }
 
         private val baseParams = linkedMapOf(
             "device_platform" to "android", "os" to "android", "ssmix" to "a",
@@ -128,6 +133,9 @@ internal class SodaOfficialApi(
         val raw = transport("https://api.qishui.com$path?$query", headers, bodyText.takeIf { body != null })
         require(raw.isNotBlank()) { "汽水音乐接口返回空响应" }
         val response = Json.parseToJsonElement(raw).jsonObject
+        if (path.startsWith("/luna/search/") && response.obj("extra").value("empty_search") == "1" && response["result_groups"] == null) {
+            error("汽水音乐接口返回空搜索结果，可能触发了滑块验证")
+        }
         val status = response.obj("status_info")
         val code = response.value("status_code").ifEmpty { status.value("code") }.toLongOrNull() ?: 0L
         require(code == 0L) { status.value("status_msg").ifEmpty { status.value("message") }.ifEmpty { "汽水音乐请求失败 ($code)" } }

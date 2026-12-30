@@ -47,6 +47,12 @@ class SodaOfficialSourceTest {
         assertEquals("汽水音乐接口返回空响应", error?.message)
     }
 
+    @Test fun challengedSearchResponseExplainsFailure() = runTest {
+        val api = SodaOfficialApi({ _, _, _ -> """{"status_info":{"now":1798605692},"extra":{"empty_search":1}}""" })
+        val error = runCatching { api.search("track", "test") }.exceptionOrNull()
+        assertEquals("汽水音乐接口返回空搜索结果，可能触发了滑块验证", error?.message)
+    }
+
     @Test fun lyricAndCommentsParseTimedDataWithoutMediaFetch() = runTest {
         val seen = mutableListOf<String>()
         val source = SodaOfficialSource(SodaOfficialApi({ url, _, body ->
