@@ -6,6 +6,35 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [2.1.1](https://github.com/guoyujie666/lx-music-compose/releases/tag/v2.1.1)
+
+手机和手表统一使用版本名 2.1.1，版本码 100122。
+
+### 新增功能
+
+- 手机端支持分别设置 Wi-Fi 和移动数据的优先播放音质。
+- 手机端接入 SuperLyric 4.0，支持同步逐字歌词。
+- 新增汽水音乐（实验性）搜索、歌单、排行榜、歌词、封面及评论支持，兼容 sd / qs 自定义音源。播放需自行导入有权使用的音源脚本。
+  - 目前汽水音乐尚未实现独立设备注册，暂时使用共享设备信息，搜索功能可能出现间歇性异常。如遇此情况，可等待几分钟后重试。
+- 双端新增正式版与 CI 构建更新渠道。
+- 支持从音源原始导入链接重新更新，优化在线导入弹窗及加载反馈。
+
+### 播放与界面优化
+
+- 优化多音源搜索超时隔离及快速换源，减少播放等待。
+- 手机迷你播放器与播放详情页新增波浪式加载进度条。
+- 修复后台切歌时可能长时间无法完成加载的问题。
+- 修复歌单、排行榜未按设置切换当前播放队列的问题。
+- 修复小屏幕操作按钮文字截断、返回按钮无动画、弹出菜单阴影裁切及暗色音质菜单文字对比度问题。
+- 统一播放音质显示名称。
+
+### 手表端及同步
+
+- 修复部分厂商手表打开所有文件访问权限设置时崩溃的问题。
+- 合并重复播放通知，仅保留 Media3 媒体通知。
+- 移除 Wear Data Layer，仅保留局域网同步。
+- 移除服务器同步地址的示例记录，支持正常保存历史地址。
+
 ## [2.1.0](https://github.com/guoyujie666/lx-music-compose/releases/tag/v2.1.0)
 
 手机和手表统一使用版本名 2.1.0，版本码 100080。
