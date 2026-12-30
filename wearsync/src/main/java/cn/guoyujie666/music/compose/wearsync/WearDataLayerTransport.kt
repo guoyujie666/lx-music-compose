@@ -151,7 +151,7 @@ class WearDataLayerServerBridge(
                     val body = data.toString(Charsets.UTF_8)
                     val responseText = when (path) {
                         WearDataLayerTransport.PATH_PING ->
-                            WearSyncCodec.encode(PingResponse(ok = true, deviceName = handler.deviceName()))
+                            WearSyncCodec.encode(PingResponse(ok = true, deviceName = handler.deviceName(), sodaAliasRouting = true))
                         WearDataLayerTransport.PATH_STATE ->
                             WearSyncCodec.encode(handler.currentPlaybackState())
                         WearDataLayerTransport.PATH_COMMAND -> {

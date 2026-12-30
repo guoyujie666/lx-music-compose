@@ -149,7 +149,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
   const events = {
     request: null,
   }
-  const allSources = ['kw', 'kg', 'tx', 'wy', 'mg', 'sd', 'local']
+  const allSources = ['kw', 'kg', 'tx', 'wy', 'mg', 'sd', 'qs', 'local']
   const supportQualitys = {
     kw: ['128k', '320k', 'flac', 'flac24bit'],
     kg: ['128k', '320k', 'flac', 'flac24bit'],
@@ -157,6 +157,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
     wy: ['128k', '320k', 'flac', 'flac24bit'],
     mg: ['128k', '320k', 'flac', 'flac24bit'],
     sd: ['128k', '320k', 'flac'],
+    qs: ['128k', '320k', 'flac'],
     local: [],
   }
   const supportActions = {
@@ -166,6 +167,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
     wy: ['musicUrl'],
     mg: ['musicUrl'],
     sd: ['musicUrl', 'lyric', 'pic', 'searchMusic', 'tipSearch', 'hotSearch', 'searchSongList', 'getSongListTags', 'getSongList', 'getSongListDetail', 'getLeaderboards', 'getLeaderboardDetail', 'getHotComments', 'getNewComments'],
+    qs: ['musicUrl', 'lyric', 'pic', 'searchMusic', 'tipSearch', 'hotSearch', 'searchSongList', 'getSongListTags', 'getSongList', 'getSongListDetail', 'getLeaderboards', 'getLeaderboardDetail', 'getHotComments', 'getNewComments'],
     xm: ['musicUrl'],
     local: ['musicUrl', 'lyric', 'pic'],
   }
@@ -253,7 +255,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
           case 'getHotComments':
           case 'getNewComments': {
             // Optional SD metadata extension. Never accept unbounded or non-object data.
-            if (data.source !== 'sd' || !response || typeof response !== 'object' || Array.isArray(response)) throw new Error('Invalid metadata response')
+            if (!['sd', 'qs'].includes(data.source) || !response || typeof response !== 'object' || Array.isArray(response)) throw new Error('Invalid metadata response')
             const json = JSON.stringify(response)
             if (json.length > 524288) throw new Error('Metadata response exceeds limit')
             result = { source: data.source, action: data.action, data: JSON.parse(json) }

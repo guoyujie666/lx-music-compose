@@ -420,7 +420,7 @@ class UserApiManager @Inject constructor(
                         emptyMap()
                     } else {
                         val map = mutableMapOf<String, UserApiSourceInfo>()
-                        val sourceNames = KnownSources.all
+                        val sourceNames = KnownSources.all + KnownSources.QS
                         for (srcName in sourceNames) {
                             val srcObj = sourcesObj.optJSONObject(srcName) ?: continue
                             if (srcObj.optString("type", "") != "music") continue
@@ -449,9 +449,10 @@ class UserApiManager @Inject constructor(
                 if (!isCurrentEngine()) return@onInitOk
                 if (!initDataReceived.compareAndSet(false, true)) return@onInitOk
                 android.util.Log.d("UserApi", "onInitSuccess with data: ${initData.take(300)}")
-                prefs.edit().putStringSet("soda_actions_${apiInfo.id}", sourcesMap[KnownSources.SD]?.actions?.toSet().orEmpty()).apply()
+                val updatedApiInfo = apiInfo.copy(sources = sourcesMap)
+                val sodaActions = updatedApiInfo.preferredSodaRoute()?.declaration(updatedApiInfo)?.actions.orEmpty()
+                prefs.edit().putStringSet("soda_actions_${apiInfo.id}", sodaActions.toSet()).apply()
                 if (sourcesMap.isNotEmpty()) {
-                    val updatedApiInfo = apiInfo.copy(sources = sourcesMap)
                     registeredSourceIds[apiInfo.id] = sourceId
                     registerAsSource(sourceId, updatedApiInfo)
                     _status.value = UserApiStatus(status = true, apiInfo = updatedApiInfo)
@@ -641,18 +642,18 @@ class UserApiManager @Inject constructor(
     fun activeSodaActions(): Set<String> {
         val id = getActiveId() ?: return emptySet()
         val bridge = sourceRegistry.getSource("user_api_$id") as? UserApiSourceBridge
-        val declared = bridge?.apiInfo?.sources?.get(KnownSources.SD)?.actions
+        val declared = bridge?.apiInfo?.let { it.preferredSodaRoute()?.declaration(it)?.actions }
         return if (bridge != null) declared.orEmpty().toSet()
         else prefs.getStringSet("soda_actions_$id", emptySet()).orEmpty().toSet()
     }
 
     internal fun hasActiveSodaAction(action: String): Boolean = action in activeSodaActions()
 
-    internal fun isActiveSodaBridge(bridge: UserApiSourceBridge): Boolean =
+    fun isActiveSodaBridge(bridge: UserApiSourceBridge): Boolean =
         getActiveId()?.let { sourceRegistry.getSource("user_api_$it") === bridge } == true
 
     /** Lazy reload for an explicitly selected SD request (Wear may unload its idle script). */
-    internal suspend fun ensureActiveSodaBridge(): UserApiSourceBridge? = withContext(Dispatchers.IO) {
+    suspend fun ensureActiveSodaBridge(): UserApiSourceBridge? = withContext(Dispatchers.IO) {
         val id = getActiveId() ?: return@withContext null
         val sourceId = "user_api_$id"
         fun current(): UserApiSourceBridge? =

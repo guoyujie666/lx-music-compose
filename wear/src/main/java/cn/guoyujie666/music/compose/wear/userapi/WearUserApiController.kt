@@ -5,6 +5,10 @@ import androidx.media3.common.MediaItem
 import cn.guoyujie666.music.compose.core.model.KnownQualities
 import cn.guoyujie666.music.compose.core.player.playbackFallbackQualities
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.KnownSources
+import cn.guoyujie666.music.compose.core.model.isSodaSource
+import cn.guoyujie666.music.compose.core.model.canonicalizeSodaAlias
+import cn.guoyujie666.music.compose.core.model.hasUsableSodaIdentity
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.core.model.UserApiInfo
 import cn.guoyujie666.music.compose.core.model.UserApiStatus
@@ -279,11 +283,18 @@ internal class WearUserApiController @Inject constructor(
             }
         }
 
-        val bridge = ensureActiveBridgeReady() ?: return@withContext WearResolveUrlResult.NoCustomSource
+        val canonical = song.canonicalizeSodaAlias()
+        val soda = isSodaSource(canonical.source)
+        if (soda && !canonical.hasUsableSodaIdentity())
+            return@withContext WearResolveUrlResult.Failed("Unknown Soda track identity")
+        val bridge = (if (soda) userApiManager.ensureActiveSodaBridge() else ensureActiveBridgeReady())
+            ?: return@withContext WearResolveUrlResult.NoCustomSource
         scheduleIdleRelease()
 
-        val supported = bridge.apiInfo.sources?.get(song.source)?.qualitys
-        if (exactQuality && !supported.isNullOrEmpty() && quality !in supported) {
+        val supported = bridge.declaredPlaybackQualities(canonical)
+        if (soda && supported.isNullOrEmpty())
+            return@withContext WearResolveUrlResult.Failed("Soda track namespace/quality not declared")
+        if (exactQuality && !bridge.supportsPlaybackQuality(canonical, quality)) {
             return@withContext WearResolveUrlResult.Failed("Unsupported quality")
         }
         val candidates = if (exactQuality) listOf(quality)
@@ -291,11 +302,11 @@ internal class WearUserApiController @Inject constructor(
         if (fastToggleSource == true && !exactQuality) {
             val winner = try {
                 fastFallback.resolve(
-                    origin = song,
+                    origin = canonical,
                     qualities = candidates,
                     apiId = bridge.apiInfo.id,
-                    search = { findAlternativeSources(song, limitPerSource = 4, boundedFallbackSearch = true) },
-                    resolveOrigin = { tier -> tryResolveWithBridge(bridge, song, listOf(tier), failOnRateLimit = true) },
+                    search = { findAlternativeSources(canonical, limitPerSource = 4, boundedFallbackSearch = true) },
+                    resolveOrigin = { tier -> tryResolveWithBridge(bridge, canonical, listOf(tier), failOnRateLimit = true) },
                     resolveAlternate = { alt, tier ->
                         tryResolveWithBridge(bridge, alt, listOf(tier), failOnRateLimit = true)?.copy(switchedSource = true)
                     },
@@ -303,18 +314,26 @@ internal class WearUserApiController @Inject constructor(
             } catch (e: FastSourceRateLimitException) {
                 return@withContext WearResolveUrlResult.Failed(e.message ?: "Source rate limited", rateLimited = true)
             }
+            if (soda && !userApiManager.isActiveSodaBridge(bridge))
+                return@withContext WearResolveUrlResult.Failed("Source changed")
             return@withContext winner ?: WearResolveUrlResult.Failed("Unable to resolve playable URL")
         }
-        tryResolveWithBridge(bridge, song, candidates)?.let { return@withContext it }
+        tryResolveWithBridge(bridge, canonical, candidates)?.let { return@withContext it }
         if (exactQuality) return@withContext WearResolveUrlResult.Failed("Quality unavailable")
 
         // Silent cross-source fallback via AggregateSearch metadata + active custom JS source.
         val alternatives = findAlternativeSources(
-            song, limitPerSource = 4, boundedFallbackSearch = fastToggleSource != null,
+            canonical, limitPerSource = 4, boundedFallbackSearch = fastToggleSource != null,
         ).take(4)
         for (tier in candidates) {
             for (alt in alternatives) {
-                tryResolveWithBridge(bridge, alt, listOf(tier))?.let { return@withContext it.copy(switchedSource = true) }
+                if (soda && !userApiManager.isActiveSodaBridge(bridge))
+                    return@withContext WearResolveUrlResult.Failed("Source changed")
+                tryResolveWithBridge(bridge, alt, listOf(tier))?.let {
+                    if (soda && !userApiManager.isActiveSodaBridge(bridge))
+                        return@withContext WearResolveUrlResult.Failed("Source changed")
+                    return@withContext it.copy(switchedSource = true)
+                }
             }
         }
 
@@ -327,11 +346,13 @@ internal class WearUserApiController @Inject constructor(
         boundedFallbackSearch: Boolean = false,
     ): List<MusicInfo> =
         withContext(Dispatchers.IO) {
-            val keyword = listOf(song.name, song.singer).filter { it.isNotBlank() }.joinToString(" ").trim()
+            val canonical = song.canonicalizeSodaAlias()
+            if (isSodaSource(canonical.source) && !canonical.hasUsableSodaIdentity()) return@withContext emptyList()
+            val keyword = listOf(canonical.name, canonical.singer).filter { it.isNotBlank() }.joinToString(" ").trim()
             if (keyword.isEmpty()) return@withContext emptyList()
             val results = if (boundedFallbackSearch) {
                 searchFallbackSources(
-                    aggregateSearch.allSources.filter { it.sourceId != song.source },
+                    aggregateSearch.allSources.filter { it.sourceId != canonical.source },
                     keyword, limit = limitPerSource,
                 )
             } else {
@@ -347,8 +368,8 @@ internal class WearUserApiController @Inject constructor(
             results
                 .asSequence()
                 .flatMap { it.list.asSequence() }
-                .filter { it.source != song.source }
-                .map { candidate -> candidate to scoreCrossSourceMatch(song, candidate) }
+                .filter { it.source != canonical.source }
+                .map { candidate -> candidate to scoreCrossSourceMatch(canonical, candidate) }
                 .filter { (_, score) -> score >= 35 }
                 .sortedByDescending { (_, score) -> score }
                 .distinctBy { (candidate, _) -> "${candidate.source}:${candidate.id}" }
@@ -360,7 +381,9 @@ internal class WearUserApiController @Inject constructor(
     suspend fun resolveDownloadLyrics(song: MusicInfo, preferWords: Boolean): String? = withContext(Dispatchers.IO) {
         val bridge = activeIdFlow.value?.let { sourceRegistry.getSource("user_api_$it") } as? UserApiSourceBridge
         var fallback: String? = null
-        for (source in listOfNotNull(aggregateSearch.getSource(song.source), bridge)) {
+        val providers = if (isSodaSource(song.source)) listOfNotNull(aggregateSearch.getSource(KnownSources.SD))
+            else listOfNotNull(aggregateSearch.getSource(song.source), bridge)
+        for (source in providers) {
             ensureActive()
             val lyrics = try {
                 source.getLyric(song).getOrNull()?.let { downloadLyrics(it, preferWords) }
@@ -377,7 +400,9 @@ internal class WearUserApiController @Inject constructor(
 
     suspend fun resolveArtwork(song: MusicInfo): String? = withContext(Dispatchers.IO) {
         val bridge = activeIdFlow.value?.let { sourceRegistry.getSource("user_api_$it") } as? UserApiSourceBridge
-        for (source in listOfNotNull(aggregateSearch.getSource(song.source), bridge)) {
+        val providers = if (isSodaSource(song.source)) listOfNotNull(aggregateSearch.getSource(KnownSources.SD))
+            else listOfNotNull(aggregateSearch.getSource(song.source), bridge)
+        for (source in providers) {
             ensureActive()
             val url = try {
                 source.getPic(song).getOrNull()
@@ -415,11 +440,12 @@ internal class WearUserApiController @Inject constructor(
         candidates: List<Quality>,
         failOnRateLimit: Boolean = false,
     ): WearResolveUrlResult.Resolved? {
-        val supported = bridge.apiInfo.sources?.get(song.source)?.qualitys
+        val canonical = song.canonicalizeSodaAlias()
         for (q in candidates) {
-            if (!supported.isNullOrEmpty() && q !in supported) continue
+            if (isSodaSource(canonical.source) && !userApiManager.isActiveSodaBridge(bridge)) return null
+            if (!bridge.supportsPlaybackQuality(canonical, q)) continue
             val url = try {
-                val result = bridge.getMusicUrl(song, q)
+                val result = bridge.getMusicUrl(canonical, q)
                 val error = result.exceptionOrNull()
                 if (failOnRateLimit && error?.isSourceRateLimited() == true) throw FastSourceRateLimitException(error)
                 result.getOrNull()
@@ -432,8 +458,9 @@ internal class WearUserApiController @Inject constructor(
                 null
             }
             currentCoroutineContext().ensureActive()
+            if (isSodaSource(canonical.source) && !userApiManager.isActiveSodaBridge(bridge)) return null
             if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
-                return WearResolveUrlResult.Resolved(buildOnlineMediaItem(song, url), song, quality = q)
+                return WearResolveUrlResult.Resolved(buildOnlineMediaItem(canonical, url), canonical, quality = q)
             }
         }
         return null

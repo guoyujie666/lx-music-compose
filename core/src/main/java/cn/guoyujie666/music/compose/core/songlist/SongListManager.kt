@@ -2,6 +2,8 @@ package cn.guoyujie666.music.compose.core.songlist
 
 import android.content.Context
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.canonicalizeSodaAlias
+import cn.guoyujie666.music.compose.core.model.canonicalizeSodaList
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -90,7 +92,7 @@ class SongListManager @Inject constructor(
         synchronized(lock) {
             val existing = getSongsLocked(id)
             val existingIds = existing.mapTo(mutableSetOf()) { it.id }
-            val added = songs.filter { existingIds.add(it.id) }
+            val added = songs.canonicalizeSodaList().filter { existingIds.add(it.id) }
             if (added.isNotEmpty()) saveSongsLocked(id, existing + added)
             val currentLists = _lists.value
             if (currentLists.none { it.id == id }) {
@@ -133,7 +135,7 @@ class SongListManager @Inject constructor(
         val loaded = try {
             val jsonStr = prefs.getString("songs_$listId", null)
             if (jsonStr == null) emptyList()
-            else json.decodeFromString(musicListSerializer, jsonStr)
+            else json.decodeFromString(musicListSerializer, jsonStr).canonicalizeSodaList()
         } catch (_: Exception) {
             emptyList()
         }
@@ -154,7 +156,7 @@ class SongListManager @Inject constructor(
     }
 
     private fun saveSongsLocked(listId: String, songs: List<MusicInfo>) {
-        val immutableSongs = songs.toList()
+        val immutableSongs = songs.canonicalizeSodaList()
         listCache[listId] = SongListSnapshot(
             songs = immutableSongs,
             songIds = immutableSongs.mapTo(HashSet(immutableSongs.size)) { it.id },
@@ -167,11 +169,12 @@ class SongListManager @Inject constructor(
 
     fun addSong(listId: String, song: MusicInfo): Boolean {
         synchronized(lock) {
+            val canonical = song.canonicalizeSodaAlias()
             val existing = getSnapshotLocked(listId)
-            if (song.id in existing.songIds) return false
+            if (canonical.id in existing.songIds) return false
             val updated = ArrayList<MusicInfo>(existing.songs.size + 1).apply {
                 addAll(existing.songs)
-                add(song)
+                add(canonical)
             }
             saveSongsLocked(listId, updated)
             bumpSongs()
@@ -203,12 +206,13 @@ class SongListManager @Inject constructor(
     fun moveSong(fromListId: String, toListId: String, song: MusicInfo): Boolean {
         if (toListId == fromListId) return false
         synchronized(lock) {
+            val canonical = song.canonicalizeSodaAlias()
             val fromSnap = getSnapshotLocked(fromListId)
-            if (song.id !in fromSnap.songIds) return false
+            if (canonical.id !in fromSnap.songIds) return false
             val toSnap = getSnapshotLocked(toListId)
-            if (song.id in toSnap.songIds) return false
-            saveSongsLocked(fromListId, fromSnap.songs.filterNot { it.id == song.id })
-            saveSongsLocked(toListId, toSnap.songs + song)
+            if (canonical.id in toSnap.songIds) return false
+            saveSongsLocked(fromListId, fromSnap.songs.filterNot { it.id == canonical.id })
+            saveSongsLocked(toListId, toSnap.songs + canonical)
             bumpSongs()
             return true
         }

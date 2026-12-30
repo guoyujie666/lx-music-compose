@@ -128,7 +128,7 @@ class LanCompanionServer(
             try {
                 when {
                     method == "GET" && path == PATH_PING -> {
-                        val ping = PingResponse(ok = true, deviceName = handler.deviceName())
+                        val ping = PingResponse(ok = true, deviceName = handler.deviceName(), sodaAliasRouting = true)
                         writeResponse(output, 200, WearSyncCodec.encode(ping))
                     }
                     method == "GET" && path == PATH_STATE -> {

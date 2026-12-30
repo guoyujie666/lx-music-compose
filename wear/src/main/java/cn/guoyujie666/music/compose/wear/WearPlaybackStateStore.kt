@@ -7,6 +7,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import cn.guoyujie666.music.compose.core.model.KnownSources
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.isScopedSodaTrackId
+import cn.guoyujie666.music.compose.core.model.canonicalizeSodaAlias
+import cn.guoyujie666.music.compose.core.model.isSodaSource
+import cn.guoyujie666.music.compose.core.model.hasUsableSodaIdentity
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -96,42 +100,50 @@ internal fun MediaItem.withOnlineSong(song: MusicInfo?): MediaItem {
 internal fun MediaItem.onlineSong(): MusicInfo? {
     val encoded = mediaMetadata.extras?.getString(EXTRA_ONLINE_SONG) ?: return null
     return runCatching { songJson.decodeFromString(MusicInfo.serializer(), encoded) }.getOrNull()
-        ?.takeIf { it.id == mediaId && !it.isLocal }
+        ?.takeIf { it.id == mediaId && !it.isLocal && (!isSodaSource(it.source) || it.hasUsableSodaIdentity()) }
+        ?.canonicalizeSodaAlias()
 }
 
 private fun PersistedWearTrack.legacyOnlineSong(): MusicInfo? {
-    if (Uri.parse(uri).scheme !in listOf("http", "https")) return null
+    if (Uri.parse(uri).scheme !in listOf("http", "https") || isScopedSodaTrackId(mediaId)) return null
     val source = mediaId.substringBefore('_')
     val songId = mediaId.substringAfter('_', "")
     if (source !in KnownSources.allOnline || songId.isBlank()) return null
     return MusicInfo(mediaId, title, artist, source, meta = MusicInfoMetaOnline(songId, album, artworkUri))
 }
 
-internal fun PersistedWearTrack.toMediaItem(): MediaItem = MediaItem.Builder()
-    .setMediaId(mediaId)
-    .setUri(Uri.parse(uri))
-    .setMediaMetadata(
-        MediaMetadata.Builder()
-            .setTitle(title)
-            .setArtist(artist)
-            .setAlbumTitle(album)
-            .apply { artworkUri?.takeIf(String::isNotBlank)?.let { setArtworkUri(Uri.parse(it)) } }
-            .build(),
-    )
-    .build()
-    .withOnlineSong(onlineSong ?: legacyOnlineSong())
-    .withStreamQuality(streamQuality)
+internal fun PersistedWearTrack.toMediaItem(): MediaItem {
+    // If explicit metadata is damaged, don't strip its origin and infer a raw
+    // Soda ID from the cache key. Legacy reconstruction is for absent metadata only.
+    val online = if (onlineSong != null) onlineSong.takeIf { it.id == mediaId && (!isSodaSource(it.source) || it.hasUsableSodaIdentity()) }
+        ?.canonicalizeSodaAlias() else legacyOnlineSong()
+    return MediaItem.Builder()
+        .setMediaId(online?.id ?: mediaId)
+        .setUri(Uri.parse(uri))
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(title)
+                .setArtist(artist)
+                .setAlbumTitle(album)
+                .apply { artworkUri?.takeIf(String::isNotBlank)?.let { setArtworkUri(Uri.parse(it)) } }
+                .build(),
+        )
+        .build()
+        .withOnlineSong(online)
+        .withStreamQuality(streamQuality)
+}
 
 internal fun MediaItem.toPersistedWearTrack(): PersistedWearTrack? {
     val uriStr = localConfiguration?.uri?.toString() ?: mediaId.takeIf { it.isNotBlank() } ?: return null
+    val song = onlineSong()
     return PersistedWearTrack(
-        mediaId = mediaId.ifBlank { uriStr },
+        mediaId = song?.id ?: mediaId.ifBlank { uriStr },
         uri = uriStr,
         title = mediaMetadata.title?.toString().orEmpty(),
         artist = mediaMetadata.artist?.toString().orEmpty(),
         album = mediaMetadata.albumTitle?.toString().orEmpty(),
         artworkUri = mediaMetadata.artworkUri?.toString(),
-        onlineSong = onlineSong(),
+        onlineSong = song,
         streamQuality = streamQuality,
     )
 }

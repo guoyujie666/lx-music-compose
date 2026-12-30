@@ -7,6 +7,8 @@ import cn.guoyujie666.music.compose.core.lyric.ParsedLyric
 import cn.guoyujie666.music.compose.core.model.LyricInfo
 import cn.guoyujie666.music.compose.core.model.LyricWordHighlightStyles
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.KnownSources
+import cn.guoyujie666.music.compose.core.model.isSodaSource
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaLocal
 import cn.guoyujie666.music.compose.core.music.AggregateSearch
 import cn.guoyujie666.music.compose.core.music.SourceRegistry
@@ -159,9 +161,10 @@ internal class WearLyricsController @Inject constructor(
         }
 
         // 2. Built-in metadata source lyric
-        val builtIn = aggregateSearch.getSource(song.source)
+        val builtIn = aggregateSearch.getSource(if (isSodaSource(song.source)) KnownSources.SD else song.source)
         val builtInLyric = runCatching { builtIn?.getLyric(song)?.getOrNull() }.getOrNull()
         parseOnline(song, builtInLyric)?.let { return it }
+        if (isSodaSource(song.source)) return null
 
         // 3. Fallback to active custom JS source bridge if loaded
         val userBridge = sourceRegistry.getAllSources().firstOrNull { it is UserApiSourceBridge }

@@ -36,6 +36,7 @@ data class RemoteTrackSnapshot(
     val artworkUri: String? = null,
     val source: String = "",
     val lyricId: String = "",
+    val sodaOrigin: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -149,6 +150,8 @@ data class PingResponse(
     val ok: Boolean,
     val deviceName: String = "",
     val protocolVersion: Int = PROTOCOL_VERSION,
+    // Optional capability preserves protocol v1 compatibility; absent on older phones.
+    val sodaAliasRouting: Boolean = false,
 ) {
     companion object {
         const val PROTOCOL_VERSION = 1

@@ -1,6 +1,10 @@
 package cn.guoyujie666.music.compose.core.userapi
 
 import cn.guoyujie666.music.compose.core.model.KnownSources
+import cn.guoyujie666.music.compose.core.model.isSodaSource
+import cn.guoyujie666.music.compose.core.model.sodaTrackOrigin
+import cn.guoyujie666.music.compose.core.model.withoutSodaOrigin
+import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.core.model.LyricInfo
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.OnlineSource
@@ -24,6 +28,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -90,11 +96,27 @@ class UserApiSourceBridge(
      * Get music URL from the script.
      * Sends "request" action with { source, action: "musicUrl", info: { type, ...musicInfo } }
      */
+    /** A null declaration on older non-Soda sources keeps their legacy fallback. */
+    fun declaredPlaybackQualities(song: MusicInfo): List<Quality>? {
+        if (!isSodaSource(song.source)) return apiInfo.sources?.get(song.source)?.qualitys
+        val declaration = apiInfo.sodaTrackRoute(song)?.declaration(apiInfo)
+        return if (declaration == null || "musicUrl" !in declaration.actions) emptyList()
+        else declaration.qualitys.filter { it in sodaQualityWhitelist }
+    }
+
+    fun supportsPlaybackQuality(song: MusicInfo, quality: Quality): Boolean {
+        val supported = declaredPlaybackQualities(song)
+        return if (isSodaSource(song.source)) quality in supported.orEmpty()
+        else supported.isNullOrEmpty() || quality in supported
+    }
+
     override suspend fun getMusicUrl(musicInfo: MusicInfo, quality: Quality): Result<String> {
-        if (musicInfo.source == KnownSources.SD) {
-            val declaration = apiInfo.sources?.get(KnownSources.SD)
-            if (declaration == null || "musicUrl" !in declaration.actions || quality !in declaration.qualitys)
-                return Result.failure(UnsupportedOperationException("SD quality not supported"))
+        if (isSodaSource(musicInfo.source)) {
+            if (!supportsPlaybackQuality(musicInfo, quality))
+                return Result.failure(UnsupportedOperationException("Soda source/quality not declared for this track"))
+            return requestSodaTrack("musicUrl", musicInfo, quality) { response ->
+                response["url"]?.jsonPrimitive?.content ?: ""
+            }
         }
         return sendRequest("musicUrl", musicInfo.source, mapOf(
             "type" to quality,
@@ -104,22 +126,26 @@ class UserApiSourceBridge(
         }
     }
 
+    private fun decodeLyric(responseObj: JsonObject) = LyricInfo(
+        lyric = responseObj["lyric"]?.jsonPrimitive?.content ?: "",
+        tlyric = responseObj["tlyric"]?.jsonPrimitive?.contentOrNull,
+        rlyric = responseObj["rlyric"]?.jsonPrimitive?.contentOrNull,
+        lxlyric = responseObj["lxlyric"]?.jsonPrimitive?.contentOrNull
+    )
+
     override suspend fun getLyric(musicInfo: MusicInfo): Result<LyricInfo> {
-        if ("lyric" !in actionsFor(musicInfo.source)) return Result.failure(UnsupportedOperationException("Not supported"))
+        if (isSodaSource(musicInfo.source)) return requestSodaTrack("lyric", musicInfo, parser = ::decodeLyric)
+        if ("lyric" !in sourceInfo.actions) return Result.failure(UnsupportedOperationException("Not supported"))
         return sendRequest("lyric", musicInfo.source, mapOf(
             "musicInfo" to buildMusicInfoJson(musicInfo)
-        )) { responseObj ->
-            LyricInfo(
-                lyric = responseObj["lyric"]?.jsonPrimitive?.content ?: "",
-                tlyric = responseObj["tlyric"]?.jsonPrimitive?.contentOrNull,
-                rlyric = responseObj["rlyric"]?.jsonPrimitive?.contentOrNull,
-                lxlyric = responseObj["lxlyric"]?.jsonPrimitive?.contentOrNull
-            )
-        }
+        ), parser = ::decodeLyric)
     }
 
     override suspend fun getPic(musicInfo: MusicInfo): Result<String> {
-        if ("pic" !in actionsFor(musicInfo.source)) return Result.failure(UnsupportedOperationException("Not supported"))
+        if (isSodaSource(musicInfo.source)) return requestSodaTrack("pic", musicInfo) {
+            it["url"]?.jsonPrimitive?.content ?: ""
+        }
+        if ("pic" !in sourceInfo.actions) return Result.failure(UnsupportedOperationException("Not supported"))
         return sendRequest("pic", musicInfo.source, mapOf(
             "musicInfo" to buildMusicInfoJson(musicInfo)
         )) { responseObj ->
@@ -132,18 +158,69 @@ class UserApiSourceBridge(
     override suspend fun getNewComments(musicInfo: MusicInfo, page: Int, limit: Int): Result<CommentResult> =
         Result.success(CommentResult())
 
-    // A legacy multi-source script may declare different actions for each platform.
-    // Do not infer SD support from the first or an unrelated declaration.
-    private fun actionsFor(source: String): List<String> =
-        if (source == KnownSources.SD) apiInfo.sources?.get(source)?.actions.orEmpty()
-        else sourceInfo.actions
+    internal suspend fun requestSodaMetadata(route: SodaRoute, action: String, info: JsonObject): Result<JsonObject> {
+        if (action !in sodaMetadataActions || action !in route.declaration(apiInfo)?.actions.orEmpty())
+            return Result.failure(UnsupportedOperationException("Soda metadata action not supported: $action"))
+        return sendRequest(action, route.wireSource, emptyMap(), timeoutMs = 5_000L,
+            literalInfo = info, strictRoute = true) { it }
+    }
 
-    internal suspend fun requestSodaMetadata(action: String, info: JsonObject): Result<JsonObject> {
-        if (action !in actionsFor(KnownSources.SD)) {
-            return Result.failure(UnsupportedOperationException("SD metadata action not supported: $action"))
+    private suspend fun <T> requestSodaTrack(
+        action: String, song: MusicInfo, quality: Quality? = null, parser: (JsonObject) -> T,
+    ): Result<T> {
+        val route = apiInfo.sodaTrackRoute(song)
+            ?: return Result.failure(UnsupportedOperationException("Soda track namespace not supported by this script"))
+        if (action !in route.declaration(apiInfo)?.actions.orEmpty())
+            return Result.failure(UnsupportedOperationException("Soda action not supported: $action"))
+        val info = buildJsonObject {
+            quality?.let { put("type", it) }
+            put("musicInfo", buildSodaMusicInfoJson(song, route))
         }
-        return sendRequest(action, KnownSources.SD, emptyMap(), timeoutMs = 5_000L,
-            literalInfo = info) { it }
+        return sendRequest(action, route.wireSource, emptyMap(), literalInfo = info, strictRoute = true, parser = parser)
+    }
+
+    /** Keep both levels of the request on the original wire alias and opaque IDs.
+     * The canonical app ID (especially a scoped QS hash) is never sent as a song ID. */
+    private fun buildSodaMusicInfoJson(song: MusicInfo, route: SodaRoute): JsonObject {
+        val m = song.meta as MusicInfoMetaOnline
+        val origin = song.sodaTrackOrigin()
+        val rawMusicId = origin?.musicId ?: if (route.wireSource == KnownSources.SD)
+            (origin?.canonicalId() ?: song.id) else m.songId
+        val extra = m.extra.withoutSodaOrigin()
+        val nested = buildJsonObject {
+            put("songId", m.songId)
+            put("albumName", m.albumName)
+            m.picUrl?.let { put("picUrl", it) }
+            m.albumId?.let { put("albumId", it) }
+            if (m.qualitys.isNotEmpty()) {
+                put("qualitys", buildJsonArray {
+                    for (q in m.qualitys) add(buildJsonObject {
+                        put("type", q.type)
+                        q.size?.let { put("size", it) }
+                        put("hash", m.songId)
+                    })
+                })
+                put("_qualitys", buildJsonObject {
+                    for (q in m.qualitys) put(q.type, buildJsonObject {
+                        q.size?.let { put("size", it) }
+                        put("hash", m.songId)
+                    })
+                })
+            }
+            if (extra.isNotEmpty()) put("extra", buildJsonObject { extra.forEach { (k, v) -> put(k, v) } })
+        }
+        return buildJsonObject {
+            put("id", rawMusicId)
+            put("name", song.name)
+            put("singer", song.singer)
+            put("source", route.wireSource)
+            song.interval?.let { put("interval", it) }
+            put("songmid", m.songId)
+            put("hash", extra["hash"] ?: m.songId)
+            put("meta", nested)
+            val reserved = setOf("id", "name", "singer", "source", "interval", "songmid", "hash", "meta")
+            extra.forEach { (k, v) -> if (k !in reserved) put(k, v) }
+        }
     }
 
     // === QuickJS-specific ===
@@ -261,6 +338,7 @@ class UserApiSourceBridge(
         info: Map<String, String>,
         timeoutMs: Long = 15000,
         literalInfo: JsonObject? = null,
+        strictRoute: Boolean = false,
         parser: (kotlinx.serialization.json.JsonObject) -> T
     ): Result<T> {
         currentCoroutineContext().ensureActive()
@@ -309,7 +387,7 @@ class UserApiSourceBridge(
             val rawResult = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { deferred.await() }
                 ?: return Result.failure(IllegalStateException("Script request timed out"))
             currentCoroutineContext().ensureActive()
-            parseScriptResponse(rawResult, parser)
+            parseScriptResponse(rawResult, source.takeIf { strictRoute }, action.takeIf { strictRoute }, parser)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -325,6 +403,8 @@ class UserApiSourceBridge(
      */
     private fun <T> parseScriptResponse(
         raw: String,
+        expectedSource: String?,
+        expectedAction: String?,
         parser: (kotlinx.serialization.json.JsonObject) -> T
     ): Result<T> {
         return try {
@@ -339,6 +419,9 @@ class UserApiSourceBridge(
             }
             val result = root["result"]?.jsonObject
                 ?: return Result.failure(Exception("Missing result in script response"))
+            if (expectedSource != null && ((result["source"] as? JsonPrimitive)?.contentOrNull != expectedSource ||
+                    (result["action"] as? JsonPrimitive)?.contentOrNull != expectedAction))
+                return Result.failure(IllegalStateException("Soda response route/action mismatch"))
             when (val data = result["data"]) {
                 is JsonObject -> Result.success(parser(data))
                 is JsonPrimitive -> {

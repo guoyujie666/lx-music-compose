@@ -6,6 +6,10 @@ import android.util.Log
 import cn.guoyujie666.music.compose.core.model.KnownSources
 import cn.guoyujie666.music.compose.core.model.ListIds
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.isSodaSource
+import cn.guoyujie666.music.compose.core.model.hasUsableSodaIdentity
+import cn.guoyujie666.music.compose.core.model.canonicalizeSodaAlias
+import cn.guoyujie666.music.compose.core.model.sodaSyncOrigin
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.core.songlist.SongListManager
@@ -103,7 +107,10 @@ internal fun RemoteTrackSnapshot.lyricSong(): MusicInfo? {
     // A phone-local file is not accessible through a watch-local URI.
     if (source.isBlank() || source == KnownSources.LOCAL || mediaId.isBlank()) return null
     val id = lyricId.ifBlank { mediaId.removePrefix("${source}_") }
-    return MusicInfo(mediaId, title, artist, source, meta = MusicInfoMetaOnline(id, "", artworkUri))
+    val song = MusicInfo(mediaId, title, artist, source,
+        meta = MusicInfoMetaOnline(id, "", artworkUri, extra = if (isSodaSource(source)) sodaOrigin else emptyMap()))
+    if (isSodaSource(source) && !song.hasUsableSodaIdentity()) return null
+    return song.canonicalizeSodaAlias()
 }
 
 internal fun WearSyncUiState.withRemotePlayback(remote: RemotePlaybackState, receivedAtMs: Long): WearSyncUiState {
@@ -474,8 +481,16 @@ internal class WearSyncController @Inject constructor(
      */
     suspend fun tryProxyResolveUrl(song: MusicInfo, quality: Quality, exactQuality: Boolean = false): ProxyUrlResponse? {
         if (!_uiState.value.isConnected) return null
+        val canonical = song.canonicalizeSodaAlias()
+        if (isSodaSource(canonical.source) && !canonical.hasUsableSodaIdentity()) return null
         val transport = resolveTransport() ?: return null
-        return transport.requestProxyUrl(ProxyUrlRequest(song, quality, exactQuality)).getOrNull()
+        // Older phones ignore the provenance fields and would send a QS ID to
+        // SD. Never forward a provenance-bound track without explicit support.
+        if (canonical.sodaSyncOrigin().isNotEmpty()) {
+            val ping = transport.ping().getOrNull() ?: return null
+            if (!ping.ok || !ping.sodaAliasRouting) return null
+        }
+        return transport.requestProxyUrl(ProxyUrlRequest(canonical, quality, exactQuality)).getOrNull()
     }
 
     fun fetchPhoneOfflineCatalog() {

@@ -26,3 +26,11 @@ Track DTO: `{songId, name, singer, interval?, albumName?, albumId?, picUrl?, qua
 Playlist DTO: `{id, name, pic?, playCount?, author?, desc?}`. The optional playlist detail `info` uses the same fields without `id`. Comments use `{id,userName,avatar?,content,time,likes,userId?,location?,replies?,replyCount?,timestamp?}`. No provider-specific request code is included.
 
 The existing `musicUrl`, `lyric` and `pic` contracts remain available when explicitly declared by a selected SD script. Pagination starts at 1; keep result pages within the requested limit, use empty lists for genuine end-of-results, and return the requested page number. The bridge bounds metadata responses and ignores late, cancelled or stale-script responses.
+
+## SD / QS wire aliases
+
+The app keeps a single visible/stored platform `sd`. A user-provided, authorized script can declare either `sources.sd` or `sources.qs` with the same action and quality whitelist. The host uses a single namespace for discovery (prefer a declaration with `searchMusic`, then another metadata action, then an available playback declaration; prefer `sd` on ties). It never combines the two declarations or retries another alias on an error.
+
+Metadata returned by a script is bound to that script ID and its actual wire alias. Supply a string `songId` and, if needed by the script, the exact string top-level `id`; for `qs` without a supplied `id`, the raw `songId` is passed as the wire music ID, not a fabricated prefix. Reserved origin fields in `extra` are assigned by the host, not accepted from metadata responses. Internal QS track/cache IDs and catalog references are opaque; the actual ID remains unchanged on the wire. V34 legacy SD tracks and raw catalog IDs are routed only to an explicit `sd` declaration. Raw QS imports without valid origin metadata are not guessed or converted. A script claiming only URL resolution still does not provide discovery.
+
+Update both phone and watch for provenance-bound Soda proxy playback. The watch checks the phone's declared alias-routing capability before forwarding an origin-bound track; older peers cannot safely resolve a scoped alias ID. Playlist/backup/sync metadata retains original IDs and scope, and no media content is included by the adapter.

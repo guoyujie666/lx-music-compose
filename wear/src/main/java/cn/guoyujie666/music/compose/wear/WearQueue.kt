@@ -8,6 +8,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.canonicalizeSodaAlias
+import cn.guoyujie666.music.compose.core.model.isSodaSource
+import cn.guoyujie666.music.compose.core.model.hasUsableSodaIdentity
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.core.player.ProbedStream
 import cn.guoyujie666.music.compose.core.player.playbackFallbackQualities
@@ -90,8 +93,9 @@ internal class WearStreamResolver @Inject constructor(
     suspend fun resolveSong(song: MusicInfo): WearResolveUrlResult {
         val quality = settingsController.uiState.value.playQuality
         if (song.isLocal) return userApiController.resolvePlayableItem(song, quality)
-        val preferred = preferences.get(song.id) ?: quality
-        return resolve(song, preferred, exact = false)
+        val canonical = song.canonicalizeSodaAlias()
+        val preferred = preferences.get(canonical.id) ?: quality
+        return resolve(canonical, preferred, exact = false)
     }
 
     /** Preparation failed after obtaining a URL. Continue strictly below that tier, never
@@ -117,6 +121,8 @@ internal class WearStreamResolver @Inject constructor(
     }
 
     private suspend fun resolve(song: MusicInfo, quality: Quality, exact: Boolean): WearResolveUrlResult {
+        if (isSodaSource(song.source) && !song.hasUsableSodaIdentity())
+            return WearResolveUrlResult.Failed("Unknown Soda track identity")
         // A phone-generated stream URL may only work on the phone's network.
         val local = try {
             withTimeoutOrNull(if (exact) 6_000L else 30_000L) {
@@ -139,7 +145,11 @@ internal class WearStreamResolver @Inject constructor(
         if (proxy?.ok == true && permittedQuality &&
             !url.isNullOrBlank() && Uri.parse(url).scheme in setOf("http", "https")
         ) {
-            val actual = proxy.resolvedSong ?: song
+            val actual = (proxy.resolvedSong ?: song).canonicalizeSodaAlias()
+            // Older phone versions may return a raw alias without provenance.
+            if (isSodaSource(song.source) && (actual.id != song.canonicalizeSodaAlias().id ||
+                    !actual.hasUsableSodaIdentity()))
+                return WearResolveUrlResult.Failed("Soda proxy identity mismatch")
             return WearResolveUrlResult.Resolved(
                 buildOnlineMediaItem(actual, url), actual, actual.source != song.source, proxy.resolvedQuality,
             )

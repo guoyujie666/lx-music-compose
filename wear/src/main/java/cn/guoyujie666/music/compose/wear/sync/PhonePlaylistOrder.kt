@@ -1,6 +1,7 @@
 package cn.guoyujie666.music.compose.wear.sync
 
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.canonicalizeSodaList
 import cn.guoyujie666.music.compose.wearsync.SyncMergeStrategy
 
 internal fun songsInPhoneOrder(
@@ -8,12 +9,14 @@ internal fun songsInPhoneOrder(
     watch: List<MusicInfo>,
     strategy: SyncMergeStrategy,
 ): List<MusicInfo> {
-    if (strategy == SyncMergeStrategy.Overwrite || watch.isEmpty()) return phone
+    val incoming = phone.canonicalizeSodaList()
+    if (strategy == SyncMergeStrategy.Overwrite || watch.isEmpty()) return incoming
     // The phone owns the order. Keep watch-local file references and watch-only songs.
-    val localFiles = watch.filter { it.isLocal }.associateBy { it.id }
-    val incomingIds = phone.mapTo(hashSetOf()) { it.id }
+    val local = watch.canonicalizeSodaList()
+    val localFiles = local.filter { it.isLocal }.associateBy { it.id }
+    val incomingIds = incoming.mapTo(hashSetOf()) { it.id }
     return buildList {
-        phone.forEach { add(localFiles[it.id] ?: it) }
-        watch.filterTo(this) { it.id !in incomingIds }
+        incoming.forEach { add(localFiles[it.id] ?: it) }
+        local.filterTo(this) { it.id !in incomingIds }
     }
 }

@@ -6,6 +6,12 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import cn.guoyujie666.music.compose.core.lyric.LyricLine
 import cn.guoyujie666.music.compose.core.model.LyricInfo
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.KnownSources
+import cn.guoyujie666.music.compose.core.model.isSodaSource
+import cn.guoyujie666.music.compose.core.model.canonicalizeSodaAlias
+import cn.guoyujie666.music.compose.core.model.canonicalizeSodaList
+import cn.guoyujie666.music.compose.core.model.hasUsableSodaIdentity
+import cn.guoyujie666.music.compose.core.userapi.UserApiSourceBridge
 import cn.guoyujie666.music.compose.core.model.Quality
 import cn.guoyujie666.music.compose.core.model.MusicToggleModes
 import cn.guoyujie666.music.compose.core.model.PlayInfo
@@ -181,7 +187,7 @@ class PlayerController @Inject constructor(
     private fun publishQueue() {
         _playbackQueue.value = PlaybackQueueSnapshot(laterEntries, regularEntries, currentEntry)
     }
-    private fun newEntry(song: MusicInfo, origin: String) = PlaybackQueueEntry(nextQueueKey++, song, origin)
+    private fun newEntry(song: MusicInfo, origin: String) = PlaybackQueueEntry(nextQueueKey++, song.canonicalizeSodaAlias(), origin)
     private fun replaceRegular(songs: List<MusicInfo>) {
         regularEntries = songs.map { newEntry(it, listId.orEmpty()) }
     }
@@ -463,7 +469,7 @@ class PlayerController @Inject constructor(
             val musicJson = playStatePrefs.getString("lastMusic", null)
             if (musicJson != null) {
                 try {
-                    val info = json.decodeFromString(cn.guoyujie666.music.compose.core.model.MusicInfo.serializer(), musicJson)
+                    val info = json.decodeFromString(cn.guoyujie666.music.compose.core.model.MusicInfo.serializer(), musicJson).canonicalizeSodaAlias()
                     val origin = if (temporary) playStatePrefs.getString("requestOrigin", savedListId) ?: savedListId else savedListId
                     _currentMusicInfo.value = PlayMusicInfo(musicInfo = info, listId = origin, isTempPlay = temporary)
                 } catch (_: Exception) {}
@@ -589,7 +595,7 @@ class PlayerController @Inject constructor(
     /** Add songs to default list (试听列表) without playing — used for import */
     fun addToDefaultList(songs: List<MusicInfo>) {
         val existingIds = defaultList.mapTo(mutableSetOf()) { it.id }
-        val toAdd = songs.filter { existingIds.add(it.id) }
+        val toAdd = songs.canonicalizeSodaList().filter { existingIds.add(it.id) }
         if (toAdd.isNotEmpty()) {
             defaultList.addAll(0, toAdd)
             saveDefaultList()
@@ -600,7 +606,7 @@ class PlayerController @Inject constructor(
     /** Replace the default list with a sorted/de-duplicated version */
     fun replaceDefaultList(songs: List<MusicInfo>) {
         defaultList.clear()
-        defaultList.addAll(songs)
+        defaultList.addAll(songs.canonicalizeSodaList())
         saveDefaultList()
         _defaultListVersion.value++
     }
@@ -610,8 +616,9 @@ class PlayerController @Inject constructor(
      * Used from search results — each tap accumulates in the default list.
      */
     fun playFromDefault(musicInfo: MusicInfo) {
-        defaultList.removeAll { it.id == musicInfo.id }
-        defaultList.add(0, musicInfo)
+        val canonical = musicInfo.canonicalizeSodaAlias()
+        defaultList.removeAll { it.id == canonical.id }
+        defaultList.add(0, canonical)
         saveDefaultList()
         _defaultListVersion.value++
         playList("default", defaultList.toList(), 0)
@@ -658,7 +665,7 @@ class PlayerController @Inject constructor(
                 jsonStr
             )
             defaultList.clear()
-            defaultList.addAll(list)
+            defaultList.addAll(list.canonicalizeSodaList())
         } catch (_: Exception) {}
     }
 
@@ -674,7 +681,7 @@ class PlayerController @Inject constructor(
         // An explicit selection starts a fresh queue at this occurrence.
         laterEntries = emptyList()
         clearPlayedList()
-        setPlayMusicInfo(listId, list[index], regularIndex = index)
+        setPlayMusicInfo(listId, list[index].canonicalizeSodaAlias(), regularIndex = index)
         resetRandomNextMusicInfo()
         handlePlay()
     }
@@ -1133,7 +1140,11 @@ class PlayerController @Inject constructor(
     private val fastFallback = FastSourceFallback(maxParallel = 3, elapsedRealtime = SystemClock::elapsedRealtime)
 
     private fun playbackSource(song: MusicInfo, apiId: String): MusicSource? =
-        if (apiId.startsWith("user_api_")) sourceRegistry.getSource(apiId)
+        if (isSodaSource(song.source)) {
+            // Always use the Soda adapter's actual selected-script route. Never
+            // use an arbitrary loaded bridge or guess a second alias after failure.
+            if (song.hasUsableSodaIdentity()) aggregateSearch.getSource(KnownSources.SD) else null
+        } else if (apiId.startsWith("user_api_")) sourceRegistry.getSource(apiId)
         else sourceRegistry.getSource(song.source) ?: aggregateSearch.getSource(song.source)
 
     private suspend fun resolveUrl(
@@ -1144,6 +1155,7 @@ class PlayerController @Inject constructor(
         probing: Boolean = false,
         failOnRateLimit: Boolean = false,
     ): String {
+        if (isSodaSource(song.source) && !song.hasUsableSodaIdentity()) return ""
         val cached = getCachedUrl(song.id, quality)
         if (cached.isNotEmpty()) {
             if (exoPlayerManager.validateAudioCache(cached, clearIncomplete = !probing)) return cached
@@ -1152,7 +1164,9 @@ class PlayerController @Inject constructor(
         }
         suspend fun request(provider: MusicSource?): String {
             if (provider == null) return ""
-            if (provider is UserApiSource) {
+            if (provider is UserApiSourceBridge && isSodaSource(song.source)) {
+                if (!provider.supportsPlaybackQuality(song, quality)) return ""
+            } else if (provider is UserApiSource) {
                 val supported = provider.apiInfo.sources?.get(song.source)?.qualitys
                 if (!supported.isNullOrEmpty() && quality !in supported) return ""
             }
@@ -1175,7 +1189,7 @@ class PlayerController @Inject constructor(
             return url.takeIf { song.isLocal || it.startsWith("https://") || it.startsWith("http://") }.orEmpty()
         }
         var url = request(source)
-        if (url.isEmpty() && source != null && !apiId.startsWith("user_api_")) {
+        if (url.isEmpty() && source != null && !apiId.startsWith("user_api_") && !isSodaSource(song.source)) {
             url = request(sourceRegistry.getAllSources().firstOrNull { it is UserApiSource })
         }
         if (url.isNotEmpty() && url != cached && !probing) exoPlayerManager.validateAudioCache(url)
@@ -1450,7 +1464,10 @@ class PlayerController @Inject constructor(
         val native = sourceRegistry.getSource(music.source) ?: aggregateSearch.getSource(music.source)
         val configured = settingsManager.getSettings().apiSource
             .takeIf { it.startsWith("user_api_") }?.let(sourceRegistry::getSource)
-        val sources = (listOfNotNull(native, configured) + aggregateSearch.allSources).distinctBy { it.sourceId }
+        val sources = if (isSodaSource(music.source)) {
+            // Soda IDs are not interchangeable with unrelated lyric providers or aliases.
+            listOfNotNull(aggregateSearch.getSource(KnownSources.SD)).takeIf { music.hasUsableSodaIdentity() }.orEmpty()
+        } else (listOfNotNull(native, configured) + aggregateSearch.allSources).distinctBy { it.sourceId }
         for (source in sources) {
             currentCoroutineContext().ensureActive()
             val lyric = try {
@@ -1675,10 +1692,12 @@ class PlayerController @Inject constructor(
         musicInfo: MusicInfo,
         excludeSource: String?,
     ): List<MusicInfo> {
+        if (isSodaSource(musicInfo.source) && !musicInfo.hasUsableSodaIdentity()) return emptyList()
         val keyword = "${musicInfo.name} ${musicInfo.singer}".trim()
         if (keyword.isBlank()) return emptyList()
+        val exclude = if (excludeSource?.let(::isSodaSource) == true) KnownSources.SD else excludeSource
         val candidates = searchFallbackSources(
-            aggregateSearch.allSources.filter { it.sourceId != excludeSource },
+            aggregateSearch.allSources.filter { it.sourceId != exclude },
             keyword,
         ).flatMap { it.list }
         currentCoroutineContext().ensureActive()

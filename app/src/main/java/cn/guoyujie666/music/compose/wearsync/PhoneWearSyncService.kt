@@ -6,6 +6,10 @@ import androidx.lifecycle.ViewModel
 import cn.guoyujie666.music.compose.core.player.playbackFallbackQualities
 import cn.guoyujie666.music.compose.core.model.ListIds
 import cn.guoyujie666.music.compose.core.model.MusicInfo
+import cn.guoyujie666.music.compose.core.model.canonicalizeSodaAlias
+import cn.guoyujie666.music.compose.core.model.isSodaSource
+import cn.guoyujie666.music.compose.core.model.sodaSyncOrigin
+import cn.guoyujie666.music.compose.core.model.hasUsableSodaIdentity
 import cn.guoyujie666.music.compose.core.model.MusicInfoMetaOnline
 import cn.guoyujie666.music.compose.core.music.SourceRegistry
 import cn.guoyujie666.music.compose.core.player.PlayerController
@@ -177,8 +181,10 @@ class PhoneWearSyncManager @Inject constructor(
                     artworkUri = artwork,
                     source = it.source,
                     lyricId = (it.meta as? MusicInfoMetaOnline)?.let { meta ->
-                        meta.extra["hash"] ?: meta.extra["copyrightId"] ?: meta.songId
+                        if (isSodaSource(it.source)) meta.songId
+                        else meta.extra["hash"] ?: meta.extra["copyrightId"] ?: meta.songId
                     }.orEmpty(),
+                    sodaOrigin = it.sodaSyncOrigin(),
                 )
             },
             isPlaying = playerController.isPlaying.value,
@@ -287,24 +293,32 @@ class PhoneWearSyncManager @Inject constructor(
 
     override suspend fun resolveProxyUrl(request: ProxyUrlRequest): ProxyUrlResponse {
         // Strictly resolve exclusively via user-imported custom JS source bridge (no built-in sources).
-        val bridge = sourceRegistry.getAllSources().filterIsInstance<UserApiSourceBridge>().firstOrNull()
+        val song = request.song.canonicalizeSodaAlias()
+        val soda = isSodaSource(song.source)
+        if (soda && !song.hasUsableSodaIdentity()) return ProxyUrlResponse(ok = false, reason = "Unknown Soda track identity")
+        val bridge = (if (isSodaSource(song.source)) userApiManager.ensureActiveSodaBridge()
+            else sourceRegistry.getAllSources().filterIsInstance<UserApiSourceBridge>().firstOrNull())
             ?: return ProxyUrlResponse(ok = false, reason = "Phone has no active custom JS source")
-        val supported = bridge.apiInfo.sources?.get(request.song.source)?.qualitys
+        val supported = bridge.declaredPlaybackQualities(song)
+        if (isSodaSource(song.source) && supported.isNullOrEmpty())
+            return ProxyUrlResponse(ok = false, reason = "Soda track namespace/quality not declared")
         val candidates = if (request.exactQuality) {
-            listOf(request.quality).filter { supported.isNullOrEmpty() || it in supported }
+            listOf(request.quality).filter { bridge.supportsPlaybackQuality(song, it) }
         } else playbackFallbackQualities(request.quality, supported)
         for (q in candidates) {
+            if (soda && !userApiManager.isActiveSodaBridge(bridge)) return ProxyUrlResponse(ok = false, reason = "Source changed")
             val url = try {
-                bridge.getMusicUrl(request.song, q).getOrNull()
+                bridge.getMusicUrl(song, q).getOrNull()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
                 null
             }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (soda && !userApiManager.isActiveSodaBridge(bridge)) return ProxyUrlResponse(ok = false, reason = "Source changed")
             if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
                 _uiState.update { it.copy(lastEvent = "已为手表代理解析：${request.song.name}") }
-                return ProxyUrlResponse(ok = true, url = url, resolvedSong = request.song, resolvedQuality = q)
+                return ProxyUrlResponse(ok = true, url = url, resolvedSong = song, resolvedQuality = q)
             }
         }
         return ProxyUrlResponse(ok = false, reason = "Unable to resolve playable URL on phone")

@@ -14,6 +14,8 @@ object KnownSources {
     const val WY = "wy"
     const val MG = "mg"
     const val SD = "sd"
+    // Script wire alias only. Never include it as a seventh platform in allOnline.
+    const val QS = "qs"
     const val BD = "bd"
     const val XM = "xm"
     const val LOCAL = "local"
