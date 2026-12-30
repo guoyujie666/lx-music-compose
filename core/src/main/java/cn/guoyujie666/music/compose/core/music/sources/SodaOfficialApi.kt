@@ -44,6 +44,7 @@ internal class SodaOfficialApi(
 
         private val baseParams = linkedMapOf(
             "device_platform" to "android", "os" to "android", "ssmix" to "a",
+            "_rticket" to "",
             "channel" to "tengxun_8478_64", "aid" to "8478", "app_name" to "luna",
             "version_code" to "100206030", "version_name" to "20.6.0",
             "manifest_version_code" to "100206030", "update_version_code" to "100206030",
@@ -60,6 +61,7 @@ internal class SodaOfficialApi(
             "android_device_type" to "pad", "iid" to "1", "device_id" to "1",
         )
         private val baseHeaders = mapOf(
+            "Accept" to "application/json",
             "User-Agent" to "com.luna.music/100206030 (Linux; U; Android 15; zh_CN; Unknown; Build/SQ1A.220205.002;tt-ok/3.12.13.19)",
             "x-luna-api-version" to "2023-01-04", "x-luna-is-background-req" to "0",
             "x-luna-personal-recommend-status" to "1", "x-luna-base-mode" to "0",
@@ -109,7 +111,9 @@ internal class SodaOfficialApi(
             }
         }
 
-        private fun encode(text: String) = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+        private fun encode(text: String) = URLEncoder.encode(text, "UTF-8")
+            .replace("+", "%20").replace("%21", "!").replace("%27", "'")
+            .replace("%28", "(").replace("%29", ")").replace("%2A", "*").replace("%7E", "~")
     }
 
     suspend fun request(path: String, params: Map<String, String> = emptyMap(), body: JsonObject? = null): JsonObject {
@@ -121,7 +125,9 @@ internal class SodaOfficialApi(
         val headers = baseHeaders + mapOf("x-ss-req-ticket" to now.toString()) +
             (if (body != null || path == "/luna/comments") sign(query, bodyText, now / 1000) else emptyMap()) +
             (if (body != null) mapOf("Content-Type" to "application/json; charset=utf-8") else emptyMap())
-        val response = Json.parseToJsonElement(transport("https://api.qishui.com$path?$query", headers, bodyText.takeIf { body != null })).jsonObject
+        val raw = transport("https://api.qishui.com$path?$query", headers, bodyText.takeIf { body != null })
+        require(raw.isNotBlank()) { "汽水音乐接口返回空响应" }
+        val response = Json.parseToJsonElement(raw).jsonObject
         val status = response.obj("status_info")
         val code = response.value("status_code").ifEmpty { status.value("code") }.toLongOrNull() ?: 0L
         require(code == 0L) { status.value("status_msg").ifEmpty { status.value("message") }.ifEmpty { "汽水音乐请求失败 ($code)" } }
@@ -132,7 +138,7 @@ internal class SodaOfficialApi(
         require(type == "track" || type == "playlist")
         return request("/luna/search/$type", body = buildJsonObject {
             put("ab_param", "{\"enable_search_all_video\":1,\"enable_search_video\":1}")
-            put("q", keyword); put("search_id", "${clock()}${(0..999999).random()}")
+            put("q", keyword); put("search_id", "${clock()}${kotlin.random.Random.nextDouble().let { java.lang.Double.toHexString(it).substringAfter('.').substringBefore('p') }}")
             put("search_method", "input"); put("search_scene", "main")
             if (cursor.isNotEmpty()) put("cursor", cursor)
         })

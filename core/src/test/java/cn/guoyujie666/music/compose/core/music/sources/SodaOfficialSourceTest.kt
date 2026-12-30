@@ -20,6 +20,9 @@ class SodaOfficialSourceTest {
         val cursors = mutableListOf<String>()
         val api = SodaOfficialApi({ url, headers, body ->
             assertTrue(url.startsWith("https://api.qishui.com/luna/search/track?"))
+            assertTrue(url.contains("device_platform=android&os=android&ssmix=a&_rticket=1700000000000&channel="))
+            assertTrue(url.contains("resolution=1600*900"))
+            assertEquals("application/json", headers["Accept"])
             assertEquals("1700000000000", headers["x-ss-req-ticket"])
             assertNotNull(headers["X-Gorgon"])
             val cursor = body?.let { Json.parseToJsonElement(it).jsonObject["cursor"]?.toString()?.trim('"') }.orEmpty()
@@ -36,6 +39,12 @@ class SodaOfficialSourceTest {
         assertEquals("9223372036854775803", second.list.single().meta.songId)
         assertEquals("3:21", second.list.single().interval)
         assertEquals("320k", (second.list.single().meta as MusicInfoMetaOnline).qualitys.single().type)
+    }
+
+    @Test fun emptySearchResponseExplainsFailure() = runTest {
+        val api = SodaOfficialApi({ _, _, _ -> "" })
+        val error = runCatching { api.search("track", "test") }.exceptionOrNull()
+        assertEquals("汽水音乐接口返回空响应", error?.message)
     }
 
     @Test fun lyricAndCommentsParseTimedDataWithoutMediaFetch() = runTest {
