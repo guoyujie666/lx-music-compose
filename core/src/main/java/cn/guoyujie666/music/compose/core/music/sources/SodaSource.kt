@@ -1,0 +1,235 @@
+package cn.guoyujie666.music.compose.core.music.sources
+
+import cn.guoyujie666.music.compose.core.model.*
+import cn.guoyujie666.music.compose.core.music.*
+import cn.guoyujie666.music.compose.core.userapi.UserApiSourceBridge
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.*
+
+/**
+ * SD metadata/playback adapter for the active, user-supplied source script.
+ * No built-in service, credentials, endpoint, media or automatic external fetch.
+ * IDs in the script's DTO must be strings, never JS numbers (some are > 2^53).
+ */
+internal class SodaSource(
+    private val hasAction: (String) -> Boolean,
+    private val activeBridge: suspend () -> UserApiSourceBridge?,
+    private val isCurrentBridge: (UserApiSourceBridge) -> Boolean = { true },
+) : MusicSource {
+    override val sourceId = KnownSources.SD
+    override val sourceName = "汽水音乐"
+    override val isEnabled: Boolean get() = hasAction("searchMusic")
+    override val supportedQualities = listOf(KnownQualities._128K, KnownQualities._320K, KnownQualities.FLAC)
+    override val supportsSongList: Boolean get() = hasAction("getSongList") && hasAction("getSongListDetail")
+    override val supportsLeaderboard: Boolean get() = hasAction("getLeaderboards") && hasAction("getLeaderboardDetail")
+    override val supportsComments: Boolean get() = hasAction("getHotComments") || hasAction("getNewComments")
+
+    private fun unsupported(action: String) = UnsupportedOperationException(
+        "汽水音乐：请启用支持 $action 的自定义音源"
+    )
+
+    private suspend fun <T> useBridge(action: String, call: suspend (UserApiSourceBridge) -> Result<T>): Result<T> {
+        return try {
+            currentCoroutineContext().ensureActive()
+            val bridge = activeBridge() ?: return Result.failure(unsupported(action))
+            if (!isCurrentBridge(bridge)) return Result.failure(IllegalStateException("Source changed"))
+            if (action !in bridge.apiInfo.sources?.get(sourceId)?.actions.orEmpty())
+                return Result.failure(unsupported(action))
+            val result = call(bridge)
+            currentCoroutineContext().ensureActive()
+            if (!isCurrentBridge(bridge)) Result.failure(IllegalStateException("Source changed")) else result
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun <T> request(action: String, info: JsonObject, decode: (JsonObject) -> T): Result<T> =
+        useBridge(action) { bridge ->
+            bridge.requestSodaMetadata(action, info).mapCatching(decode)
+        }
+
+    private fun pageInfo(page: Int, limit: Int, vararg fields: Pair<String, String>) = buildJsonObject {
+        fields.forEach { (k, v) -> put(k, v) }
+        put("page", page.coerceAtLeast(1))
+        put("limit", limit.coerceIn(1, 100))
+    }
+
+    override suspend fun searchMusic(keyword: String, page: Int, limit: Int): Result<SearchResult> {
+        val p = page.coerceAtLeast(1); val l = limit.coerceIn(1, 100)
+        return request("searchMusic", pageInfo(p, l, "keyword" to keyword)) { SodaMetadata.search(it, p, l) }
+    }
+
+    override suspend fun tipSearch(keyword: String): Result<TipSearchResult> =
+        request("tipSearch", buildJsonObject { put("keyword", keyword) }) { TipSearchResult(SodaMetadata.words(it)) }
+
+    override suspend fun hotSearch(): Result<List<String>> =
+        request("hotSearch", buildJsonObject {}) { SodaMetadata.words(it) }
+
+    override suspend fun getSongListTags(): Result<List<SongListTag>> {
+        // Tags are optional. A missing declaration is not a browse error, while
+        // initialization/transport errors remain Results and cancellation propagates.
+        val result = request("getSongListTags", buildJsonObject {}) { SodaMetadata.tags(it) }
+        return if (result.exceptionOrNull() is UnsupportedOperationException)
+            Result.success(emptyList()) else result
+    }
+
+    override suspend fun getSongList(sortId: String, tagId: String, page: Int): Result<List<SongListItem>> =
+        request("getSongList", pageInfo(page, 100, "sortId" to sortId, "tagId" to tagId)) {
+            SodaMetadata.playlists(it, page.coerceAtLeast(1))
+        }
+
+    override suspend fun searchSongList(keyword: String, page: Int): Result<List<SongListItem>> =
+        request("searchSongList", pageInfo(page, 30, "keyword" to keyword)) {
+            SodaMetadata.playlists(it, page.coerceAtLeast(1), 30)
+        }
+
+    override suspend fun getSongListDetail(listId: String, page: Int, limit: Int): Result<SongListDetailResult> {
+        val p = page.coerceAtLeast(1); val l = limit.coerceIn(1, 100)
+        return request("getSongListDetail", pageInfo(p, l, "listId" to listId)) { SodaMetadata.playlistDetail(it, p, l) }
+    }
+
+    override suspend fun getLeaderboards(): Result<List<LeaderboardItem>> =
+        request("getLeaderboards", buildJsonObject {}) { SodaMetadata.leaderboards(it) }
+
+    override suspend fun getLeaderboardDetail(boardId: String, page: Int, limit: Int): Result<SearchResult> {
+        val p = page.coerceAtLeast(1); val l = limit.coerceIn(1, 100)
+        return request("getLeaderboardDetail", pageInfo(p, l, "boardId" to boardId)) { SodaMetadata.search(it, p, l) }
+    }
+
+    override suspend fun getMusicUrl(musicInfo: MusicInfo, quality: Quality): Result<String> =
+        if (musicInfo.source != sourceId || quality !in supportedQualities) Result.failure(unsupported("musicUrl"))
+        else useBridge("musicUrl") { it.getMusicUrl(musicInfo, quality) }
+
+    override suspend fun getLyric(musicInfo: MusicInfo): Result<LyricInfo> =
+        if (musicInfo.source != sourceId) Result.failure(unsupported("lyric"))
+        else useBridge("lyric") { it.getLyric(musicInfo) }
+
+    override suspend fun getPic(musicInfo: MusicInfo): Result<String> =
+        if (musicInfo.source != sourceId) Result.failure(unsupported("pic"))
+        else useBridge("pic") { it.getPic(musicInfo) }
+
+    override suspend fun getHotComments(musicInfo: MusicInfo, page: Int, limit: Int): Result<CommentResult> =
+        comments("getHotComments", musicInfo, page, limit)
+
+    override suspend fun getNewComments(musicInfo: MusicInfo, page: Int, limit: Int): Result<CommentResult> =
+        comments("getNewComments", musicInfo, page, limit)
+
+    private suspend fun comments(action: String, song: MusicInfo, page: Int, limit: Int): Result<CommentResult> {
+        if (song.source != sourceId) return Result.failure(unsupported(action))
+        val p = page.coerceAtLeast(1); val l = limit.coerceIn(1, 100)
+        return request(action, pageInfo(p, l, "songId" to song.meta.songId)) {
+            SodaMetadata.comments(it, p, l)
+        }
+    }
+}
+
+/** DTO parser for optional SD metadata. Only canonical app data, no provider-specific requests. */
+internal object SodaMetadata {
+    private val qualities = setOf(KnownQualities._128K, KnownQualities._320K, KnownQualities.FLAC)
+    private fun JsonObject.string(key: String): String =
+        (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull.orEmpty()
+    private fun JsonObject.id(key: String): String? = string(key).takeIf { it.isNotBlank() && it.length <= 256 }
+    private fun JsonObject.long(key: String): Long = (get(key) as? JsonPrimitive)?.longOrNull?.coerceAtLeast(0) ?: 0L
+    private fun JsonObject.items(key: String = "list"): List<JsonElement> =
+        (get(key) as? JsonArray)?.take(100).orEmpty()
+    private fun JsonObject.picture(key: String): String? = string(key).takeIf {
+        it.length <= 2048 && (it.startsWith("https://") || it.startsWith("http://"))
+    }
+
+    private fun verifyPage(obj: JsonObject, page: Int) {
+        val reported = obj["page"] ?: return
+        require((reported as? JsonPrimitive)?.intOrNull == page) { "SD returned a different page" }
+    }
+
+    private fun song(obj: JsonObject): MusicInfo? {
+        val meta = obj["meta"] as? JsonObject ?: obj
+        val id = meta.id("songId") ?: return null
+        val name = obj.string("name").takeIf(String::isNotBlank) ?: return null
+        val types = meta.items("qualitys").mapNotNull { value ->
+            val item = value as? JsonObject ?: return@mapNotNull null
+            val type = item.string("type").takeIf { it in qualities } ?: return@mapNotNull null
+            MusicQualityType(type, item.string("size").takeIf(String::isNotBlank))
+        }.distinctBy { it.type }
+        val extra = (meta["extra"] as? JsonObject)?.entries?.take(32)?.mapNotNull { (key, value) ->
+            val v = (value as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: return@mapNotNull null
+            (key to v).takeIf { key.length <= 128 && v.length <= 2048 }
+        }?.toMap().orEmpty()
+        return MusicInfo(
+            id = "sd_$id", name = name, singer = obj.string("singer"), source = KnownSources.SD,
+            interval = obj.string("interval").takeIf(String::isNotBlank),
+            meta = MusicInfoMetaOnline(id, meta.string("albumName"), meta.picture("picUrl"),
+                types, meta.id("albumId"), extra)
+        )
+    }
+
+    fun search(obj: JsonObject, page: Int, limit: Int): SearchResult {
+        verifyPage(obj, page)
+        val rows = obj.items().mapNotNull { (it as? JsonObject)?.let(::song) }
+            .distinctBy { it.id }.take(limit)
+        return SearchResult(rows, obj.long("total").coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            page, limit)
+    }
+
+    fun words(obj: JsonObject): List<String> = obj.items().mapNotNull {
+        (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull?.takeIf(String::isNotBlank)
+    }.distinct().take(30)
+
+    private fun tag(obj: JsonObject, depth: Int): SongListTag? {
+        val id = obj.id("id") ?: return null
+        val name = obj.string("name").takeIf(String::isNotBlank) ?: return null
+        val children = if (depth < 2) obj.items("children").mapNotNull { (it as? JsonObject)?.let { o -> tag(o, depth + 1) } }
+        else emptyList()
+        return SongListTag(name, id, children.distinctBy { it.id })
+    }
+
+    fun tags(obj: JsonObject): List<SongListTag> =
+        obj.items().mapNotNull { (it as? JsonObject)?.let { o -> tag(o, 0) } }.distinctBy { it.id }
+
+    fun playlists(obj: JsonObject, page: Int, limit: Int = 100): List<SongListItem> {
+        verifyPage(obj, page)
+        return obj.items().mapNotNull {
+            val item = it as? JsonObject ?: return@mapNotNull null
+            val id = item.id("id") ?: return@mapNotNull null
+            val name = item.string("name").takeIf(String::isNotBlank) ?: return@mapNotNull null
+            SongListItem(id, name, item.picture("pic"), item.long("playCount"), item.string("author"),
+                item.string("desc"), KnownSources.SD)
+        }.distinctBy { it.id }.take(limit)
+    }
+
+    fun playlistDetail(obj: JsonObject, page: Int, limit: Int): SongListDetailResult {
+        val search = search(obj, page, limit)
+        val info = obj["info"] as? JsonObject ?: JsonObject(emptyMap())
+        return SongListDetailResult(search.list, search.total, page, limit,
+            SongListDetailInfo(info.string("name"), info.picture("pic"), info.string("desc"),
+                info.string("author"), info.long("playCount")))
+    }
+
+    fun leaderboards(obj: JsonObject): List<LeaderboardItem> = obj.items().mapNotNull {
+        val item = it as? JsonObject ?: return@mapNotNull null
+        val id = item.id("id") ?: return@mapNotNull null
+        val name = item.string("name").takeIf(String::isNotBlank) ?: return@mapNotNull null
+        LeaderboardItem(id, name, item.picture("pic"))
+    }.distinctBy { it.id }
+
+    private fun comment(obj: JsonObject, depth: Int): CommentItem? {
+        val id = obj.id("id") ?: return null
+        val replies = if (depth < 1) obj.items("replies").mapNotNull { (it as? JsonObject)?.let { o -> comment(o, depth + 1) } }
+        else emptyList()
+        return CommentItem(id, obj.string("userName"), obj.picture("avatar"), obj.string("content"),
+            obj.string("time"), obj.long("likes").coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            obj.id("userId"), emptyList(), obj.string("location").takeIf(String::isNotBlank),
+            replies, obj.long("replyCount").coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            obj.long("timestamp").takeIf { it > 0 })
+    }
+
+    fun comments(obj: JsonObject, page: Int, limit: Int): CommentResult {
+        verifyPage(obj, page)
+        val items = obj.items().mapNotNull { (it as? JsonObject)?.let { o -> comment(o, 0) } }.distinctBy { it.id }.take(limit)
+        return CommentResult(items, obj.long("total").coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            page, items.isNotEmpty() && ((obj["hasMore"] as? JsonPrimitive)?.booleanOrNull == true))
+    }
+}

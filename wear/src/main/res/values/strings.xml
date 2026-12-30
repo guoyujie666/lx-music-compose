@@ -180,6 +180,9 @@
     <string name="source_real_kg">Kugou Music</string>
     <string name="source_real_tx">QQ Music</string>
     <string name="source_real_wy">NetEase Cloud Music</string>
+    <string name="sd_requires_source">In Settings, import and enable a custom source script that supports Soda Music and this feature.</string>
+    <string name="source_sd">SD</string>
+    <string name="source_real_sd">Soda Music</string>
     <string name="source_real_mg">Migu Music</string>
     <string name="source_other">Online</string>
 

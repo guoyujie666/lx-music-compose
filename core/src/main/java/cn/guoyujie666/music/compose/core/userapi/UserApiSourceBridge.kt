@@ -21,6 +21,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -86,6 +91,11 @@ class UserApiSourceBridge(
      * Sends "request" action with { source, action: "musicUrl", info: { type, ...musicInfo } }
      */
     override suspend fun getMusicUrl(musicInfo: MusicInfo, quality: Quality): Result<String> {
+        if (musicInfo.source == KnownSources.SD) {
+            val declaration = apiInfo.sources?.get(KnownSources.SD)
+            if (declaration == null || "musicUrl" !in declaration.actions || quality !in declaration.qualitys)
+                return Result.failure(UnsupportedOperationException("SD quality not supported"))
+        }
         return sendRequest("musicUrl", musicInfo.source, mapOf(
             "type" to quality,
             "musicInfo" to buildMusicInfoJson(musicInfo)
@@ -95,20 +105,21 @@ class UserApiSourceBridge(
     }
 
     override suspend fun getLyric(musicInfo: MusicInfo): Result<LyricInfo> {
-        if ("lyric" !in sourceInfo.actions) return Result.failure(UnsupportedOperationException("Not supported"))
+        if ("lyric" !in actionsFor(musicInfo.source)) return Result.failure(UnsupportedOperationException("Not supported"))
         return sendRequest("lyric", musicInfo.source, mapOf(
             "musicInfo" to buildMusicInfoJson(musicInfo)
         )) { responseObj ->
             LyricInfo(
                 lyric = responseObj["lyric"]?.jsonPrimitive?.content ?: "",
-                tlyric = responseObj["tlyric"]?.jsonPrimitive?.content,
-                rlyric = responseObj["rlyric"]?.jsonPrimitive?.content
+                tlyric = responseObj["tlyric"]?.jsonPrimitive?.contentOrNull,
+                rlyric = responseObj["rlyric"]?.jsonPrimitive?.contentOrNull,
+                lxlyric = responseObj["lxlyric"]?.jsonPrimitive?.contentOrNull
             )
         }
     }
 
     override suspend fun getPic(musicInfo: MusicInfo): Result<String> {
-        if ("pic" !in sourceInfo.actions) return Result.failure(UnsupportedOperationException("Not supported"))
+        if ("pic" !in actionsFor(musicInfo.source)) return Result.failure(UnsupportedOperationException("Not supported"))
         return sendRequest("pic", musicInfo.source, mapOf(
             "musicInfo" to buildMusicInfoJson(musicInfo)
         )) { responseObj ->
@@ -120,6 +131,20 @@ class UserApiSourceBridge(
         Result.success(CommentResult())
     override suspend fun getNewComments(musicInfo: MusicInfo, page: Int, limit: Int): Result<CommentResult> =
         Result.success(CommentResult())
+
+    // A legacy multi-source script may declare different actions for each platform.
+    // Do not infer SD support from the first or an unrelated declaration.
+    private fun actionsFor(source: String): List<String> =
+        if (source == KnownSources.SD) apiInfo.sources?.get(source)?.actions.orEmpty()
+        else sourceInfo.actions
+
+    internal suspend fun requestSodaMetadata(action: String, info: JsonObject): Result<JsonObject> {
+        if (action !in actionsFor(KnownSources.SD)) {
+            return Result.failure(UnsupportedOperationException("SD metadata action not supported: $action"))
+        }
+        return sendRequest(action, KnownSources.SD, emptyMap(), timeoutMs = 5_000L,
+            literalInfo = info) { it }
+    }
 
     // === QuickJS-specific ===
 
@@ -235,6 +260,7 @@ class UserApiSourceBridge(
         source: String,
         info: Map<String, String>,
         timeoutMs: Long = 15000,
+        literalInfo: JsonObject? = null,
         parser: (kotlinx.serialization.json.JsonObject) -> T
     ): Result<T> {
         currentCoroutineContext().ensureActive()
@@ -244,24 +270,37 @@ class UserApiSourceBridge(
             "req_${requestCounter++}".also { pendingRequests[it] = deferred }
         }
         return try {
-            // Build info object — values starting with '{' or '[' are embedded as JSON objects/arrays
-            val infoObj = org.json.JSONObject()
-            info.forEach { (k, v) ->
-                val trimmed = v.trim()
-                infoObj.put(k, when {
-                    trimmed.startsWith("{") -> org.json.JSONObject(trimmed)
-                    trimmed.startsWith("[") -> org.json.JSONArray(trimmed)
-                    else -> v
-                })
+            val payload = if (literalInfo != null) {
+                // Typed metadata arguments: preserve numbers and user-entered strings
+                // verbatim, even when a search term begins with a JSON delimiter.
+                buildJsonObject {
+                    put("requestKey", requestKey)
+                    put("data", buildJsonObject {
+                        put("source", source)
+                        put("action", action)
+                        put("info", literalInfo)
+                    })
+                }.toString()
+            } else {
+                // Keep the existing musicUrl/lyric/pic script payload contract.
+                val infoObj = org.json.JSONObject()
+                info.forEach { (k, v) ->
+                    val trimmed = v.trim()
+                    infoObj.put(k, when {
+                        trimmed.startsWith("{") -> org.json.JSONObject(trimmed)
+                        trimmed.startsWith("[") -> org.json.JSONArray(trimmed)
+                        else -> v
+                    })
+                }
+                org.json.JSONObject().apply {
+                    put("requestKey", requestKey)
+                    put("data", org.json.JSONObject().apply {
+                        put("source", source)
+                        put("action", action)
+                        put("info", infoObj)
+                    })
+                }.toString()
             }
-            val payload = org.json.JSONObject().apply {
-                put("requestKey", requestKey)
-                put("data", org.json.JSONObject().apply {
-                    put("source", source)
-                    put("action", action)
-                    put("info", infoObj)
-                })
-            }.toString()
 
             currentCoroutineContext().ensureActive()
             if (!sendRawAction("request", payload)) {
@@ -300,21 +339,14 @@ class UserApiSourceBridge(
             }
             val result = root["result"]?.jsonObject
                 ?: return Result.failure(Exception("Missing result in script response"))
-            val data = result["data"]?.jsonObject
-                ?: result["data"]?.jsonPrimitive?.content?.let { json.parseToJsonElement(it).jsonObject }
-
-            if (data != null) {
-                Result.success(parser(data))
-            } else {
-                // For pic action, result.data might be a direct string (URL)
-                val directStr = result["data"]?.jsonPrimitive?.content
-                if (directStr != null) {
-                    // Wrap it so the parser can handle it
-                    val wrapped = json.parseToJsonElement("""{"url":"$directStr"}""").jsonObject
-                    Result.success(parser(wrapped))
-                } else {
-                    Result.failure(Exception("Cannot parse response data"))
+            when (val data = result["data"]) {
+                is JsonObject -> Result.success(parser(data))
+                is JsonPrimitive -> {
+                    val directStr = data.contentOrNull ?: return Result.failure(Exception("Empty response data"))
+                    val decoded = runCatching { json.parseToJsonElement(directStr) as? JsonObject }.getOrNull()
+                    Result.success(parser(decoded ?: JsonObject(mapOf("url" to JsonPrimitive(directStr)))))
                 }
+                else -> Result.failure(Exception("Cannot parse response data"))
             }
         } catch (e: Exception) {
             Result.failure(e)

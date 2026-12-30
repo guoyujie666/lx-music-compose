@@ -66,6 +66,11 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
     var shared by mutableStateOf(false)
     private data class Exit(val key: Any, val direction: Float)
     private var departure by mutableStateOf<Exit?>(null)
+    // Keep the commit keyed to the departing scene through NavDisplay's pop.
+    // An interrupted native entry commits without creating a custom exit.
+    private var gestureExitKey by mutableStateOf<Any?>(null)
+
+    fun hasCommittedGestureExit(key: Any): Boolean = gestureExitKey == key
     private val mounted = mutableStateSetOf<Any>()
     private var previewKey by mutableStateOf<Any?>(null)
     private val nativeTransitions = mutableMapOf<Any, Transition<EnterExitState>>()
@@ -132,6 +137,7 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
     fun holdExit(edge: Int) {
         // The dispatcher goes idle before NavDisplay disposes the outgoing scene.
         previewKey = null
+        gestureExitKey = display?.currentInfo?.scene?.key
         departure = if (nativeEntryActive()) null
         else display?.currentInfo?.scene?.let { Exit(it.key, slideDirection(edge)) }
     }
@@ -159,6 +165,7 @@ internal class BackGestureDecorator<T : Any> : SceneDecoratorStrategy<T> {
                     if (motion.nativeEntryOwner == key) motion.nativeEntryOwner = null
                     if (motion.previewKey == key) motion.previewKey = null
                     if (motion.departure?.key == key) motion.departure = null
+                    if (motion.gestureExitKey == key) motion.gestureExitKey = null
                 }
             }
             PlayerCoverScene(Modifier.fillMaxSize().onGloballyPositioned {

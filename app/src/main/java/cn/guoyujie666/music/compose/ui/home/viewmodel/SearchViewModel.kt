@@ -119,7 +119,7 @@ class SearchViewModel @Inject constructor(
         suggestionJob = viewModelScope.launch {
             delay(250)
             val words = withContext(Dispatchers.IO) {
-                searchAttempt { search.getSource(KnownSources.KW)?.tipSearch(query.trim())?.getOrThrow()?.list.orEmpty() }
+                searchAttempt { search.getSource(if (state.value.selectedSource == KnownSources.SD) KnownSources.SD else KnownSources.KW)?.tipSearch(query.trim())?.getOrThrow()?.list.orEmpty() }
                     .getOrDefault(emptyList()).filter(String::isNotBlank).distinct().take(8)
             }
             _state.value = state.value.copy(suggestions = words)
@@ -224,7 +224,7 @@ class SearchViewModel @Inject constructor(
 
     private suspend fun fetchPage(current: SearchUiState, page: Int): SearchPage {
         val all = current.selectedSource == KnownSources.ALL
-        val sources = if (all) search.allSources.filter { it.isEnabled } else listOfNotNull(search.getSource(current.selectedSource))
+        val sources = if (all) search.discoverySources(if (current.searchType == 1) "searchSongList" else "searchMusic") else listOfNotNull(search.getSource(current.selectedSource))
         val term = current.submittedQuery
         if (current.searchType == 1) {
             val incoming = querySources(sources) { it.searchSongList(term, page) }.flatten()
@@ -238,8 +238,8 @@ class SearchViewModel @Inject constructor(
         val previous = if (page == 1) emptyList() else current.results
         val unique = (previous + if (all) sortAndDedupe(tracks, term) else tracks).distinctBy { it.source to it.id }
         val songs = if (all) unique.distinctBy { it.name to it.singer } else unique
-        val more = incoming.any { it.list.isNotEmpty() && (page * limit < it.total || it.total == 0 && it.list.size >= limit) }
-        return SearchPage(songs = songs, total = maxOf(songs.size, incoming.sumOf { it.total }), hasMore = more && songs.size > previous.size)
+        val more = incoming.any { it.list.isNotEmpty() && (page.toLong() * limit < it.total || it.total == 0 && it.list.size >= limit) }
+        return SearchPage(songs = songs, total = maxOf(songs.size, incoming.sumOf { it.total.toLong() }.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()), hasMore = more && songs.size > previous.size)
     }
 
     // AggregateSearch's convenience methods flatten provider failures into empty search results.

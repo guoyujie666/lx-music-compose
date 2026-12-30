@@ -39,9 +39,16 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -93,6 +100,8 @@ class UserApiManager @Inject constructor(
     private val registeredSourceIds = ConcurrentHashMap<String, String>()
 
     // Coroutine scope for HTTP requests from scripts
+    private val sodaLoadLock = Mutex()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // Track pending HTTP requests from scripts, scoped per (engine identity, requestKey)
@@ -411,7 +420,7 @@ class UserApiManager @Inject constructor(
                         emptyMap()
                     } else {
                         val map = mutableMapOf<String, UserApiSourceInfo>()
-                        val sourceNames = listOf("kw", "kg", "tx", "wy", "mg", "local")
+                        val sourceNames = KnownSources.all
                         for (srcName in sourceNames) {
                             val srcObj = sourcesObj.optJSONObject(srcName) ?: continue
                             if (srcObj.optString("type", "") != "music") continue
@@ -440,6 +449,7 @@ class UserApiManager @Inject constructor(
                 if (!isCurrentEngine()) return@onInitOk
                 if (!initDataReceived.compareAndSet(false, true)) return@onInitOk
                 android.util.Log.d("UserApi", "onInitSuccess with data: ${initData.take(300)}")
+                prefs.edit().putStringSet("soda_actions_${apiInfo.id}", sourcesMap[KnownSources.SD]?.actions?.toSet().orEmpty()).apply()
                 if (sourcesMap.isNotEmpty()) {
                     val updatedApiInfo = apiInfo.copy(sources = sourcesMap)
                     registeredSourceIds[apiInfo.id] = sourceId
@@ -468,6 +478,7 @@ class UserApiManager @Inject constructor(
                         android.util.Log.d("UserApi", "Init failed during init window, unregistered $sourceId")
                     }
                 }
+                prefs.edit().remove("soda_actions_${apiInfo.id}").apply()
                 _status.value = UserApiStatus(
                     status = false,
                     message = error,
@@ -543,6 +554,7 @@ class UserApiManager @Inject constructor(
             val failedJobs = synchronized(engineStateLock) {
                 clearEngineCallbacks(engine)
                 if (activeEngines.remove(apiInfo.id, engine)) {
+                    prefs.edit().remove("soda_actions_${apiInfo.id}").apply()
                     loadTimeByApi.remove(apiInfo.id, loadStartTime)
                     if (registeredSourceIds.remove(apiInfo.id, sourceId)) {
                         sourceRegistry.unregister(sourceId)
@@ -594,6 +606,7 @@ class UserApiManager @Inject constructor(
         _apiList.update { list -> list.filterNot { it.id == apiId } }
         saveApiList()
         scriptsStore.edit().remove(apiId).apply()
+        prefs.edit().remove("soda_actions_$apiId").apply()
         if (getActiveId() == apiId) prefs.edit().remove("active_id").apply()
     }
 
@@ -621,6 +634,41 @@ class UserApiManager @Inject constructor(
         val api = _apiList.value.find { it.id == activeId } ?: return
         android.util.Log.d("UserApi", "autoLoadActive: loading $activeId (${api.name})")
         loadApi(api)
+    }
+
+    /** A metadata capability is only advertised by the currently selected script.
+     * Remember declarations after Wear releases an idle engine, never infer them from URL support. */
+    fun activeSodaActions(): Set<String> {
+        val id = getActiveId() ?: return emptySet()
+        val bridge = sourceRegistry.getSource("user_api_$id") as? UserApiSourceBridge
+        val declared = bridge?.apiInfo?.sources?.get(KnownSources.SD)?.actions
+        return if (bridge != null) declared.orEmpty().toSet()
+        else prefs.getStringSet("soda_actions_$id", emptySet()).orEmpty().toSet()
+    }
+
+    internal fun hasActiveSodaAction(action: String): Boolean = action in activeSodaActions()
+
+    internal fun isActiveSodaBridge(bridge: UserApiSourceBridge): Boolean =
+        getActiveId()?.let { sourceRegistry.getSource("user_api_$it") === bridge } == true
+
+    /** Lazy reload for an explicitly selected SD request (Wear may unload its idle script). */
+    internal suspend fun ensureActiveSodaBridge(): UserApiSourceBridge? = withContext(Dispatchers.IO) {
+        val id = getActiveId() ?: return@withContext null
+        val sourceId = "user_api_$id"
+        fun current(): UserApiSourceBridge? =
+            if (getActiveId() == id) sourceRegistry.getSource(sourceId) as? UserApiSourceBridge else null
+        current()?.let { return@withContext it }
+        sodaLoadLock.withLock {
+            if (getActiveId() != id) return@withLock null
+            current()?.let { return@withLock it }
+            val api = _apiList.value.find { it.id == id } ?: return@withLock null
+            if (!activeEngines.containsKey(id)) loadApi(api)
+            withTimeoutOrNull(4_000L) {
+                status.first { getActiveId() != id || (it.apiInfo?.id == id && (it.status || it.message != null)) }
+            }
+            currentCoroutineContext().ensureActive()
+            current()
+        }
     }
 
     /**

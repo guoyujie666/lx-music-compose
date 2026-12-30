@@ -41,12 +41,14 @@ internal data class WearSearchUiState(
     val hasMore: Boolean = false,
     val isLoading: Boolean = false,
     val searched: Boolean = false,
+    val needsSodaScript: Boolean = false,
 ) {
     fun withoutQuery() = WearSearchUiState(
         tab = tab,
         source = source,
         history = history,
         hotKeywords = hotKeywords,
+        needsSodaScript = needsSodaScript,
     )
 }
 
@@ -57,6 +59,7 @@ internal data class WearPlazaUiState(
     val selectedTagId: String = "",
     val selectedTagName: String = "",
     val items: List<SongListItem> = emptyList(),
+    val needsSodaScript: Boolean = false,
     val page: Int = 1,
     val hasMore: Boolean = false,
     val isLoading: Boolean = false,
@@ -71,6 +74,7 @@ internal data class WearOnlinePlaylistUiState(
     val hasMore: Boolean = false,
     val isLoading: Boolean = false,
     val isCollected: Boolean = false,
+    val needsSodaScript: Boolean = false,
 )
 
 internal data class WearLeaderboardUiState(
@@ -82,6 +86,7 @@ internal data class WearLeaderboardUiState(
     val page: Int = 1,
     val hasMore: Boolean = false,
     val isLoadingSongs: Boolean = false,
+    val needsSodaScript: Boolean = false,
 )
 
 internal fun parseSongListInput(raw: String, fallbackSource: String): Pair<String, String>? {
@@ -167,6 +172,11 @@ internal class WearDiscoverController @Inject constructor(
         }
     }
 
+    private fun needsSoda(source: String, action: String): Boolean =
+        source == KnownSources.SD && !aggregateSearch.isSodaActionAvailable(action)
+
+    private fun searchAction(tab: WearSearchTab) = if (tab == WearSearchTab.Songs) "searchMusic" else "searchSongList"
+
     // ── Search ───────────────────────────────────────────────────────────────
 
     fun ensureHotSearchLoaded() {
@@ -179,7 +189,7 @@ internal class WearDiscoverController @Inject constructor(
                 aggregateSearch.hotSearchOne(current.source).distinct().take(12)
             }
             _searchState.update {
-                if (isActive && it.source == current.source) it.copy(hotKeywords = hot) else it
+                if (isActive && it.source == current.source) it.copy(hotKeywords = hot, needsSodaScript = needsSoda(it.source, searchAction(it.tab))) else it
             }
         }
     }
@@ -187,7 +197,7 @@ internal class WearDiscoverController @Inject constructor(
     fun setSearchTab(tab: WearSearchTab) {
         val prev = _searchState.value
         if (prev.tab == tab) return
-        _searchState.update { it.copy(tab = tab) }
+        _searchState.update { it.copy(tab = tab, needsSodaScript = needsSoda(it.source, searchAction(tab))) }
         if (prev.query.isNotBlank()) {
             search(prev.query, reset = true)
         }
@@ -196,7 +206,7 @@ internal class WearDiscoverController @Inject constructor(
     fun cycleSearchSource() {
         hotSearchJob?.cancel()
         val next = nextSearchSource(_searchState.value.source)
-        _searchState.update { it.copy(source = next, hotKeywords = emptyList()) }
+        _searchState.update { it.copy(source = next, hotKeywords = emptyList(), needsSodaScript = needsSoda(next, searchAction(it.tab))) }
         ensureHotSearchLoaded()
         if (_searchState.value.query.isNotBlank()) {
             search(_searchState.value.query, reset = true)
@@ -240,6 +250,7 @@ internal class WearDiscoverController @Inject constructor(
                     hasMore = false,
                     isLoading = true,
                     searched = true,
+                    needsSodaScript = needsSoda(it.source, searchAction(it.tab)),
                 )
             }
             scope.launch {
@@ -252,20 +263,26 @@ internal class WearDiscoverController @Inject constructor(
         searchJob = scope.launch {
             when (state.tab) {
                 WearSearchTab.Songs -> {
-                    val fetched = if (state.source == KnownSources.ALL) {
+                    val pages = if (state.source == KnownSources.ALL) {
                         aggregateSearch.searchAll(trimmed, page = nextPage, limit = 15)
-                            .flatMap { it.list }
                     } else {
-                        aggregateSearch.searchOne(state.source, trimmed, page = nextPage, limit = 20).list
+                        listOf(aggregateSearch.searchOne(state.source, trimmed, page = nextPage, limit = 20))
                     }
+                    val fetched = pages.flatMap { it.list }
                     _searchState.update { cur ->
                         // Some providers return a Result even after cancellation.
                         if (!isActive) return@update cur
-                        val merged = (if (reset) emptyList() else cur.songResults) + fetched
+                        val previous = if (reset) emptyList() else cur.songResults
+                        val merged = (previous + fetched).distinctBy { "${it.source}:${it.id}" }
+                        val sdHasMore = pages.any {
+                            it.list.isNotEmpty() && if (it.total > 0) nextPage.toLong() * it.limit < it.total else it.list.size >= it.limit
+                        }
                         cur.copy(
-                            songResults = merged.distinctBy { "${it.source}:${it.id}" },
+                            songResults = merged,
                             page = nextPage,
-                            hasMore = fetched.size >= 10,
+                            hasMore = merged.size > previous.size &&
+                                (if (state.source == KnownSources.SD) sdHasMore else fetched.size >= 10),
+                            needsSodaScript = needsSoda(state.source, "searchMusic"),
                             isLoading = false,
                         )
                     }
@@ -279,11 +296,13 @@ internal class WearDiscoverController @Inject constructor(
                     _searchState.update { cur ->
                         // Some providers return a Result even after cancellation.
                         if (!isActive) return@update cur
-                        val merged = (if (reset) emptyList() else cur.listResults) + fetched
+                        val previous = if (reset) emptyList() else cur.listResults
+                        val merged = (previous + fetched).distinctBy { "${it.source}:${it.id}" }
                         cur.copy(
-                            listResults = merged.distinctBy { "${it.source}:${it.id}" },
+                            listResults = merged,
                             page = nextPage,
-                            hasMore = fetched.size >= 10,
+                            hasMore = merged.size > previous.size && fetched.size >= 10,
+                            needsSodaScript = needsSoda(state.source, "searchSongList"),
                             isLoading = false,
                         )
                     }
@@ -311,12 +330,15 @@ internal class WearDiscoverController @Inject constructor(
                 ?.getOrElse { emptyList() }.orEmpty()
                 .map { item -> if (item.source.isBlank()) item.copy(source = prev.source) else item }
             _plazaState.update { cur ->
-                val merged = (if (reset) emptyList() else cur.items) + items
+                if (!isActive || cur.source != prev.source) return@update cur
+                val previous = if (reset) emptyList() else cur.items
+                val merged = (previous + items).distinctBy { "${it.source}:${it.id}" }
                 cur.copy(
                     tags = tags,
-                    items = merged.distinctBy { "${it.source}:${it.id}" },
+                    items = merged,
                     page = nextPage,
-                    hasMore = items.size >= 10,
+                    hasMore = merged.size > previous.size && items.size >= 10,
+                    needsSodaScript = needsSoda(prev.source, "getSongList"),
                     isLoading = false,
                 )
             }
@@ -326,7 +348,7 @@ internal class WearDiscoverController @Inject constructor(
     fun cyclePlazaSource() {
         val next = nextOnlinePlatform(_plazaState.value.source)
         _plazaState.update {
-            it.copy(source = next, tags = emptyList(), selectedTagId = "", selectedTagName = "")
+            it.copy(source = next, tags = emptyList(), selectedTagId = "", selectedTagName = "", needsSodaScript = needsSoda(next, "getSongList"))
         }
         loadPlaza(reset = true)
     }
@@ -356,6 +378,7 @@ internal class WearDiscoverController @Inject constructor(
             hasMore = false,
             isLoading = true,
             isCollected = existingCollected,
+            needsSodaScript = needsSoda(source, "getSongListDetail"),
         )
         loadOnlinePlaylistPage(source, listId, page = 1, reset = true)
     }
@@ -374,8 +397,9 @@ internal class WearDiscoverController @Inject constructor(
                 ?.getSongListDetail(listId, page = page, limit = 50)
                 ?.getOrNull()
             _onlinePlaylistState.update { cur ->
+                if (!isActive || cur.source != source || cur.listId != listId) return@update cur
                 if (detail == null) {
-                    cur.copy(isLoading = false, hasMore = false)
+                    cur.copy(isLoading = false, hasMore = false, needsSodaScript = needsSoda(source, "getSongListDetail"))
                 } else {
                     val merged = (if (reset) emptyList() else cur.songs) + detail.list
                     cur.copy(
@@ -385,7 +409,8 @@ internal class WearDiscoverController @Inject constructor(
                         ),
                         songs = merged.distinctBy { it.id },
                         page = page,
-                        hasMore = detail.list.isNotEmpty() && merged.size < detail.total,
+                        hasMore = detail.list.any { it.id !in (if (reset) emptyList() else cur.songs.map { s -> s.id }) } && merged.distinctBy { it.id }.size < detail.total,
+                        needsSodaScript = false,
                         isLoading = false,
                     )
                 }
@@ -431,10 +456,10 @@ internal class WearDiscoverController @Inject constructor(
 
     fun loadLeaderboards(source: String = _leaderboardState.value.source) {
         boardJob?.cancel()
-        _leaderboardState.update { it.copy(source = source, boards = emptyList(), isLoadingBoards = true) }
+        _leaderboardState.update { it.copy(source = source, boards = emptyList(), isLoadingBoards = true, needsSodaScript = needsSoda(source, "getLeaderboards")) }
         boardJob = scope.launch {
             val boards = aggregateSearch.getSource(source)?.getLeaderboards()?.getOrElse { emptyList() }.orEmpty()
-            _leaderboardState.update { it.copy(boards = boards, isLoadingBoards = false) }
+            _leaderboardState.update { if (!isActive || it.source != source) it else it.copy(boards = boards, isLoadingBoards = false, needsSodaScript = needsSoda(source, "getLeaderboards")) }
         }
     }
 
@@ -451,6 +476,7 @@ internal class WearDiscoverController @Inject constructor(
                 page = 1,
                 hasMore = false,
                 isLoadingSongs = true,
+                needsSodaScript = needsSoda(it.source, "getLeaderboardDetail"),
             )
         }
         loadLeaderboardSongs(page = 1, reset = true)
@@ -472,12 +498,15 @@ internal class WearDiscoverController @Inject constructor(
                 ?.getLeaderboardDetail(board.id, page = page, limit = 30)
                 ?.getOrNull()
             _leaderboardState.update { state ->
+                if (!isActive || state.source != cur.source || state.selectedBoard?.id != board.id) return@update state
                 val list = res?.list.orEmpty()
-                val merged = (if (reset) emptyList() else state.songs) + list
+                val previous = if (reset) emptyList() else state.songs
+                val merged = (previous + list).distinctBy { it.id }
                 state.copy(
-                    songs = merged.distinctBy { it.id },
+                    songs = merged,
                     page = page,
-                    hasMore = list.isNotEmpty() && (res?.total ?: 0) > merged.size,
+                    hasMore = merged.size > previous.size && (res?.total ?: 0) > merged.size,
+                    needsSodaScript = needsSoda(cur.source, "getLeaderboardDetail"),
                     isLoadingSongs = false,
                 )
             }

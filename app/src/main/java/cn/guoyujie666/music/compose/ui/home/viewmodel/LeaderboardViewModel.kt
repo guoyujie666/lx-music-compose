@@ -1,5 +1,6 @@
 package cn.guoyujie666.music.compose.ui.home.viewmodel
 
+import cn.guoyujie666.music.compose.core.model.KnownSources
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cn.guoyujie666.music.compose.core.model.MusicInfo
@@ -18,7 +19,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal val leaderboardSources = listOf("kw", "kg", "tx", "wy", "mg")
+internal val leaderboardSources = KnownSources.allOnline
 
 data class LeaderboardUiState(
     val selectedSource: String = leaderboardSources.first(),

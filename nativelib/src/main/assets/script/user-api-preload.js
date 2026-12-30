@@ -149,13 +149,14 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
   const events = {
     request: null,
   }
-  const allSources = ['kw', 'kg', 'tx', 'wy', 'mg', 'local']
+  const allSources = ['kw', 'kg', 'tx', 'wy', 'mg', 'sd', 'local']
   const supportQualitys = {
     kw: ['128k', '320k', 'flac', 'flac24bit'],
     kg: ['128k', '320k', 'flac', 'flac24bit'],
     tx: ['128k', '320k', 'flac', 'flac24bit'],
     wy: ['128k', '320k', 'flac', 'flac24bit'],
     mg: ['128k', '320k', 'flac', 'flac24bit'],
+    sd: ['128k', '320k', 'flac'],
     local: [],
   }
   const supportActions = {
@@ -164,6 +165,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
     tx: ['musicUrl'],
     wy: ['musicUrl'],
     mg: ['musicUrl'],
+    sd: ['musicUrl', 'lyric', 'pic', 'searchMusic', 'tipSearch', 'hotSearch', 'searchSongList', 'getSongListTags', 'getSongList', 'getSongListDetail', 'getLeaderboards', 'getLeaderboardDetail', 'getHotComments', 'getNewComments'],
     xm: ['musicUrl'],
     local: ['musicUrl', 'lyric', 'pic'],
   }
@@ -239,6 +241,24 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
               data: verifyLyricInfo(response),
             }
             break
+          case 'searchMusic':
+          case 'tipSearch':
+          case 'hotSearch':
+          case 'searchSongList':
+          case 'getSongListTags':
+          case 'getSongList':
+          case 'getSongListDetail':
+          case 'getLeaderboards':
+          case 'getLeaderboardDetail':
+          case 'getHotComments':
+          case 'getNewComments': {
+            // Optional SD metadata extension. Never accept unbounded or non-object data.
+            if (data.source !== 'sd' || !response || typeof response !== 'object' || Array.isArray(response)) throw new Error('Invalid metadata response')
+            const json = JSON.stringify(response)
+            if (json.length > 524288) throw new Error('Metadata response exceeds limit')
+            result = { source: data.source, action: data.action, data: JSON.parse(json) }
+            break
+          }
           case 'pic':
             if (typeof response != 'string' || response.length > 2048 || !/^https?:/.test(response)) throw new Error('failed')
             result = {

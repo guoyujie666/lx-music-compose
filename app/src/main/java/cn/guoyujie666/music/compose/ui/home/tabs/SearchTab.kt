@@ -6,6 +6,7 @@
 
 package cn.guoyujie666.music.compose.ui.home.tabs
 
+import cn.guoyujie666.music.compose.core.model.KnownSources
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -57,6 +58,7 @@ fun SearchTab(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settingsVM: SettingsViewModel = hiltViewModel()
     val settings by settingsVM.settings.collectAsStateWithLifecycle()
+    val sodaActions by settingsVM.sodaActions.collectAsStateWithLifecycle()
     val player: PlayerViewModel = hiltViewModel()
     val current by player.currentMusicInfo.collectAsStateWithLifecycle()
     val library: UserListViewModel = hiltViewModel()
@@ -110,6 +112,8 @@ fun SearchTab(
                 onTypeChange = viewModel::setSearchType,
                 onSourceChange = viewModel::selectSource,
             )
+            SodaSourceNotice(state.selectedSource == KnownSources.SD &&
+                (if (state.searchType == 1) "searchSongList" else "searchMusic") !in sodaActions)
             if (!state.hasSearched) {
                 SearchDiscovery(
                     state = state,
@@ -173,7 +177,7 @@ fun SearchTab(
     }
 }
 
-private val searchSources = listOf("all", "kw", "kg", "tx", "wy", "mg")
+private val searchSources = listOf(KnownSources.ALL) + KnownSources.allOnline
 
 @Composable
 private fun SearchFilters(type: Int, source: String, useAlias: Boolean, onTypeChange: (Int) -> Unit, onSourceChange: (String) -> Unit) {

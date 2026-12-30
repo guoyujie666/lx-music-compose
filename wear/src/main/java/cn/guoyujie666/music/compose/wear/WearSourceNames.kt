@@ -18,6 +18,7 @@ internal fun wearSourceName(source: String): String {
         KnownSources.TX -> if (real) R.string.source_real_tx else R.string.source_tx
         KnownSources.WY -> if (real) R.string.source_real_wy else R.string.source_wy
         KnownSources.MG -> if (real) R.string.source_real_mg else R.string.source_mg
+        KnownSources.SD -> if (real) R.string.source_real_sd else R.string.source_sd
         else -> R.string.source_other
     }
     return stringResource(label)

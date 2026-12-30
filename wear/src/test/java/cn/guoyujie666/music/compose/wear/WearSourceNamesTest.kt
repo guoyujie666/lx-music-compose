@@ -57,7 +57,7 @@ class WearSourceNamesTest {
     }
 
     @Test
-    fun changingStyleRelabelsOnlyTheFiveOnlinePlatforms() {
+    fun changingStyleRelabelsOnlyTheSixOnlinePlatforms() {
         val style = mutableStateOf("alias")
         compose.setContent {
             WearMusicScaffold(isWatch = true, sourceNameType = style.value) {
@@ -74,6 +74,7 @@ class WearSourceNamesTest {
             "tx" to ("小秋 (tx)" to "企鹅音乐"),
             "wy" to ("小芸 (wy)" to "网易音乐"),
             "mg" to ("小蜜 (mg)" to "咪咕音乐"),
+            "sd" to ("小汽 (sd)" to "汽水音乐"),
         )
         for (type in listOf("alias", "real", "alias")) {
             style.value = type

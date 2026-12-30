@@ -197,6 +197,7 @@ object Strings {
         "source_alias_tx" to "小秋音乐",
         "source_alias_wy" to "小芸音乐",
         "source_alias_mg" to "小蜜音乐",
+        "source_alias_sd" to "小汽音乐",
 
         // MyList
         "new_playlist" to "新建列表",
@@ -285,6 +286,8 @@ object Strings {
         "src_tx" to "企鹅音乐",
         "src_wy" to "网易音乐",
         "src_mg" to "咪咕音乐",
+        "src_sd" to "汽水音乐",
+        "sd_requires_source" to "请在设置中导入并启用支持汽水音乐及此功能的自定义音源脚本。",
 
         // SongList tab
         "discover" to "发现",
@@ -444,6 +447,9 @@ object Strings {
         "src_tx" to "QQ Music", "source_alias_tx" to "小秋音乐",
         "src_wy" to "NetEase Cloud Music", "source_alias_wy" to "小芸音乐",
         "src_mg" to "Migu Music", "source_alias_mg" to "小蜜音乐",
+        "src_sd" to "Soda Music",
+        "sd_requires_source" to "In Settings, import and enable a custom source script that supports Soda Music and this feature.",
+        "source_alias_sd" to "小汽音乐",
         "use_real_source_name" to "Use Real Source Name",
         "use_real_source_name_desc" to "Show origin platform names",
         "layout" to "Layout", "enable_tab_scroll" to "Enable Tab Scroll",

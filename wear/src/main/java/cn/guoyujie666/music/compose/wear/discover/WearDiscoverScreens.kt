@@ -284,6 +284,7 @@ internal fun WearSearchScreen(
                 }
             }
 
+            if (uiState.needsSodaScript) { item { SodaScriptNotice() } }
             if (uiState.isLoading && uiState.songResults.isEmpty() && uiState.listResults.isEmpty()) {
                 item {
                     CircularProgressIndicator(modifier = Modifier.padding(vertical = 12.dp).size(24.dp))
@@ -539,6 +540,7 @@ internal fun WearSongListPlazaScreen(
                     )
                 }
             }
+            if (uiState.needsSodaScript) { item { SodaScriptNotice() } }
             if (uiState.isLoading && uiState.items.isEmpty()) {
                 item { CircularProgressIndicator(modifier = Modifier.padding(vertical = 12.dp).size(24.dp)) }
             } else if (uiState.items.isEmpty()) {
@@ -717,6 +719,7 @@ internal fun WearOnlinePlaylistScreen(
                     }
                 }
             }
+            if (uiState.needsSodaScript) { item { SodaScriptNotice() } }
             if (uiState.isLoading && uiState.songs.isEmpty()) {
                 item { CircularProgressIndicator(modifier = Modifier.padding(vertical = 12.dp).size(24.dp)) }
             } else {
@@ -806,6 +809,7 @@ internal fun WearLeaderboardScreen(
                     label = { Text(wearSourceName(uiState.source), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                 )
             }
+            if (uiState.needsSodaScript) { item { SodaScriptNotice() } }
             if (uiState.isLoadingBoards) {
                 item { CircularProgressIndicator(modifier = Modifier.padding(vertical = 12.dp).size(24.dp)) }
             } else if (uiState.boards.isEmpty()) {
@@ -884,6 +888,7 @@ internal fun WearLeaderboardDetailScreen(
                     )
                 }
             }
+            if (uiState.needsSodaScript) { item { SodaScriptNotice() } }
             if (uiState.isLoadingSongs && uiState.songs.isEmpty()) {
                 item { CircularProgressIndicator(modifier = Modifier.padding(vertical = 12.dp).size(24.dp)) }
             } else {
@@ -1011,4 +1016,16 @@ private fun OnlineTrackSwipeRow(
             transformation = transformation,
         )
     }
+}
+
+
+@Composable
+private fun SodaScriptNotice() {
+    Text(
+        stringResource(R.string.sd_requires_source),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+    )
 }

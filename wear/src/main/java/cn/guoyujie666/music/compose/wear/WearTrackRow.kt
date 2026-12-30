@@ -161,6 +161,7 @@ internal fun aggregateSearchSourceBadge(searchSource: String, resultSource: Stri
         KnownSources.TX -> "QQ"
         KnownSources.WY -> "WY"
         KnownSources.MG -> "MG"
+        KnownSources.SD -> "SD"
         else -> null
     }
 

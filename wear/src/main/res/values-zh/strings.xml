@@ -178,6 +178,9 @@
     <string name="source_real_kg">酷狗音乐</string>
     <string name="source_real_tx">企鹅音乐</string>
     <string name="source_real_wy">网易音乐</string>
+    <string name="sd_requires_source">请在设置中导入并启用支持汽水音乐及此功能的自定义音源脚本。</string>
+    <string name="source_sd">小汽 (sd)</string>
+    <string name="source_real_sd">汽水音乐</string>
     <string name="source_real_mg">咪咕音乐</string>
     <string name="source_other">在线来源</string>
 

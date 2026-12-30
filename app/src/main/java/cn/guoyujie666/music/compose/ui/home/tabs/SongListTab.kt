@@ -2,6 +2,8 @@
 
 package cn.guoyujie666.music.compose.ui.home.tabs
 
+import cn.guoyujie666.music.compose.core.model.KnownSources
+import cn.guoyujie666.music.compose.ui.common.SodaSourceNotice
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -88,6 +90,7 @@ fun SongListTab(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settingsViewModel: SettingsViewModel = hiltViewModel()
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val sodaActions by settingsViewModel.sodaActions.collectAsStateWithLifecycle()
     var showImport by rememberSaveable { mutableStateOf(false) }
     var choosingTag by remember { mutableStateOf(false) }
     val useAlias = settings.sourceNameType == "alias"
@@ -108,6 +111,7 @@ fun SongListTab(
             scrollBehavior = topBarScroll,
         )
         Column(Modifier.widthIn(max = 1000.dp).fillMaxSize()) {
+            SodaSourceNotice(state.selectedSource == KnownSources.SD && ("getSongList" !in sodaActions || "getSongListDetail" !in sodaActions))
             key(state.selectedSource, state.selectedTagId) {
                 SongListGrid(
                     state = state,

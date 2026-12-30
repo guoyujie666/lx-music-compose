@@ -115,8 +115,24 @@ class WearSearchTest {
     }
 
     @Test
+    @Config(qualifiers = "zh-rCN-w240dp-h640dp-notround-xhdpi")
+    fun sodaMissingScriptShowsNoticeOnlyWhileCapabilityIsUnavailable() {
+        val state = mutableStateOf(WearSearchUiState(source = KnownSources.SD, needsSodaScript = true))
+        val notice = "请在设置中导入并启用支持汽水音乐及此功能的自定义音源脚本。"
+        showSearch(state)
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(notice))
+        compose.onNodeWithText(notice).assertExists()
+        compose.runOnIdle { state.value = state.value.copy(needsSodaScript = false) }
+        compose.onNodeWithText(notice).assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = state.value.copy(source = KnownSources.ALL, needsSodaScript = false)
+        }
+        compose.onNodeWithText(notice).assertDoesNotExist()
+    }
+
+    @Test
     fun sourceLabelsMatchPhoneOnlyForAggregateSearch() {
-        val sources = KnownSources.allOnline.zip(listOf("KW", "KG", "QQ", "WY", "MG"))
+        val sources = KnownSources.allOnline.zip(listOf("KW", "KG", "QQ", "WY", "MG", "SD"))
         for ((source, label) in sources) {
             assertEquals(label, aggregateSearchSourceBadge(KnownSources.ALL, source))
             assertEquals(null, aggregateSearchSourceBadge(source, source))
@@ -135,7 +151,7 @@ class WearSearchTest {
         val state = mutableStateOf(WearSearchUiState(query = "Song", searched = true, songResults = rows))
         showSearch(state)
         val list = compose.onNode(hasScrollToIndexAction())
-        for ((song, label) in rows.zip(listOf("KW", "KG", "QQ", "WY", "MG"))) {
+        for ((song, label) in rows.zip(listOf("KW", "KG", "QQ", "WY", "MG", "SD"))) {
             val match = hasText(song.name) and hasText(label) and hasText("24bit")
             list.performScrollToNode(match)
             compose.onNode(match).assertExists()

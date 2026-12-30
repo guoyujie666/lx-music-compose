@@ -1,6 +1,8 @@
 package cn.guoyujie666.music.compose.core.music
 
 import cn.guoyujie666.music.compose.core.music.sources.*
+import cn.guoyujie666.music.compose.core.model.KnownSources
+import cn.guoyujie666.music.compose.core.userapi.UserApiManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -19,8 +21,14 @@ class AggregateSearch @Inject constructor(
     private val txSource: TxSource,
     private val wySource: WySource,
     private val mgSource: MgSource,
-    private val sourceRegistry: SourceRegistry
+    private val sourceRegistry: SourceRegistry,
+    private val userApiManager: UserApiManager? = null,
 ) {
+    private val sodaSource = SodaSource(
+        hasAction = { userApiManager?.hasActiveSodaAction(it) == true },
+        activeBridge = { userApiManager?.ensureActiveSodaBridge() },
+        isCurrentBridge = { userApiManager?.isActiveSodaBridge(it) == true },
+    )
     init {
         // Register built-in sources so SourceRegistry has a complete view
         allSources.forEach { sourceRegistry.register(it) }
@@ -28,13 +36,19 @@ class AggregateSearch @Inject constructor(
 
     fun getSource(id: String): MusicSource? = when (id) {
         "kw" -> kwSource; "kg" -> kgSource; "tx" -> txSource; "wy" -> wySource; "mg" -> mgSource
+        KnownSources.SD -> sodaSource
         else -> null
     }
 
-    val allSources: List<MusicSource> get() = listOf(kwSource, kgSource, txSource, wySource, mgSource)
+    val allSources: List<MusicSource> get() = listOf(kwSource, kgSource, txSource, wySource, mgSource, sodaSource)
+
+    fun isSodaActionAvailable(action: String): Boolean = userApiManager?.hasActiveSodaAction(action) == true
+
+    fun discoverySources(action: String = "searchMusic"): List<MusicSource> =
+        allSources.filter { if (it.sourceId == KnownSources.SD) isSodaActionAvailable(action) else it.isEnabled }
 
     suspend fun searchAll(keyword: String, page: Int = 1, limit: Int = 30): List<SearchResult> = coroutineScope {
-        allSources.filter { it.isEnabled }.map { src ->
+        discoverySources("searchMusic").map { src ->
             async { src.searchMusic(keyword, page, limit).getOrElse { SearchResult() } }
         }.map { it.await() }
     }
@@ -44,7 +58,7 @@ class AggregateSearch @Inject constructor(
     }
 
     suspend fun searchSongListAll(keyword: String, page: Int = 1): List<SongListItem> = coroutineScope {
-        allSources.filter { it.isEnabled }.map { src ->
+        discoverySources("searchSongList").map { src ->
             async { src.searchSongList(keyword, page).getOrElse { emptyList() } }
         }.flatMap { it.await() }
     }
@@ -54,7 +68,7 @@ class AggregateSearch @Inject constructor(
     }
 
     suspend fun hotSearchAll(): Map<String, List<String>> = coroutineScope {
-        allSources.filter { it.isEnabled }.map { src ->
+        discoverySources("hotSearch").map { src ->
             async { src.sourceId to src.hotSearch().getOrElse { emptyList() } }
         }.map { it.await() }.toMap()
     }

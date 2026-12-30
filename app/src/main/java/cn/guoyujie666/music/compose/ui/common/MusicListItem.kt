@@ -54,7 +54,7 @@ fun QualityBadge(quality: String, modifier: Modifier = Modifier, color: Color = 
 
 // ── Source badge ─────────────────────────────────────────────
 
-private val sourceLabels = mapOf("kw" to "KW", "kg" to "KG", "tx" to "QQ", "wy" to "WY", "mg" to "MG")
+private val sourceLabels = mapOf("kw" to "KW", "kg" to "KG", "tx" to "QQ", "wy" to "WY", "mg" to "MG", "sd" to "SD")
 
 var globalSourceNameType: String = "real"
 

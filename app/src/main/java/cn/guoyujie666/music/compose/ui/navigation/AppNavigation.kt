@@ -1,5 +1,7 @@
 package cn.guoyujie666.music.compose.ui.navigation
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.LinearEasing
@@ -52,9 +54,9 @@ import cn.guoyujie666.music.compose.ui.playdetail.components.ArtworkPage
 import cn.guoyujie666.music.compose.ui.songlistdetail.SonglistDetailScreen
 import cn.guoyujie666.music.compose.ui.theme.LocalThemeColors
 
-private const val MIUIX_PAGE_SLIDE = "navigation.miuix.slide"
-private const val PLAYER_TRANSITION_ROLE = "playback.cover.role"
-private const val PLAYER_FROM_MINI = "playback.cover.fromMini"
+internal const val MIUIX_PAGE_SLIDE = "navigation.miuix.slide"
+internal const val PLAYER_TRANSITION_ROLE = "playback.cover.role"
+internal const val PLAYER_FROM_MINI = "playback.cover.fromMini"
 
 private fun Scene<NavKey>.playerTransitionRole(): PlayerTransitionRoute =
     entries.lastOrNull()?.metadata?.get(PLAYER_TRANSITION_ROLE) as? PlayerTransitionRoute
@@ -68,6 +70,54 @@ internal fun slidePages(direction: Int, shared: Boolean) =
     (if (shared) slideInHorizontally(tween(300, easing = LinearEasing)) { -direction * it }
      else EnterTransition.None) togetherWith
         slideOutHorizontally(tween(300, easing = LinearEasing)) { direction * it }
+
+internal enum class NavigationPopMotion { NONE, SHARED_SLIDE, PLAYER_COVER, PAGE_SLIDE, EXPRESSIVE }
+
+/**
+ * A direct pop has not moved the pages yet. Only a completed interactive
+ * return should keep the old, already-settled gesture transition.
+ */
+internal fun navigationPopMotion(
+    sharedBackground: Boolean,
+    gestureCommitted: Boolean,
+    from: PlayerTransitionRoute,
+    to: PlayerTransitionRoute,
+    playerFromMini: Boolean,
+    coverSettled: Boolean,
+    leavingSlidePage: Boolean,
+): NavigationPopMotion = when {
+    sharedBackground -> if (gestureCommitted) NavigationPopMotion.NONE else NavigationPopMotion.SHARED_SLIDE
+    usesPlayerCoverTransition(from, to, playerFromMini, coverSettled) -> NavigationPopMotion.PLAYER_COVER
+    gestureCommitted && to == PlayerTransitionRoute.HOME -> NavigationPopMotion.NONE
+    leavingSlidePage -> NavigationPopMotion.PAGE_SLIDE
+    else -> NavigationPopMotion.EXPRESSIVE
+}
+
+internal fun AnimatedContentTransitionScope<Scene<NavKey>>.appPopTransitionSpec(
+    sharedBackground: Boolean,
+    gestureCommitted: Boolean,
+    coverSettled: Boolean,
+    predictiveBackHandler: PredictiveBackAnimationHandler,
+): ContentTransform = when (navigationPopMotion(
+    sharedBackground = sharedBackground,
+    gestureCommitted = gestureCommitted,
+    from = initialState.playerTransitionRole(),
+    to = targetState.playerTransitionRole(),
+    playerFromMini = initialState.playerFromMini(),
+    coverSettled = coverSettled,
+    leavingSlidePage = initialState.entries.lastOrNull()?.metadata?.get(MIUIX_PAGE_SLIDE) == true,
+)) {
+    NavigationPopMotion.NONE -> EnterTransition.None togetherWith ExitTransition.None
+    NavigationPopMotion.SHARED_SLIDE -> slidePages(direction = 1, shared = true)
+    NavigationPopMotion.PLAYER_COVER -> playerCoverSceneTransform(opening = false)
+    NavigationPopMotion.PAGE_SLIDE -> defaultPopTransitionSpec<NavKey>().invoke(this)
+    NavigationPopMotion.EXPRESSIVE -> with(predictiveBackHandler) { onPopTransitionSpec() }
+}
+
+// An outgoing page can still be mounted for its animation. Never let a
+// second click on its old back button pop an unrelated entry underneath.
+internal fun Navigator.acceptsEntryBack(expected: NavKey, gestureInProgress: Boolean): Boolean =
+    canGoBack() && current() == expected && !gestureInProgress
 
 @Composable
 fun AppNavigation(backGestures: BackGestureSettings) {
@@ -90,6 +140,7 @@ fun AppNavigation(backGestures: BackGestureSettings) {
     // current navigation animation is a mini↔player artwork transition.
     val coverTransitionRequested = remember { mutableStateOf(false) }
     val openingFromMini = remember { mutableStateOf(false) }
+    val motion = remember { BackGestureDecorator<NavKey>() }
 
     CompositionLocalProvider(
         LocalNavigator provides navigator,
@@ -104,6 +155,10 @@ fun AppNavigation(backGestures: BackGestureSettings) {
             )
             openingFromMini.value = false
             navigator.pop()
+        }
+
+        fun onEntryBack(expected: NavKey) {
+            if (navigator.acceptsEntryBack(expected, motion.activeBackProgress() != null)) onBack()
         }
 
         val entries = rememberDecoratedNavEntries(
@@ -127,7 +182,7 @@ fun AppNavigation(backGestures: BackGestureSettings) {
                     )
                 }) { key ->
                     PlayDetailScreen(
-                        onBack = onBack,
+                        onBack = { onEntryBack(key) },
                         onShowComment = {
                             coverTransitionRequested.value = false
                             openingFromMini.value = false
@@ -145,13 +200,13 @@ fun AppNavigation(backGestures: BackGestureSettings) {
                 }
 
                 entry<SonglistDetailRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true, PLAYER_TRANSITION_ROLE to PlayerTransitionRoute.MINI_DETAIL)) { key ->
-                    ArtworkPage { SonglistDetailScreen(listId = key.listId, source = key.source, onBack = onBack) }
+                    ArtworkPage { SonglistDetailScreen(listId = key.listId, source = key.source, onBack = { onEntryBack(key) }) }
                 }
 
-                entry<CommentRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true)) {
+                entry<CommentRoute>(clazzContentKey = { it.toString() }, metadata = mapOf(MIUIX_PAGE_SLIDE to true)) { key ->
                     ArtworkPage {
                         CompositionLocalProvider(LocalMiniPlayerBottomPadding provides 0.dp) {
-                            CommentScreen(onBack = onBack)
+                            CommentScreen(onBack = { onEntryBack(key) })
                         }
                     }
                 }
@@ -164,14 +219,13 @@ fun AppNavigation(backGestures: BackGestureSettings) {
                 }) { key ->
                     ArtworkPage {
                         SettingsMiniDockPadding(key) {
-                            SettingsCategoryDetail(category = key.category, onBack = onBack)
+                            SettingsCategoryDetail(category = key.category, onBack = { onEntryBack(key) })
                         }
                     }
                 }
             }
         )
 
-        val motion = remember { BackGestureDecorator<NavKey>() }
         val sceneState = rememberSceneState(
             entries = entries,
             sceneStrategies = listOf(SinglePaneSceneStrategy()),
@@ -233,17 +287,12 @@ fun AppNavigation(backGestures: BackGestureSettings) {
                         ),
                         predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
                         popTransitionSpec = {
-                            val from = initialState.playerTransitionRole()
-                            val to = targetState.playerTransitionRole()
-                            val leavingSlidePage = initialState.entries.lastOrNull()?.metadata?.get(MIUIX_PAGE_SLIDE) == true
-                            when {
-                                sharedBackground -> EnterTransition.None togetherWith ExitTransition.None
-                                usesPlayerCoverTransition(from, to, initialState.playerFromMini(), coverSettled.value) ->
-                                    playerCoverSceneTransform(opening = false)
-                                to == PlayerTransitionRoute.HOME -> EnterTransition.None togetherWith ExitTransition.None
-                                leavingSlidePage -> defaultPopTransitionSpec<NavKey>().invoke(this)
-                                else -> with(predictiveBackHandler) { onPopTransitionSpec() }
-                            }
+                            appPopTransitionSpec(
+                                sharedBackground = sharedBackground,
+                                gestureCommitted = motion.hasCommittedGestureExit(initialState.key),
+                                coverSettled = coverSettled.value,
+                                predictiveBackHandler = predictiveBackHandler,
+                            )
                         },
                         transitionSpec = {
                             if (sharedBackground) slidePages(direction = -1, shared = true)

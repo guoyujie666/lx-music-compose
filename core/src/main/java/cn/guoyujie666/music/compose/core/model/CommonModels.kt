@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 // === Source Types ===
 
-typealias OnlineSource = String  // "kw" | "kg" | "tx" | "wy" | "mg"
+typealias OnlineSource = String  // "kw" | "kg" | "tx" | "wy" | "mg" | "sd"
 typealias Source = String       // OnlineSource | "local" | "all" | custom user_api_*
 
 object KnownSources {
@@ -13,12 +13,13 @@ object KnownSources {
     const val TX = "tx"
     const val WY = "wy"
     const val MG = "mg"
+    const val SD = "sd"
     const val BD = "bd"
     const val XM = "xm"
     const val LOCAL = "local"
     const val ALL = "all"
 
-    val allOnline: List<OnlineSource> = listOf(KW, KG, TX, WY, MG)
+    val allOnline: List<OnlineSource> = listOf(KW, KG, TX, WY, MG, SD)
     val all: List<Source> = allOnline + LOCAL
 }
 

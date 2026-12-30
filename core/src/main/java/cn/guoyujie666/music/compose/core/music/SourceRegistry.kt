@@ -27,7 +27,8 @@ class SourceRegistry @Inject constructor() {
     private val sourceInfoList = mutableListOf<SourceInfo>()
 
     fun register(source: MusicSource) = synchronized(lock) {
-        sources[source.sourceId] = source
+        val replaced = sources.put(source.sourceId, source)
+        if (replaced is UserApiSource && replaced !== source) replaced.destroy()
         sourceInfoList.removeAll { it.id == source.sourceId }
         sourceInfoList.add(
             SourceInfo(
@@ -45,7 +46,7 @@ class SourceRegistry @Inject constructor() {
     }
 
     fun unregister(sourceId: OnlineSource) = synchronized(lock) {
-        sources.remove(sourceId)
+        (sources.remove(sourceId) as? UserApiSource)?.destroy()
         sourceInfoList.removeAll { it.id == sourceId }
     }
 

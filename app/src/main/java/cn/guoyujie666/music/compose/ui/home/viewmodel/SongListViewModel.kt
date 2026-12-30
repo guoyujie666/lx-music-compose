@@ -1,5 +1,6 @@
 package cn.guoyujie666.music.compose.ui.home.viewmodel
 
+import cn.guoyujie666.music.compose.core.model.KnownSources
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cn.guoyujie666.music.compose.core.music.AggregateSearch
@@ -21,7 +22,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal val songListSourceIds = listOf("kw", "kg", "tx", "wy", "mg")
+internal val songListSourceIds = KnownSources.allOnline
 
 private fun SongListItem.browseKey() = "$source:$id"
 

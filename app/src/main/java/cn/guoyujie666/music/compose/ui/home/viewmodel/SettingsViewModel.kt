@@ -1,5 +1,6 @@
 package cn.guoyujie666.music.compose.ui.home.viewmodel
 
+import cn.guoyujie666.music.compose.core.model.KnownSources
 import android.content.Context
 import cn.guoyujie666.music.compose.BuildConfig
 import cn.guoyujie666.music.compose.core.update.UpdateManager
@@ -133,10 +134,14 @@ class SettingsViewModel @Inject constructor(
         userApiManager.apiList,
         userApiManager.status
     ) { apiList, status ->
-        val builtIn = listOf("kw", "kg", "tx", "wy", "mg")
+        val builtIn = KnownSources.allOnline
         val userSources = apiList.map { "user_api_${it.id}" }
         builtIn + userSources
-    }.stateIn(viewModelScope, SharingStarted.Lazily, listOf("kw", "kg", "tx", "wy", "mg"))
+    }.stateIn(viewModelScope, SharingStarted.Lazily, KnownSources.allOnline)
+
+    val sodaActions: StateFlow<Set<String>> = combine(userApiManager.apiList, userApiManager.status) { _, _ ->
+        userApiManager.activeSodaActions()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), userApiManager.activeSodaActions())
 
     private fun formatSize(bytes: Long): String = when {
         bytes < 1024 -> "$bytes B"
