@@ -1,13 +1,11 @@
 package cn.guoyujie666.music.compose.wear
 
 import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -33,6 +31,7 @@ import cn.guoyujie666.music.compose.wear.download.WearDownloadController
 import cn.guoyujie666.music.compose.wear.download.WearEnqueueDownloadResult
 import cn.guoyujie666.music.compose.wear.filepicker.WearFileRepository
 import cn.guoyujie666.music.compose.wear.filepicker.WearStorageRoot
+import cn.guoyujie666.music.compose.wear.filepicker.tryLaunchWearAllFilesSettings
 import cn.guoyujie666.music.compose.wear.library.WearBackupActionResult
 import cn.guoyujie666.music.compose.wear.library.WearLibraryController
 import cn.guoyujie666.music.compose.wear.library.toLocalMusicInfoFallback
@@ -640,20 +639,11 @@ class WearActivity : ComponentActivity() {
             requestStoragePermission.launch(if (write) Manifest.permission.WRITE_EXTERNAL_STORAGE else audioPermission)
             return
         }
-        val pkgUri = Uri.fromParts("package", packageName, null)
-        val intents = listOf(
-            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkgUri),
-            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-        )
-        for (intent in intents) {
-            try {
-                requestAllFiles.launch(intent)
-                return
-            } catch (_: ActivityNotFoundException) {
-                // Watch OEM builds may omit the system all-files settings activity; stay in app-dir fallback.
-            }
+        if (!tryLaunchWearAllFilesSettings(packageName) { requestAllFiles.launch(it) }) {
+            Log.i("WearFilePicker", "All-files access settings unavailable or denied on this watch")
+            refreshStorageAccess()
+            Toast.makeText(this, R.string.file_picker_all_files_settings_unavailable, Toast.LENGTH_LONG).show()
         }
-        Log.i("WearFilePicker", "All-files access settings activity unavailable on this watch")
     }
 
     private fun refreshLibrary() {

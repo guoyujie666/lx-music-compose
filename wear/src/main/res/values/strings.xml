@@ -94,6 +94,7 @@
     <string name="file_picker_up">Parent folder</string>
     <string name="file_picker_empty">Empty folder</string>
     <string name="file_picker_all_files_needed">Storage access required</string>
+    <string name="file_picker_all_files_settings_unavailable">Storage permission settings unavailable. You can still use app folders.</string>
     <string name="file_picker_grant_access">Grant storage access</string>
     <string name="file_picker_select_dir">Use this folder</string>
     <string name="file_picker_selected">Selected: %1$s</string>
