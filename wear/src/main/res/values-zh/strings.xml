@@ -320,6 +320,7 @@
     <string name="setting_trial_bottom">添加到底部</string>
     <string name="setting_play_quality">默认播放音质</string>
     <string name="setting_audio_offload">Audio Offload 省电</string>
+    <string name="setting_fast_toggle_source">快速换源</string>
     <string name="setting_audio_offload_sub">手表硬件卸载降低功耗</string>
     <string name="setting_startup_autoplay">启动自动播放</string>
     <string name="setting_save_play_time">断点续播</string>

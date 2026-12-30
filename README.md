@@ -129,6 +129,13 @@
 
 <p><img width="100%" src="https://github.com/lyswhut/lx-music-mobile/blob/master/doc/images/app.png" alt="lx-music mobile UI"></p> -->
 
+## 第三方歌词发布组件
+
+手机端可选的 SuperLyric 歌词发布使用未修改的 [SuperLyricApi 4.0](https://github.com/HChenX/SuperLyricApi/tree/eb8d91dbf7dcda6225338dbe9064149315e32e6a)，Copyright (C) 2025–2026 HChenX。
+上游仓库的 LICENSE 为 LGPL 2.1，而 4.0 源文件标头注明 LGPL 3.0 或更高版本；在明确上游授权版本前，应用内“开源库”保留两种许可证文本及 LGPL 3.0 引用的 GPL 3.0。
+该库的完整源代码见上述固定提交，可以在本项目 Gradle 构建中替换此依赖并重新编译应用；它不受本项目 Apache 2.0 补充协议的约束。
+启用功能需要 Android 8.0 或更高版本及兼容的 SuperLyric 服务；默认关闭，与通过 MediaSession 标题传输的蓝牙歌词互斥。
+
 ## 项目协议
 
 本项目基于 [Apache License 2.0](LICENSE) 许可证发行，以下协议是对于 Apache License 2.0 的补充，如有冲突，以以下协议为准。

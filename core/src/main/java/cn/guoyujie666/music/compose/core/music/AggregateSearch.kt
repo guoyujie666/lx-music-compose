@@ -1,7 +1,13 @@
 package cn.guoyujie666.music.compose.core.music
 
 import cn.guoyujie666.music.compose.core.music.sources.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.coroutineScope
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -56,4 +62,46 @@ class AggregateSearch @Inject constructor(
     suspend fun hotSearchOne(sourceId: String): List<String> {
         return getSource(sourceId)?.hotSearch()?.getOrElse { emptyList() } ?: emptyList()
     }
+}
+
+/** Independent budgets for fallback metadata lookup. Keep normal search and download
+ * semantics intact. Kg/Kw use cancellable OkHttp; legacy Tx/Wy/Mg are isolated
+ * individually because their existing blocking transports may ignore interruption. */
+suspend fun searchFallbackSources(
+    sources: List<MusicSource>,
+    keyword: String,
+    page: Int = 1,
+    limit: Int = 20,
+    timeoutMs: Long = 6_000L,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+): List<SearchResult> = coroutineScope {
+    sources.filter { it.isEnabled }.map { source ->
+        async(dispatcher) {
+            withTimeoutOrNull(timeoutMs) {
+                try {
+                    val worker = when (source) {
+                        is TxSource -> LegacyFallbackSearchWorkers.tx
+                        is WySource -> LegacyFallbackSearchWorkers.wy
+                        is MgSource -> LegacyFallbackSearchWorkers.mg
+                        else -> null
+                    }
+                    val result = (if (worker == null) {
+                        source.searchMusic(keyword, page, limit)
+                    } else {
+                        worker.run { source.searchMusic(keyword, page, limit) }
+                    }).getOrThrow()
+                    currentCoroutineContext().ensureActive()
+                    result
+                } catch (e: CancellationException) {
+                    // A provider may cancel its own inner call; only propagate
+                    // cancellation when this search scope itself was cancelled.
+                    currentCoroutineContext().ensureActive()
+                    SearchResult()
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    SearchResult()
+                }
+            } ?: SearchResult()
+        }
+    }.map { it.await() }
 }

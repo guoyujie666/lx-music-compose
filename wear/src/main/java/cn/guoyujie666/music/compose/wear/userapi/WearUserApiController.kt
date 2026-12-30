@@ -10,6 +10,10 @@ import cn.guoyujie666.music.compose.core.model.UserApiInfo
 import cn.guoyujie666.music.compose.core.model.UserApiStatus
 import cn.guoyujie666.music.compose.core.model.UserApiUpdateAlert
 import cn.guoyujie666.music.compose.core.music.AggregateSearch
+import cn.guoyujie666.music.compose.core.music.searchFallbackSources
+import cn.guoyujie666.music.compose.core.player.FastSourceFallback
+import cn.guoyujie666.music.compose.core.player.FastSourceRateLimitException
+import cn.guoyujie666.music.compose.core.player.isSourceRateLimited
 import cn.guoyujie666.music.compose.core.music.SourceRegistry
 import cn.guoyujie666.music.compose.core.userapi.UserApiManager
 import cn.guoyujie666.music.compose.core.userapi.UserApiSourceBridge
@@ -59,7 +63,7 @@ internal sealed interface WearResolveUrlResult {
         val quality: Quality? = null,
     ) : WearResolveUrlResult
     data object NoCustomSource : WearResolveUrlResult
-    data class Failed(val reason: String) : WearResolveUrlResult
+    data class Failed(val reason: String, val rateLimited: Boolean = false) : WearResolveUrlResult
 }
 
 internal fun parseUserApiScriptHeader(script: String, fallbackName: String = "Custom Source"): UserApiInfo {
@@ -257,10 +261,14 @@ internal class WearUserApiController @Inject constructor(
      * Local songs play directly; online songs strictly require a user-imported JS source, with
      * silent cross-source fallback if the primary platform fails to resolve a URL.
      */
+    private val fastFallback = FastSourceFallback(maxParallel = 2, elapsedRealtime = android.os.SystemClock::elapsedRealtime)
+
     suspend fun resolvePlayableItem(
         song: MusicInfo,
         quality: Quality = KnownQualities._128K,
         exactQuality: Boolean = false,
+        // null means a download/non-player call: preserve original serial behavior.
+        fastToggleSource: Boolean? = null,
     ): WearResolveUrlResult = withContext(Dispatchers.IO) {
         if (song.isLocal) {
             val localItem = song.toPlayableMediaItem()
@@ -280,11 +288,30 @@ internal class WearUserApiController @Inject constructor(
         }
         val candidates = if (exactQuality) listOf(quality)
             else playbackFallbackQualities(quality)
+        if (fastToggleSource == true && !exactQuality) {
+            val winner = try {
+                fastFallback.resolve(
+                    origin = song,
+                    qualities = candidates,
+                    apiId = bridge.apiInfo.id,
+                    search = { findAlternativeSources(song, limitPerSource = 4, boundedFallbackSearch = true) },
+                    resolveOrigin = { tier -> tryResolveWithBridge(bridge, song, listOf(tier), failOnRateLimit = true) },
+                    resolveAlternate = { alt, tier ->
+                        tryResolveWithBridge(bridge, alt, listOf(tier), failOnRateLimit = true)?.copy(switchedSource = true)
+                    },
+                )
+            } catch (e: FastSourceRateLimitException) {
+                return@withContext WearResolveUrlResult.Failed(e.message ?: "Source rate limited", rateLimited = true)
+            }
+            return@withContext winner ?: WearResolveUrlResult.Failed("Unable to resolve playable URL")
+        }
         tryResolveWithBridge(bridge, song, candidates)?.let { return@withContext it }
         if (exactQuality) return@withContext WearResolveUrlResult.Failed("Quality unavailable")
 
         // Silent cross-source fallback via AggregateSearch metadata + active custom JS source.
-        val alternatives = findAlternativeSources(song, limitPerSource = 4).take(4)
+        val alternatives = findAlternativeSources(
+            song, limitPerSource = 4, boundedFallbackSearch = fastToggleSource != null,
+        ).take(4)
         for (tier in candidates) {
             for (alt in alternatives) {
                 tryResolveWithBridge(bridge, alt, listOf(tier))?.let { return@withContext it.copy(switchedSource = true) }
@@ -294,12 +321,29 @@ internal class WearUserApiController @Inject constructor(
         WearResolveUrlResult.Failed("Unable to resolve playable URL")
     }
 
-    suspend fun findAlternativeSources(song: MusicInfo, limitPerSource: Int = 6): List<MusicInfo> =
+    suspend fun findAlternativeSources(
+        song: MusicInfo,
+        limitPerSource: Int = 6,
+        boundedFallbackSearch: Boolean = false,
+    ): List<MusicInfo> =
         withContext(Dispatchers.IO) {
             val keyword = listOf(song.name, song.singer).filter { it.isNotBlank() }.joinToString(" ").trim()
             if (keyword.isEmpty()) return@withContext emptyList()
-            val results = runCatching { aggregateSearch.searchAll(keyword, page = 1, limit = limitPerSource) }
-                .getOrDefault(emptyList())
+            val results = if (boundedFallbackSearch) {
+                searchFallbackSources(
+                    aggregateSearch.allSources.filter { it.sourceId != song.source },
+                    keyword, limit = limitPerSource,
+                )
+            } else {
+                try {
+                    aggregateSearch.searchAll(keyword, page = 1, limit = limitPerSource)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            currentCoroutineContext().ensureActive()
             results
                 .asSequence()
                 .flatMap { it.list.asSequence() }
@@ -369,15 +413,22 @@ internal class WearUserApiController @Inject constructor(
         bridge: UserApiSourceBridge,
         song: MusicInfo,
         candidates: List<Quality>,
+        failOnRateLimit: Boolean = false,
     ): WearResolveUrlResult.Resolved? {
         val supported = bridge.apiInfo.sources?.get(song.source)?.qualitys
         for (q in candidates) {
             if (!supported.isNullOrEmpty() && q !in supported) continue
             val url = try {
-                bridge.getMusicUrl(song, q).getOrNull()
+                val result = bridge.getMusicUrl(song, q)
+                val error = result.exceptionOrNull()
+                if (failOnRateLimit && error?.isSourceRateLimited() == true) throw FastSourceRateLimitException(error)
+                result.getOrNull()
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: FastSourceRateLimitException) {
+                throw e
+            } catch (e: Exception) {
+                if (failOnRateLimit && e.isSourceRateLimited()) throw FastSourceRateLimitException(e)
                 null
             }
             currentCoroutineContext().ensureActive()

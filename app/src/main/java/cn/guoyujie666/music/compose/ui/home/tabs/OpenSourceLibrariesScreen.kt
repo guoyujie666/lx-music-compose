@@ -66,6 +66,25 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private fun superLyricLibraryNotice(resources: android.content.res.Resources): LibraryNotice {
+    fun text(id: Int) = resources.openRawResource(id).bufferedReader().use { it.readText() }
+    return LibraryNotice(
+        id = "com.github.HChenX:SuperLyricApi",
+        name = "SuperLyricApi",
+        version = "4.0",
+        description = "Copyright (C) 2025–2026 HChenX. Unmodified API library. " +
+            "The upstream LICENSE file specifies LGPL-2.1; source headers specify LGPL-3.0-or-later. " +
+            "Both notices are preserved here; see upstream source. You may rebuild LX Music Compose using a replaced library.",
+        url = "https://github.com/HChenX/SuperLyricApi/tree/eb8d91dbf7dcda6225338dbe9064149315e32e6a",
+        licenses = listOf(
+            LicenseNotice("LGPL 2.1 (upstream LICENSE)", text(R.raw.superlyric_lgpl_2_1),
+                "https://github.com/HChenX/SuperLyricApi/blob/eb8d91dbf7dcda6225338dbe9064149315e32e6a/LICENSE"),
+            LicenseNotice("LGPL 3.0 (source headers)", text(R.raw.superlyric_lgpl_3), "https://www.gnu.org/licenses/lgpl-3.0.html"),
+            LicenseNotice("GPL 3.0 (referenced by LGPL 3.0)", text(R.raw.superlyric_gpl_3), "https://www.gnu.org/licenses/gpl-3.0.html"),
+        ),
+    )
+}
+
 @Composable
 internal fun OpenSourceLibrariesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val resources = LocalContext.current.resources
@@ -74,7 +93,13 @@ internal fun OpenSourceLibrariesScreen(onBack: () -> Unit, modifier: Modifier = 
         value = null
         value = try {
             Result.success(withContext(Dispatchers.IO) {
-                resources.openRawResource(R.raw.aboutlibraries).bufferedReader().use { parseLibraryNotices(it.readText()) }
+                val generated = resources.openRawResource(R.raw.aboutlibraries).bufferedReader().use { parseLibraryNotices(it.readText()) }
+                // The published SuperLyricApi POM has no license metadata. Add
+                // the upstream source/license notice explicitly, even if a
+                // generated entry exists but has no notice.
+                val superLyric = superLyricLibraryNotice(resources)
+                (generated.filterNot { it.id.equals(superLyric.id, ignoreCase = true) } + superLyric)
+                    .sortedBy { it.name.lowercase() }
             })
         } catch (e: CancellationException) {
             throw e

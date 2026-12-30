@@ -31,6 +31,8 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -330,6 +332,57 @@ class PlayerControllerTest {
         assertEquals(listOf("flac", "192k"), alternateTiers)
         assertEquals("192k", controller.currentQuality.value)
         assertEquals("https://audio.test/alternate/192k", loads.last().url)
+    }
+
+    @Test
+    fun fastFallbackUsesConcurrentSearchAndSameTierWinnerWithoutStalePlayback() = regression {
+        val alternateFirst = mockk<MusicSource>(relaxed = true)
+        val alternateSecond = mockk<MusicSource>(relaxed = true)
+        val stalledSearch = mockk<MusicSource>(relaxed = true)
+        val first = a.copy(id = "alternate1", source = KnownSources.WY)
+        val second = a.copy(id = "alternate2", source = KnownSources.TX)
+        every { alternateFirst.sourceId } returns first.source
+        every { alternateSecond.sourceId } returns second.source
+        every { stalledSearch.sourceId } returns KnownSources.KG
+        listOf(alternateFirst, alternateSecond, stalledSearch).forEach {
+            every { it.isEnabled } returns true
+            coEvery { it.getLyric(any()) } returns Result.success(LyricInfo())
+            coEvery { it.getPic(any()) } returns Result.success("")
+        }
+        every { registry.getSource(first.source) } returns alternateFirst
+        every { registry.getSource(second.source) } returns alternateSecond
+        every { aggregate.allSources } returns listOf(alternateFirst, alternateSecond, stalledSearch)
+        coEvery { alternateFirst.searchMusic(any(), any(), any()) } returns Result.success(SearchResult(listOf(first)))
+        coEvery { alternateSecond.searchMusic(any(), any(), any()) } returns Result.success(SearchResult(listOf(second)))
+        var searchCancelled = false
+        coEvery { stalledSearch.searchMusic(any(), any(), any()) } coAnswers {
+            try { awaitCancellation() } finally { searchCancelled = true }
+        }
+        coEvery { source.getMusicUrl(a, any()) } coAnswers { awaitCancellation() }
+        var firstCancelled = false
+        coEvery { alternateFirst.getMusicUrl(first, any()) } coAnswers {
+            try { awaitCancellation() } finally { firstCancelled = true }
+        }
+        val tried = mutableListOf<String>()
+        coEvery { alternateSecond.getMusicUrl(second, any()) } coAnswers {
+            tried += secondArg<String>()
+            delay(100)
+            Result.success("https://audio.test/winner")
+        }
+        createController(AppSetting(playQuality = "flac", fastToggleSource = true))
+        controller.playInList("main", listOf(a, b), 0)
+        advanceTimeBy(8_350)
+        runCurrent()
+        assertTrue(searchCancelled)
+        assertTrue(firstCancelled)
+        assertEquals(listOf("flac"), tried)
+        assertEquals("flac", controller.currentQuality.value)
+        assertEquals("https://audio.test/winner", loads.single().url)
+        assertEquals("A", loads.single().title)
+        assertFalse(cachedState.keys.any { "alternate1" in it })
+        controller.playNext(isAuto = false)
+        runCurrent()
+        assertEquals(listOf("A", "B"), loads.map { it.title })
     }
 
     @Test
@@ -986,7 +1039,8 @@ class PlayerControllerTest {
 
     @Test
     fun unresolvedScriptsHaveABoundedPreparationAndCanBeCancelledInDelayedSkip() = regression {
-        createController()
+        // The old 110s full budget still applies when fast source switching is disabled.
+        createController(AppSetting(fastToggleSource = false))
         val audio = urlGate()
         coEvery { source.getMusicUrl(a, any()) } coAnswers { audio.await() }
         controller.playInList("main", listOf(a, b), 0)

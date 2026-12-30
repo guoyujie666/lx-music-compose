@@ -41,6 +41,7 @@ internal enum class WearPlayerCrownMode(val key: String) {
 internal data class WearSettingsUiState(
     val screenType: WearScreenType = WearScreenType.Auto,
     val playQuality: Quality = KnownQualities._128K,
+    val fastToggleSource: Boolean = true,
     val audioOffloadEnabled: Boolean = false,
     val startupAutoPlay: Boolean = false,
     val savePlayTime: Boolean = true,
@@ -89,6 +90,7 @@ internal class WearSettingsController @Inject constructor(
                 _uiState.update { cur ->
                     cur.copy(
                         playQuality = setting.playQuality,
+                        fastToggleSource = setting.fastToggleSource,
                         trialSongsAtTop = setting.listAddMusicLocationType == "top",
                         startupAutoPlay = setting.startupAutoPlay,
                         savePlayTime = setting.isSavePlayTime,
@@ -125,6 +127,10 @@ internal class WearSettingsController @Inject constructor(
 
     fun setPlayQuality(quality: Quality) {
         updateCoreSetting { it.copy(playQuality = quality) }
+    }
+
+    fun setFastToggleSource(enabled: Boolean) {
+        updateCoreSetting { it.copy(fastToggleSource = enabled) }
     }
 
     // Legacy queue snapshots encoded true even when the user never opted in.

@@ -151,7 +151,9 @@ class KwSource @Inject constructor() : MusicSource {
     // ── Search ───────────────────────────────────────────────────
 
     override suspend fun searchMusic(keyword: String, page: Int, limit: Int): Result<SearchResult> = runCatching {
-        parseSearch(httpGet(searchUrl(keyword, page, limit)), page, limit)
+        parseSearch(SearchHttp.get(searchUrl(keyword, page, limit), mapOf(
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36",
+        )), page, limit)
     }
 
     internal fun searchUrl(keyword: String, page: Int, limit: Int): String =

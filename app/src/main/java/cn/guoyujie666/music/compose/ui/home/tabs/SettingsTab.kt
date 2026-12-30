@@ -236,6 +236,7 @@ private fun PlayerSettings(viewModel: SettingsViewModel, playerViewModel: Player
         toggle("通知栏显示封面", checked = settings.isShowNotificationImage) { viewModel.update { copy(isShowNotificationImage = it) } }
         toggle("自动清空已播放列表", checked = settings.isAutoCleanPlayedList) { viewModel.update { copy(isAutoCleanPlayedList = it) } }
         toggle("蓝牙歌词", "蓝牙设备上显示当前歌词", settings.isShowBluetoothLyric) { viewModel.update { copy(isShowBluetoothLyric = it) } }
+        superLyricSettingsRow(settings, viewModel::update)
     }
     PlaySettingsContent(playerViewModel, playbackTitle = t("playback_adjustments"))
 }

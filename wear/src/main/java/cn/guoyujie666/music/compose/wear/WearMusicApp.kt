@@ -440,6 +440,7 @@ internal data class WearPhase4Callbacks(
     val onToggleSavePlayTime: (Boolean) -> Unit = {},
     val onSelectTrialPosition: (Boolean) -> Unit = {},
     val onToggleAutoSkipFailed: (Boolean) -> Unit = {},
+    val onToggleFastSource: (Boolean) -> Unit = {},
     val onSelectSourceNameType: (String) -> Unit = {},
     val onToggleCoverColors: (Boolean) -> Unit = {},
     val onToggleShareBackground: (Boolean) -> Unit = {},
@@ -1304,6 +1305,7 @@ internal fun WearMusicApp(
                         onToggleSavePlayTime = phase4Callbacks.onToggleSavePlayTime,
                         onSelectTrialPosition = phase4Callbacks.onSelectTrialPosition,
                         onToggleAutoSkipFailed = phase4Callbacks.onToggleAutoSkipFailed,
+                        onToggleFastSource = phase4Callbacks.onToggleFastSource,
                         onSetPlayerCrownMode = phase4Callbacks.onSetPlayerCrownMode,
                     )
                 }

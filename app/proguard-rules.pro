@@ -33,3 +33,6 @@
 
 # Media3
 -dontwarn com.google.common.**
+
+# SuperLyricApi references Android ServiceManager to discover its Binder service.
+-dontwarn android.os.ServiceManager

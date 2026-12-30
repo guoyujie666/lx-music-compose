@@ -102,6 +102,9 @@ data class AppSetting(
     @SerialName("player.playQuality")
     val playQuality: Quality = KnownQualities._128K,
 
+    @SerialName("player.fastToggleSource")
+    val fastToggleSource: Boolean = true,
+
     @SerialName("player.networkPlayQualityEnabled")
     val networkPlayQualityEnabled: Boolean = false,
 
@@ -155,6 +158,9 @@ data class AppSetting(
 
     @SerialName("player.isShowBluetoothFullLyric")
     val isShowBluetoothFullLyric: Boolean = false,
+
+    @SerialName("player.isShowSuperLyric")
+    val isShowSuperLyric: Boolean = false,
 
     // === Play Detail ===
     @SerialName("playDetail.style.align")

@@ -316,6 +316,7 @@ class WearActivity : ComponentActivity() {
                     onToggleStartupAutoPlay = settingsController::setStartupAutoPlay,
                     onToggleSavePlayTime = settingsController::setSavePlayTime,
                     onToggleAutoSkipFailed = settingsController::setAutoSkipFailedTrack,
+                    onToggleFastSource = settingsController::setFastToggleSource,
                     onSelectSourceNameType = settingsController::setSourceNameType,
                     onToggleCoverColors = settingsController::setCoverColorsEnabled,
                     onToggleShareBackground = settingsController::setShareBackground,

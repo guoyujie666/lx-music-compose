@@ -30,6 +30,11 @@ dependencyResolutionManagement {
         // Chinese mirrors
         maven { url = uri("https://maven.aliyun.com/repository/public") }
         maven { url = uri("https://maven.aliyun.com/repository/google") }
+        // SuperLyricApi is published by its upstream on JitPack. Do not route
+        // unrelated dependency groups to this repository.
+        maven("https://jitpack.io") {
+            content { includeModule("com.github.HChenX", "SuperLyricApi") }
+        }
     }
 }
 

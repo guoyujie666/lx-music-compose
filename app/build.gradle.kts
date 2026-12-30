@@ -104,6 +104,10 @@ dependencies {
 
     // Media
     implementation("androidx.media:media:1.8.0")
+    // Optional phone-only SuperLyric publisher (Android 26+, service required).
+    // Upstream 4.0 JitPack AAR SHA-256: 251298c537ecc9eb1429a0f78e20c248d5944040d229e7e5283bdf9283d48493
+    implementation("com.github.HChenX:SuperLyricApi:4.0")
+
     // Media3
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")

@@ -202,6 +202,7 @@ internal fun WearPlaybackSettingsScreen(
     onToggleAutoSkipFailed: (Boolean) -> Unit,
     onSelectTrialPosition: (Boolean) -> Unit,
     onSetPlayerCrownMode: (WearPlayerCrownMode) -> Unit = {},
+    onToggleFastSource: (Boolean) -> Unit = {},
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
@@ -258,6 +259,17 @@ internal fun WearPlaybackSettingsScreen(
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     label = { Text(stringResource(R.string.setting_startup_autoplay), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            item {
+                SwitchButton(
+                    checked = uiState.fastToggleSource,
+                    onCheckedChange = onToggleFastSource,
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = { Text(stringResource(R.string.setting_fast_toggle_source), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
             }
             item {

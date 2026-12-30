@@ -120,7 +120,9 @@ internal class WearStreamResolver @Inject constructor(
         // A phone-generated stream URL may only work on the phone's network.
         val local = try {
             withTimeoutOrNull(if (exact) 6_000L else 30_000L) {
-                userApiController.resolvePlayableItem(song, quality, exact)
+                userApiController.resolvePlayableItem(
+                    song, quality, exact, fastToggleSource = if (exact) null else settingsController.uiState.value.fastToggleSource,
+                )
             }
         } catch (e: CancellationException) {
             throw e
@@ -128,6 +130,7 @@ internal class WearStreamResolver @Inject constructor(
             null
         }
         if (local is WearResolveUrlResult.Resolved) return local
+        if (local is WearResolveUrlResult.Failed && local.rateLimited) return local
         val proxy = withTimeoutOrNull(8_000L) { syncController.tryProxyResolveUrl(song, quality, exact) }
         val url = proxy?.url
         // Older phones can silently fall back and cannot confirm an exact request.

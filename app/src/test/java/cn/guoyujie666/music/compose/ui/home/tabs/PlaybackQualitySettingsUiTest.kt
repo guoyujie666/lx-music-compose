@@ -40,6 +40,10 @@ class PlaybackQualitySettingsUiTest {
             }
         }
         ui.onNodeWithText("播放音质").assertIsDisplayed()
+        ui.onNodeWithText("快速换源").assertIsDisplayed().performClick()
+        ui.runOnIdle { assertFalse(model.value.fastToggleSource) }
+        ui.onNodeWithText("快速换源").performClick()
+        ui.runOnIdle { assertTrue(model.value.fastToggleSource) }
         ui.onNodeWithText("FLAC 无损").assertIsDisplayed()
         ui.onNodeWithText("Wi-Fi 优先音质").assertDoesNotExist()
         ui.onNodeWithText("按网络设置播放音质").performClick()
@@ -70,9 +74,10 @@ class PlaybackQualitySettingsUiTest {
         try {
             manager.restoreSettings(AppSetting(playQuality = "flac"))
             manager.transformSettings { copy(networkPlayQualityEnabled = true, wifiPlayQuality = "flac24bit", mobilePlayQuality = "192k") }
-            manager.transformSettings { copy(networkPlayQualityEnabled = false, volume = 0.5f) }
+            manager.transformSettings { copy(networkPlayQualityEnabled = false, volume = 0.5f, fastToggleSource = false) }
             val persisted = SettingsManager(context).getSettings()
             assertFalse(persisted.networkPlayQualityEnabled)
+            assertFalse(persisted.fastToggleSource)
             assertEquals("flac", persisted.playQuality)
             assertEquals("flac24bit", persisted.wifiPlayQuality)
             assertEquals("192k", persisted.mobilePlayQuality)
@@ -80,6 +85,7 @@ class PlaybackQualitySettingsUiTest {
             manager.restoreSettings(AppSetting(playQuality = "320k"))
             val legacy = manager.getSettings()
             assertFalse(legacy.networkPlayQualityEnabled)
+            assertTrue(legacy.fastToggleSource)
             assertNull(legacy.wifiPlayQuality)
             assertNull(legacy.mobilePlayQuality)
             assertEquals("320k", legacy.playQuality)

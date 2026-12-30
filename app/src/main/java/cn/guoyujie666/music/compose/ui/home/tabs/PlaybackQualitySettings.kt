@@ -33,4 +33,9 @@ internal fun SettingsGroupScope.playbackQualityRows(
             choices, settings.preferredPlaybackQuality(PlaybackNetwork.Mobile),
         ) { quality -> update { copy(mobilePlayQuality = quality) } }
     }
+    toggle(
+        Strings.get("setting_fast_toggle_source"),
+        Strings.get("setting_fast_toggle_source_desc"),
+        settings.fastToggleSource,
+    ) { enabled -> update { copy(fastToggleSource = enabled) } }
 }

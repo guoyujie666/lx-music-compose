@@ -30,6 +30,9 @@ import androidx.media3.session.MediaSession
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import cn.guoyujie666.music.compose.R
+import cn.guoyujie666.music.compose.core.player.superlyric.SuperLyricBinding
+import cn.guoyujie666.music.compose.core.setting.SettingsManager
+import java.io.Closeable
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -50,6 +53,9 @@ class MusicPlaybackService : MediaLibraryService() {
 
     @Inject lateinit var exoPlayerManager: ExoPlayerManager
     @Inject lateinit var playerController: PlayerController
+    @Inject lateinit var settingsManager: SettingsManager
+
+    private var superLyricBinding: Closeable? = null
 
     private var mediaLibrarySession: MediaLibrarySession? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -140,6 +146,11 @@ class MusicPlaybackService : MediaLibraryService() {
             ))
             .build()
         mediaLibrarySession = session
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            superLyricBinding = SuperLyricBinding.bind(
+                serviceScope, session.player, exoPlayerManager, playerController, settingsManager,
+            )
+        }
         // Only the current playback order changes this custom button.
         serviceScope.bindPhoneMediaButtonPreferences(this, session, playerController) {
             if (mediaLibrarySession === session) triggerNotificationUpdate()
@@ -250,6 +261,8 @@ class MusicPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        superLyricBinding?.close()
+        superLyricBinding = null
         mediaLibrarySession?.run {
             // Do NOT release the ExoPlayer here — it's a shared singleton managed by ExoPlayerManager.
             // Only release the session binding.

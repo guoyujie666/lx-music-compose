@@ -87,6 +87,7 @@ class SettingsManager @Inject constructor(
         private val KEY_STARTUP_PUSH_PLAY_DETAIL = booleanPreferencesKey("player.startupPushPlayDetailScreen")
         private val KEY_TOGGLE_PLAY_METHOD = stringPreferencesKey("player.togglePlayMethod")
         private val KEY_PLAY_QUALITY = stringPreferencesKey("player.playQuality")
+        private val KEY_FAST_TOGGLE_SOURCE = booleanPreferencesKey("player.fastToggleSource")
         private val KEY_NETWORK_PLAY_QUALITY = booleanPreferencesKey("player.networkPlayQualityEnabled")
         private val KEY_WIFI_PLAY_QUALITY = stringPreferencesKey("player.wifiPlayQuality")
         private val KEY_MOBILE_PLAY_QUALITY = stringPreferencesKey("player.mobilePlayQuality")
@@ -105,6 +106,7 @@ class SettingsManager @Inject constructor(
         private val KEY_IS_S2T = booleanPreferencesKey("player.isS2t")
         private val KEY_IS_SHOW_BLUETOOTH_LYRIC = booleanPreferencesKey("player.isShowBluetoothLyric")
         private val KEY_IS_SHOW_BLUETOOTH_FULL_LYRIC = booleanPreferencesKey("player.isShowBluetoothFullLyric")
+        private val KEY_IS_SHOW_SUPER_LYRIC = booleanPreferencesKey("player.isShowSuperLyric")
 
         // Play Detail
         private val KEY_PLAYDETAIL_STYLE_ALIGN = stringPreferencesKey("playDetail.style.align")
@@ -238,6 +240,7 @@ class SettingsManager @Inject constructor(
             startupPushPlayDetailScreen = prefs[KEY_STARTUP_PUSH_PLAY_DETAIL] ?: false,
             togglePlayMethod = prefs[KEY_TOGGLE_PLAY_METHOD] ?: "listLoop",
             playQuality = prefs[KEY_PLAY_QUALITY] ?: KnownQualities._128K,
+            fastToggleSource = prefs[KEY_FAST_TOGGLE_SOURCE] ?: true,
             networkPlayQualityEnabled = prefs[KEY_NETWORK_PLAY_QUALITY] ?: false,
             wifiPlayQuality = prefs[KEY_WIFI_PLAY_QUALITY],
             mobilePlayQuality = prefs[KEY_MOBILE_PLAY_QUALITY],
@@ -256,6 +259,7 @@ class SettingsManager @Inject constructor(
             isS2t = prefs[KEY_IS_S2T] ?: false,
             isShowBluetoothLyric = prefs[KEY_IS_SHOW_BLUETOOTH_LYRIC] ?: false,
             isShowBluetoothFullLyric = prefs[KEY_IS_SHOW_BLUETOOTH_FULL_LYRIC] ?: false,
+            isShowSuperLyric = prefs[KEY_IS_SHOW_SUPER_LYRIC] ?: false,
 
             playDetailStyleAlign = prefs[KEY_PLAYDETAIL_STYLE_ALIGN] ?: "center",
             playDetailVerticalLrcFontSize = prefs[KEY_PLAYDETAIL_VERTICAL_LRC_FONT_SIZE] ?: 14,
@@ -417,6 +421,7 @@ class SettingsManager @Inject constructor(
         prefs[KEY_STARTUP_PUSH_PLAY_DETAIL] = update.startupPushPlayDetailScreen
         prefs[KEY_TOGGLE_PLAY_METHOD] = update.togglePlayMethod
         prefs[KEY_PLAY_QUALITY] = update.playQuality
+        prefs[KEY_FAST_TOGGLE_SOURCE] = update.fastToggleSource
         prefs[KEY_NETWORK_PLAY_QUALITY] = update.networkPlayQualityEnabled
         update.wifiPlayQuality?.let { prefs[KEY_WIFI_PLAY_QUALITY] = it } ?: prefs.remove(KEY_WIFI_PLAY_QUALITY)
         update.mobilePlayQuality?.let { prefs[KEY_MOBILE_PLAY_QUALITY] = it } ?: prefs.remove(KEY_MOBILE_PLAY_QUALITY)
@@ -435,6 +440,7 @@ class SettingsManager @Inject constructor(
         prefs[KEY_IS_S2T] = update.isS2t
         prefs[KEY_IS_SHOW_BLUETOOTH_LYRIC] = update.isShowBluetoothLyric
         prefs[KEY_IS_SHOW_BLUETOOTH_FULL_LYRIC] = update.isShowBluetoothFullLyric
+        prefs[KEY_IS_SHOW_SUPER_LYRIC] = update.isShowSuperLyric
 
         prefs[KEY_PLAYDETAIL_STYLE_ALIGN] = update.playDetailStyleAlign
         prefs[KEY_PLAYDETAIL_VERTICAL_LRC_FONT_SIZE] = update.playDetailVerticalLrcFontSize

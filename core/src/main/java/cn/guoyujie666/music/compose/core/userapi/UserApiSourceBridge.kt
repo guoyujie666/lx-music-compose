@@ -16,6 +16,10 @@ import cn.guoyujie666.music.compose.core.music.SongListItem
 import cn.guoyujie666.music.compose.core.music.SongListTag
 import cn.guoyujie666.music.compose.core.music.TipSearchResult
 import cn.guoyujie666.music.compose.core.music.UserApiSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -50,8 +54,10 @@ class UserApiSourceBridge(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     // Store pending requests for response mapping
-    private val pendingRequests = mutableMapOf<String, kotlinx.coroutines.CompletableDeferred<String>>()
+    private val pendingLock = Any()
+    private val pendingRequests = mutableMapOf<String, CompletableDeferred<String>>()
     private var requestCounter = 0L
+    private var destroyed = false
 
     // === MusicSearch (stubs — user APIs typically only handle musicUrl/lyric/pic) ===
     override suspend fun searchMusic(keyword: String, page: Int, limit: Int): Result<SearchResult> =
@@ -122,8 +128,11 @@ class UserApiSourceBridge(
     }
 
     override fun destroy() {
-        pendingRequests.values.forEach { it.completeExceptionally(Exception("Script destroyed")) }
-        pendingRequests.clear()
+        val pending = synchronized(pendingLock) {
+            destroyed = true
+            pendingRequests.values.toList().also { pendingRequests.clear() }
+        }
+        pending.forEach { it.completeExceptionally(IllegalStateException("Script destroyed")) }
     }
 
     override suspend fun sendAction(action: String, data: String): Result<Boolean> {
@@ -139,14 +148,12 @@ class UserApiSourceBridge(
      * Completes the matching pending request.
      */
     fun onScriptResponse(reqKey: String, data: String) {
-        if (reqKey.isNotEmpty()) {
-            pendingRequests[reqKey]?.complete(data)
-            return
-        }
-        // Only fallback if there's exactly one pending request (no ambiguity)
-        if (pendingRequests.size == 1) {
-            pendingRequests.values.first().complete(data)
-        }
+        // The bundled preload ALWAYS echoes the key, including legacy scripts
+        // (they return from lx.on('request'); preload builds the response envelope).
+        // An unkeyed/unknown response can be a cancelled hedge or the previous song.
+        if (reqKey.isEmpty()) return
+        val pending = synchronized(pendingLock) { pendingRequests[reqKey] }
+        pending?.complete(data)
     }
 
     /**
@@ -230,39 +237,46 @@ class UserApiSourceBridge(
         timeoutMs: Long = 15000,
         parser: (kotlinx.serialization.json.JsonObject) -> T
     ): Result<T> {
-        val requestKey = "req_${requestCounter++}"
-        val deferred = kotlinx.coroutines.CompletableDeferred<String>()
-        pendingRequests[requestKey] = deferred
-
-        // Build info object — values starting with '{' or '[' are embedded as JSON objects/arrays
-        val infoObj = org.json.JSONObject()
-        info.forEach { (k, v) ->
-            val trimmed = v.trim()
-            infoObj.put(k, when {
-                trimmed.startsWith("{") -> org.json.JSONObject(trimmed)
-                trimmed.startsWith("[") -> org.json.JSONArray(trimmed)
-                else -> v
-            })
+        currentCoroutineContext().ensureActive()
+        val deferred = CompletableDeferred<String>()
+        val requestKey = synchronized(pendingLock) {
+            if (destroyed) return Result.failure(IllegalStateException("Script destroyed"))
+            "req_${requestCounter++}".also { pendingRequests[it] = deferred }
         }
-
-        val payload = org.json.JSONObject().apply {
-            put("requestKey", requestKey)
-            put("data", org.json.JSONObject().apply {
-                put("source", source)
-                put("action", action)
-                put("info", infoObj)
-            })
-        }.toString()
-
-        sendRawAction("request", payload)
-
         return try {
-            val rawResult = kotlinx.coroutines.withTimeout(timeoutMs) { deferred.await() }
+            // Build info object — values starting with '{' or '[' are embedded as JSON objects/arrays
+            val infoObj = org.json.JSONObject()
+            info.forEach { (k, v) ->
+                val trimmed = v.trim()
+                infoObj.put(k, when {
+                    trimmed.startsWith("{") -> org.json.JSONObject(trimmed)
+                    trimmed.startsWith("[") -> org.json.JSONArray(trimmed)
+                    else -> v
+                })
+            }
+            val payload = org.json.JSONObject().apply {
+                put("requestKey", requestKey)
+                put("data", org.json.JSONObject().apply {
+                    put("source", source)
+                    put("action", action)
+                    put("info", infoObj)
+                })
+            }.toString()
+
+            currentCoroutineContext().ensureActive()
+            if (!sendRawAction("request", payload)) {
+                return Result.failure(IllegalStateException("Script request was not sent"))
+            }
+            val rawResult = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { deferred.await() }
+                ?: return Result.failure(IllegalStateException("Script request timed out"))
+            currentCoroutineContext().ensureActive()
             parseScriptResponse(rawResult, parser)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         } finally {
-            pendingRequests.remove(requestKey)
+            synchronized(pendingLock) { pendingRequests.remove(requestKey) }
         }
     }
 

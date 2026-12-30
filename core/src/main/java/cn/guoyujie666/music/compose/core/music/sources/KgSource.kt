@@ -31,10 +31,10 @@ class KgSource @Inject constructor() : MusicSource {
     private fun buildUrl(b: String, p: Map<String, String>) = p.entries.joinToString("&") { "${URLEncoder.encode(it.key,"UTF-8")}=${URLEncoder.encode(it.value,"UTF-8")}" }.let { "$b?$it" }
 
     override suspend fun searchMusic(keyword: String, page: Int, limit: Int): Result<SearchResult> = runCatching {
-        val body = httpGet(buildUrl("https://songsearch.kugou.com/song_search_v2", mapOf(
+        val body = SearchHttp.get(buildUrl("https://songsearch.kugou.com/song_search_v2", mapOf(
             "keyword" to keyword, "page" to "$page", "pagesize" to "$limit",
             "userid" to "0", "clientver" to "", "platform" to "WebFilter",
-            "filter" to "2", "iscorrection" to "1", "privilege_filter" to "0", "area_code" to "1")))
+            "filter" to "2", "iscorrection" to "1", "privilege_filter" to "0", "area_code" to "1")), mapOf("User-Agent" to "Mozilla/5.0"))
         parseSearch(body, page, limit)
     }
 

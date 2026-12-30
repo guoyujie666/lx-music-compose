@@ -20,6 +20,7 @@ import cn.guoyujie666.music.compose.core.music.AggregateSearch
 import cn.guoyujie666.music.compose.core.music.MusicSource
 import cn.guoyujie666.music.compose.core.music.SourceRegistry
 import cn.guoyujie666.music.compose.core.music.UserApiSource
+import cn.guoyujie666.music.compose.core.music.searchFallbackSources
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -142,6 +143,11 @@ class PlayerController @Inject constructor(
     // === Lyric & Cover ===
     private val _lyricLines = MutableStateFlow<List<LyricLine>>(emptyList())
     val lyricLines: StateFlow<List<LyricLine>> = _lyricLines.asStateFlow()
+
+    // External lyric consumers need request identity alongside the parsed text.
+    // A new queue entry and the old retained Media3 item can coexist while resolving.
+    private val _playbackLyricDocument = MutableStateFlow<PlaybackLyricDocument?>(null)
+    val playbackLyricDocument: StateFlow<PlaybackLyricDocument?> = _playbackLyricDocument.asStateFlow()
 
     private val _albumArt = MutableStateFlow<String?>(null)
     val albumArt: StateFlow<String?> = _albumArt.asStateFlow()
@@ -1124,6 +1130,8 @@ class PlayerController @Inject constructor(
         return true
     }
 
+    private val fastFallback = FastSourceFallback(maxParallel = 3, elapsedRealtime = SystemClock::elapsedRealtime)
+
     private fun playbackSource(song: MusicInfo, apiId: String): MusicSource? =
         if (apiId.startsWith("user_api_")) sourceRegistry.getSource(apiId)
         else sourceRegistry.getSource(song.source) ?: aggregateSearch.getSource(song.source)
@@ -1134,6 +1142,7 @@ class PlayerController @Inject constructor(
         source: MusicSource?,
         apiId: String,
         probing: Boolean = false,
+        failOnRateLimit: Boolean = false,
     ): String {
         val cached = getCachedUrl(song.id, quality)
         if (cached.isNotEmpty()) {
@@ -1148,10 +1157,18 @@ class PlayerController @Inject constructor(
                 if (!supported.isNullOrEmpty() && quality !in supported) return ""
             }
             val url = try {
-                provider.getMusicUrl(song, quality).getOrNull().orEmpty()
+                val result = provider.getMusicUrl(song, quality)
+                val error = result.exceptionOrNull()
+                if (failOnRateLimit && error?.isSourceRateLimited() == true) {
+                    throw FastSourceRateLimitException(error)
+                }
+                result.getOrNull().orEmpty()
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: FastSourceRateLimitException) {
+                throw e
+            } catch (e: Exception) {
+                if (failOnRateLimit && e.isSourceRateLimited()) throw FastSourceRateLimitException(e)
                 ""
             }
             currentCoroutineContext().ensureActive()
@@ -1236,6 +1253,7 @@ class PlayerController @Inject constructor(
         val initial = initialProgress(musicInfo, start)
         val duration = initial.maxPlayTime
         _progress.value = initial
+        _playbackLyricDocument.value = null
         _lyricLines.value = emptyList()
         val initialPic = loadCachedPic(musicInfo.id)?.takeIf(String::isNotBlank)
             ?: musicInfo.meta.picUrl?.takeIf(String::isNotBlank)
@@ -1303,23 +1321,49 @@ class PlayerController @Inject constructor(
                     s.preferredPlaybackQuality(currentPlaybackNetwork(context))
                 }
                 val resolved = withTimeoutOrNull(PREPARATION_RESOLVE_TIMEOUT_MS) {
-                    var quality = preferredQuality
-                    val attempts = if (musicInfo.isLocal) listOf(quality) else playbackFallbackQualities(quality)
-                    var url = ""
-                    for (tier in attempts) {
+                    val attempts = if (musicInfo.isLocal) listOf(preferredQuality)
+                        else playbackFallbackQualities(preferredQuality)
+                    if (s.fastToggleSource && !musicInfo.isLocal) {
+                        val winner = fastFallback.resolve(
+                            origin = musicInfo,
+                            qualities = attempts,
+                            apiId = apiSourceId,
+                            search = { findFallbackSongs(musicInfo, musicInfo.source) },
+                            resolveOrigin = { tier ->
+                                resolveUrl(musicInfo, tier, selectedSource, apiSourceId, failOnRateLimit = true)
+                                    .takeIf(String::isNotEmpty)?.let { ToggleResult(it, musicInfo, tier) }
+                            },
+                            resolveAlternate = { candidate, tier ->
+                                // Probing avoids clearing or updating shared caches for losing hedges.
+                                resolveUrl(candidate, tier, playbackSource(candidate, apiSourceId), apiSourceId,
+                                    probing = true, failOnRateLimit = true)
+                                    .takeIf(String::isNotEmpty)?.let { ToggleResult(it, candidate, tier) }
+                            },
+                        )
+                        if (winner == null) Triple("", preferredQuality, null)
+                        else {
+                            val alternate = winner.takeUnless { sameMusic(it.candidate, musicInfo) }
+                            if (alternate != null) exoPlayerManager.validateAudioCache(winner.url)
+                            Triple(winner.url, winner.quality, alternate)
+                        }
+                    } else {
+                        var quality = preferredQuality
+                        var url = ""
+                        for (tier in attempts) {
+                            currentCoroutineContext().ensureActive()
+                            quality = tier
+                            url = resolveUrl(musicInfo, tier, selectedSource, apiSourceId)
+                            if (url.isNotEmpty()) break
+                        }
                         currentCoroutineContext().ensureActive()
-                        quality = tier
-                        url = resolveUrl(musicInfo, tier, selectedSource, apiSourceId)
-                        if (url.isNotEmpty()) break
+                        val alternate = if (url.isEmpty() && !musicInfo.isLocal)
+                            tryToggleSource(musicInfo, attempts, musicInfo.source, apiSourceId) else null
+                        if (alternate != null) {
+                            url = alternate.url
+                            quality = alternate.quality
+                        }
+                        Triple(url, quality, alternate)
                     }
-                    currentCoroutineContext().ensureActive()
-                    val alternate = if (url.isEmpty() && !musicInfo.isLocal)
-                        tryToggleSource(musicInfo, attempts, musicInfo.source, apiSourceId) else null
-                    if (alternate != null) {
-                        url = alternate.url
-                        quality = alternate.quality
-                    }
-                    Triple(url, quality, alternate)
                 }
                 val (url, quality, alternate) = resolved ?: Triple("", preferredQuality, null)
                 currentCoroutineContext().ensureActive()
@@ -1438,7 +1482,13 @@ class PlayerController @Inject constructor(
     }
 
     private suspend fun publishLyrics(requestId: Long, lines: List<LyricLine>) = withContext(Dispatchers.Main) {
-        if (requestId == playbackRequestId) _lyricLines.value = lines
+        if (requestId != playbackRequestId) return@withContext
+        _lyricLines.value = lines
+        // Use the requested track's identity even when the lyrics come from
+        // a matched alternate source (MediaSession retains the requested title).
+        _playbackLyricDocument.value = _currentMusicInfo.value?.musicInfo?.let { song ->
+            PlaybackLyricDocument(requestId, song.id, song.name, song.singer, song.meta.albumName, lines)
+        }
     }
 
     private fun initialProgress(musicInfo: MusicInfo, start: Long): PlaybackProgress {
@@ -1477,6 +1527,7 @@ class PlayerController @Inject constructor(
         currentEntry = null
         publishQueue()
         _playInfo.value = PlayInfo()
+        _playbackLyricDocument.value = null
         _lyricLines.value = emptyList()
         _albumArt.value = null
         _progress.value = PlaybackProgress()
@@ -1620,73 +1671,64 @@ class PlayerController @Inject constructor(
     /** Result of auto source toggle: URL found and the candidate song info (for lyrics). */
     private data class ToggleResult(val url: String, val candidate: MusicInfo, val quality: Quality)
 
+    private suspend fun findFallbackSongs(
+        musicInfo: MusicInfo,
+        excludeSource: String?,
+    ): List<MusicInfo> {
+        val keyword = "${musicInfo.name} ${musicInfo.singer}".trim()
+        if (keyword.isBlank()) return emptyList()
+        val candidates = searchFallbackSources(
+            aggregateSearch.allSources.filter { it.sourceId != excludeSource },
+            keyword,
+        ).flatMap { it.list }
+        currentCoroutineContext().ensureActive()
+        if (candidates.isEmpty()) return emptyList()
+
+        // Match the best candidate by name + singer similarity (ported from RN's findMusic)
+        val filterStr = { s: CharSequence ->
+            s.toString().lowercase().replace(Regex("""\s|'|\.|,|，|&|"|、|\(|\)|（|）|`|~|-|<|>|\||\/|\]|\[|!|！"""), "")
+        }
+        val fName = filterStr(musicInfo.name)
+        val fSinger = filterStr(musicInfo.singer)
+
+        val scored = candidates.map { candidate ->
+            val cName = filterStr(candidate.name)
+            val cSinger = filterStr(candidate.singer)
+            var score = 0
+            if (cName == fName) score += 100
+            else if (cName.contains(fName) || fName.contains(cName)) score += 60
+            else if (cName.length > 2 && fName.length > 2) {
+                val common = cName.commonPrefixWith(fName).length + cName.commonSuffixWith(fName).length
+                if (common > 2) score += 30
+            }
+            if (cSinger == fSinger) score += 50
+            else if (cSinger.isNotEmpty() && (cSinger.contains(fSinger) || fSinger.contains(cSinger))) score += 30
+            Pair(candidate, score)
+        }
+            .filter { it.second >= 50 }
+            .sortedByDescending { it.second }
+            .map { it.first }
+
+        return scored
+    }
+
     private suspend fun tryToggleSource(
         musicInfo: MusicInfo,
         qualities: List<Quality>,
         excludeSource: String?,
         apiId: String,
     ): ToggleResult? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        var result: ToggleResult? = null
-        val keyword = "${musicInfo.name} ${musicInfo.singer}".trim()
-        android.util.Log.i("PlayerController", "toggle source start, keyword=$keyword, exclude=$excludeSource, qualities=$qualities")
-        // Search all enabled sources (except the current one)
-        val candidates = aggregateSearch.allSources
-            .filter { it.isEnabled && it.sourceId != excludeSource }
-            .flatMap { src ->
-                runCatching {
-                    src.searchMusic(keyword, 1, 20).getOrNull()?.list ?: emptyList()
-                }.getOrDefault(emptyList())
-            }
-
-        android.util.Log.i("PlayerController", "toggle source candidates from all sources: ${candidates.size}")
-        if (candidates.isEmpty()) {
-            android.util.Log.w("PlayerController", "toggle source: no candidates found")
-        } else {
-            // Match the best candidate by name + singer similarity (ported from RN's findMusic)
-            val filterStr = { s: CharSequence ->
-                s.toString().lowercase().replace(Regex("""\s|'|\.|,|，|&|"|、|\(|\)|（|）|`|~|-|<|>|\||\/|\]|\[|!|！"""), "")
-            }
-            val fName = filterStr(musicInfo.name)
-            val fSinger = filterStr(musicInfo.singer)
-
-            val scored = candidates.map { candidate ->
-                val cName = filterStr(candidate.name)
-                val cSinger = filterStr(candidate.singer)
-                var score = 0
-                if (cName == fName) score += 100
-                else if (cName.contains(fName) || fName.contains(cName)) score += 60
-                else if (cName.length > 2 && fName.length > 2) {
-                    val common = cName.commonPrefixWith(fName).length + cName.commonSuffixWith(fName).length
-                    if (common > 2) score += 30
-                }
-                if (cSinger == fSinger) score += 50
-                else if (cSinger.isNotEmpty() && (cSinger.contains(fSinger) || fSinger.contains(cSinger))) score += 30
-                Pair(candidate, score)
-            }
-                .filter { it.second >= 50 }
-                .sortedByDescending { it.second }
-                .map { it.first }
-
-            android.util.Log.i("PlayerController", "toggle source scored candidates: ${scored.map { "${it.name}@${it.source}(${it.interval})" }.take(5)}")
-
-            // Try the best permitted tier before moving down the ladder; use the same
-            // source selection/capability checks and per-tier cache lookup as the primary.
-            qualityLoop@ for (quality in qualities) {
-                for (candidate in scored) {
-                    currentCoroutineContext().ensureActive()
-                    val url = resolveUrl(candidate, quality, playbackSource(candidate, apiId), apiId)
-                    if (url.isNotEmpty()) {
-                        android.util.Log.i("PlayerController", "toggle source success: ${candidate.source}, $quality")
-                        result = ToggleResult(url, candidate, quality)
-                        break@qualityLoop
-                    }
-                }
-            }
-            if (result == null) {
-                android.util.Log.w("PlayerController", "toggle source: all candidates exhausted, no URL found")
+        val scored = findFallbackSongs(musicInfo, excludeSource)
+        // Same quality ladder and ranking as before. Only the search is concurrent
+        // when fast switching is disabled.
+        for (quality in qualities) {
+            for (candidate in scored) {
+                currentCoroutineContext().ensureActive()
+                val url = resolveUrl(candidate, quality, playbackSource(candidate, apiId), apiId)
+                if (url.isNotEmpty()) return@withContext ToggleResult(url, candidate, quality)
             }
         }
-        result
+        null
     }
 
     // ── Cache helpers ──────────────────────────────────────────

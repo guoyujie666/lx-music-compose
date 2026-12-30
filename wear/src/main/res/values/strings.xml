@@ -323,6 +323,7 @@
     <string name="setting_trial_bottom">At the bottom</string>
     <string name="setting_play_quality">Default quality</string>
     <string name="setting_audio_offload">Audio offload</string>
+    <string name="setting_fast_toggle_source">Fast source switching</string>
     <string name="setting_audio_offload_sub">Lower watch battery use</string>
     <string name="setting_startup_autoplay">Auto-play on launch</string>
     <string name="setting_save_play_time">Resume last position</string>
