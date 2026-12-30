@@ -50,3 +50,40 @@ internal class TouchMenuPositionProvider(
         return wanted.coerceIn(inset, (window - content - inset).coerceAtLeast(inset))
     }
 }
+
+/**
+ * Positions the visible menu as before; the expanded native popup window
+ * includes a transparent shadow gutter. Translate both placement and animation
+ * pivot rather than shifting the visible surface or making it wider.
+ */
+internal class ShadowInsetMenuPositionProvider(
+    private val delegate: DropdownMenuPopupPositionProvider,
+    private val gutter: Int,
+) : DropdownMenuPopupPositionProvider {
+    override var transformOrigin by mutableStateOf(TransformOrigin.Center)
+        private set
+
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val insetX = gutter.coerceAtMost(popupContentSize.width / 2)
+        val insetY = gutter.coerceAtMost(popupContentSize.height / 2)
+        val visibleSize = IntSize(
+            popupContentSize.width - 2 * insetX, popupContentSize.height - 2 * insetY,
+        )
+        val visiblePosition = delegate.calculatePosition(anchorBounds, windowSize, layoutDirection, visibleSize)
+        val x = (visiblePosition.x - insetX).coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+        val y = (visiblePosition.y - insetY).coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0))
+        val origin = delegate.transformOrigin
+        transformOrigin = TransformOrigin(
+            ((visiblePosition.x - x + origin.pivotFractionX * visibleSize.width) /
+                popupContentSize.width.coerceAtLeast(1)).coerceIn(0f, 1f),
+            ((visiblePosition.y - y + origin.pivotFractionY * visibleSize.height) /
+                popupContentSize.height.coerceAtLeast(1)).coerceIn(0f, 1f),
+        )
+        return IntOffset(x, y)
+    }
+}
