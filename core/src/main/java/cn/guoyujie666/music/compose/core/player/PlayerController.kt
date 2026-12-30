@@ -1428,7 +1428,7 @@ class PlayerController @Inject constructor(
                 showError("播放失败: ${e.message}")
                 scheduleAutoSkip(requestId)
             } finally {
-                // The manager now owns a successful handoff until actual buffering/ready.
+                // The manager now owns a successful handoff until decoder-ready.
                 // Failed requests transfer the lock to the bounded delayed auto-skip.
                 if (!handedOff && autoSkipRequestId != requestId) exoPlayerManager.endPreparingPlayback(requestId)
             }

@@ -62,6 +62,9 @@ import cn.guoyujie666.music.compose.core.R as CoreR
 import cn.guoyujie666.music.compose.wear.library.WearConfirmDialog
 import cn.guoyujie666.music.compose.wear.WearDialog
 import cn.guoyujie666.music.compose.core.update.ReleaseUpdate
+import cn.guoyujie666.music.compose.core.update.UpdateChannel
+import androidx.wear.compose.material3.RadioButton
+import androidx.wear.compose.material3.ListSubHeader
 import cn.guoyujie666.music.compose.core.update.UpdateInstaller
 import cn.guoyujie666.music.compose.core.update.UpdateState
 import cn.guoyujie666.music.compose.wear.CaptureAwareScrollIndicator
@@ -77,6 +80,8 @@ internal fun WearAboutScreen(
     onCheckUpdates: () -> Unit,
     autoCheck: Boolean = true,
     onAutoCheckChange: (Boolean) -> Unit = {},
+    channel: UpdateChannel = UpdateChannel.Stable,
+    onChannelChange: (UpdateChannel) -> Unit = {},
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
@@ -149,6 +154,23 @@ internal fun WearAboutScreen(
                     icon = { Icon(Icons.Rounded.Link, contentDescription = null) },
                     label = { Text(stringResource(R.string.about_repository)) },
                     secondaryLabel = { Text("GitHub") },
+                )
+            }
+            item {
+                ListSubHeader(
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                ) { Text(stringResource(R.string.update_channel)) }
+            }
+            items(UpdateChannel.entries, key = { "update_channel_$it" }) { option ->
+                RadioButton(
+                    selected = channel == option,
+                    onSelect = { onChannelChange(option) },
+                    modifier = Modifier.fillMaxWidth()
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = { Text(stringResource(if (option == UpdateChannel.Ci) R.string.update_channel_ci else R.string.update_channel_stable)) },
                 )
             }
             item {
@@ -225,6 +247,7 @@ internal fun WearUpdateScreen(
     initial: ReleaseUpdate.Available? = null,
     onDismiss: (() -> Unit)? = null,
     downloadControls: @Composable (ReleaseUpdate.Available) -> WearUpdateDownloadControls = { updateDownloadControls(it) },
+    channel: UpdateChannel = initial?.channel ?: UpdateChannel.Stable,
     checkUpdates: suspend (Boolean) -> ReleaseUpdate,
 ) {
     var result by remember(initial) { mutableStateOf<ReleaseUpdate>(initial ?: ReleaseUpdate.Checking) }
@@ -274,7 +297,7 @@ internal fun WearUpdateScreen(
                     val controller = checkNotNull(installer)
                     item {
                         Text(
-                            stringResource(R.string.update_available, update.version),
+                            stringResource(if (update.channel == UpdateChannel.Ci) R.string.update_ci_available else R.string.update_available, update.version),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.primary,
                             textAlign = TextAlign.Center,
@@ -381,7 +404,7 @@ internal fun WearUpdateScreen(
                     item {
                         val message = when (update) {
                             ReleaseUpdate.Current -> R.string.update_current
-                            ReleaseUpdate.NoRelease -> R.string.update_no_release
+                            ReleaseUpdate.NoRelease -> if (channel == UpdateChannel.Ci) R.string.update_no_ci else R.string.update_no_release
                             else -> R.string.update_failed
                         }
                         Text(

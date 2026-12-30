@@ -146,6 +146,12 @@ class MusicPlaybackService : MediaLibraryService() {
             ))
             .build()
         mediaLibrarySession = session
+        // A controller can keep this service bound without keeping it foreground.
+        // Promote before the user's initiating command returns, not once network
+        // parsing has completed or an asynchronous session observer catches up.
+        exoPlayerManager.onPreparationStarted = {
+            if (mediaLibrarySession === session) showPreparingForeground(session)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             superLyricBinding = SuperLyricBinding.bind(
                 serviceScope, session.player, exoPlayerManager, playerController, settingsManager,
@@ -202,11 +208,10 @@ class MusicPlaybackService : MediaLibraryService() {
         val player = session.player
         val preparing = exoPlayerManager.preparingPlayback.value
         // Never let a stale/empty notification controller remove the temporary
-        // foreground notification. Once it observes the real buffering item,
-        // Media3 takes ownership of the same notification ID again.
+        // foreground notification. A projected BUFFERING state may still represent
+        // the retained old item, not the decoder. Only hand over after preparation.
         when (preparationNotificationAction(
             preparing = preparing,
-            timelineHasItem = !player.currentTimeline.isEmpty,
             foregroundRequired = startInForegroundRequired,
             temporaryForeground = preparingNotification,
             playWhenReady = player.playWhenReady,
@@ -261,6 +266,7 @@ class MusicPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        exoPlayerManager.onPreparationStarted = null
         superLyricBinding?.close()
         superLyricBinding = null
         mediaLibrarySession?.run {
@@ -317,7 +323,9 @@ class MusicPlaybackService : MediaLibraryService() {
                 // A late album-art callback on the old notification must not
                 // replace/demote our temporary preparation notification.
                 MediaNotification.Provider.Callback { notification ->
-                    if (!preparingNotification) onNotificationChangedCallback.onNotificationChanged(notification)
+                    if (!preparingNotification && !exoPlayerManager.preparingPlayback.value) {
+                        onNotificationChangedCallback.onNotificationChanged(notification)
+                    }
                 },
             )
         })

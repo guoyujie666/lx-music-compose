@@ -103,6 +103,7 @@ import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsSettingsScreen
 import cn.guoyujie666.music.compose.wear.lyrics.WearLyricsUiState
 import cn.guoyujie666.music.compose.wear.settings.WearAboutScreen
 import cn.guoyujie666.music.compose.core.update.ReleaseUpdate
+import cn.guoyujie666.music.compose.core.update.UpdateChannel
 import cn.guoyujie666.music.compose.wear.settings.WearUpdateScreen
 import cn.guoyujie666.music.compose.wear.settings.WearAppearanceSettingsScreen
 import cn.guoyujie666.music.compose.wear.settings.WearPlaybackSettingsScreen
@@ -418,6 +419,7 @@ internal data class WearPhase3Callbacks(
 
 internal data class WearPhase4State(
     val autoCheck: Boolean = true,
+    val updateChannel: UpdateChannel = UpdateChannel.Stable,
     val availableUpdate: ReleaseUpdate.Available? = null,
     val downloads: WearDownloadUiState = WearDownloadUiState(),
     val settings: WearSettingsUiState = WearSettingsUiState(),
@@ -426,6 +428,7 @@ internal data class WearPhase4State(
 
 internal data class WearPhase4Callbacks(
     val onAutoCheckChange: (Boolean) -> Unit = {},
+    val onUpdateChannelChange: (UpdateChannel) -> Unit = {},
     val onDismissUpdate: () -> Unit = {},
     val checkUpdates: suspend (Boolean) -> ReleaseUpdate = { ReleaseUpdate.Failed },
     val onDownloadSong: (MusicInfo) -> Unit = {},
@@ -1350,10 +1353,12 @@ internal fun WearMusicApp(
                         onCheckUpdates = { open(CheckUpdatesRoute) },
                         autoCheck = phase4State.autoCheck,
                         onAutoCheckChange = phase4Callbacks.onAutoCheckChange,
+                        channel = phase4State.updateChannel,
+                        onChannelChange = phase4Callbacks.onUpdateChannelChange,
                     )
                 }
                 entry<CheckUpdatesRoute> {
-                    WearUpdateScreen(checkUpdates = phase4Callbacks.checkUpdates)
+                    WearUpdateScreen(channel = phase4State.updateChannel, checkUpdates = phase4Callbacks.checkUpdates)
                 }
                 entry<SyncHomeRoute> {
                     WearSyncHomeScreen(

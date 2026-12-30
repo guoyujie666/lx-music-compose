@@ -1,6 +1,6 @@
 name: Android CI
 
-# 推送 dev 分支时自动构建双端（仅上传 CI artifacts）。
+# 推送 dev 分支时构建双端，上传 CI artifacts，并刷新独立 ci-latest 预发行版。
 # 推送 v* 标签时构建双端，签名校验通过后直接发布。
 # 手动运行默认仅构建。需要补发时，选择标签并勾选发布开关。
 on:
@@ -305,6 +305,18 @@ jobs:
           path: dist/LX-Wear-universal.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Test CI channel publication policy
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        run: python3 .github/scripts/test_publish_ci.py
+
+      - name: Publish rolling CI channel
+        if: github.repository == 'guoyujie666/lx-music-compose' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LX_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          LX_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: python3 .github/scripts/publish_ci.py
 
       - name: Warn when release was requested without a tag
         if: inputs.publish_release == true && !startsWith(github.ref, 'refs/tags/')

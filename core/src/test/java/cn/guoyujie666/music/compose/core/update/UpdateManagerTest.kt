@@ -27,7 +27,8 @@ class UpdateManagerTest {
 
     @Test fun foregroundDeduplicatesAndOnlyAnnouncesNewVersions() = runTest {
         var calls = 0
-        fun manager() = UpdateManager(prefs) { target, code, proxy ->
+        fun manager() = UpdateManager(prefs) { target, code, proxy, channel ->
+            assertEquals(UpdateChannel.Stable, channel)
             assertEquals(ReleaseTarget.Phone, target)
             assertEquals(12L, code)
             assertFalse(proxy)
@@ -48,14 +49,14 @@ class UpdateManagerTest {
 
     @Test fun disablingCancelsRequestAndPersistsWithoutBlockingManualCheck() = runTest {
         val pending = CompletableDeferred<ReleaseUpdate>()
-        val updates = UpdateManager(prefs) { _, _, _ -> pending.await() }
+        val updates = UpdateManager(prefs) { _, _, _, _ -> pending.await() }
         updates.onForeground(this, ReleaseTarget.Wear, 2)
         testScheduler.runCurrent()
         updates.setEnabled(false)
         pending.complete(release)
         testScheduler.advanceUntilIdle()
         assertNull(updates.available.value)
-        val next = UpdateManager(prefs) { _, _, proxy -> assertTrue(proxy); release }
+        val next = UpdateManager(prefs) { _, _, proxy, _ -> assertTrue(proxy); release }
         assertFalse(next.enabled.value)
         next.onForeground(this, ReleaseTarget.Wear, 2)
         testScheduler.advanceUntilIdle()
@@ -63,9 +64,35 @@ class UpdateManagerTest {
         assertNull(next.available.value)
     }
 
+    @Test fun switchingChannelCancelsOldCheckAndPersists() = runTest {
+        val old = CompletableDeferred<ReleaseUpdate>()
+        val ci = release.copy(channel = UpdateChannel.Ci)
+        val updates = UpdateManager(prefs) { _, _, _, channel ->
+            if (channel == UpdateChannel.Stable) old.await() else ci
+        }
+        updates.onForeground(this, ReleaseTarget.Phone, 12)
+        testScheduler.runCurrent()
+        updates.setChannel(UpdateChannel.Ci)
+        old.complete(release)
+        testScheduler.advanceUntilIdle()
+        assertNull(updates.available.value)
+        assertEquals(UpdateChannel.Ci, updates.channel.value)
+        updates.onForeground(this, ReleaseTarget.Phone, 12)
+        testScheduler.advanceUntilIdle()
+        assertEquals(ci, updates.available.value)
+        val restored = UpdateManager(prefs) { _, _, _, channel ->
+            assertEquals(UpdateChannel.Ci, channel)
+            ci
+        }
+        assertEquals(UpdateChannel.Ci, restored.channel.value)
+        assertEquals(ci, restored.checkManually(ReleaseTarget.Wear, 12, false))
+        restored.setChannel(UpdateChannel.Stable)
+        assertEquals(UpdateChannel.Stable, restored.channel.value)
+    }
+
     @Test fun failureIsSilentAndRetriesAfterAnHour() = runTest {
         var calls = 0
-        val updates = UpdateManager(prefs) { _, _, _ -> calls++; ReleaseUpdate.Failed }
+        val updates = UpdateManager(prefs) { _, _, _, _ -> calls++; ReleaseUpdate.Failed }
         repeat(2) {
             updates.onForeground(this, ReleaseTarget.Wear, 3)
             testScheduler.advanceUntilIdle()

@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import cn.guoyujie666.music.compose.core.update.ReleaseUpdate
+import cn.guoyujie666.music.compose.core.update.UpdateChannel
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -29,6 +30,13 @@ class PhoneUpdateDialogUiTest {
         compose.onNodeWithText("直连下载").assertExists()
         compose.onNodeWithText("GH-Proxy 下载").assertExists()
         compose.runOnIdle { assertEquals(listOf(false, true), calls) }
+    }
+
+    @Test fun ciNoReleaseUsesCorrectChannel() {
+        compose.setContent {
+            MaterialTheme { PhoneUpdateDialog({ ReleaseUpdate.NoRelease }, {}, UpdateChannel.Ci) }
+        }
+        compose.onNodeWithText("暂无适用于本机的手机端 CI 构建。").assertExists()
     }
 
     @Test fun noReleaseIsDifferentFromUpToDate() {

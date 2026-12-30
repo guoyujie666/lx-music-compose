@@ -436,4 +436,9 @@
     <string name="setting_player_crown_seek">调节播放进度</string>
     <string name="setting_battery_percent">显示电量百分比</string>
     <string name="setting_battery_percent_hint">在时间旁显示本机电量</string>
+    <string name="update_channel">更新渠道</string>
+    <string name="update_channel_stable">正式版</string>
+    <string name="update_channel_ci">CI 构建</string>
+    <string name="update_ci_available">发现 CI 构建 %1$s</string>
+    <string name="update_no_ci">暂无适用的手表 CI 构建</string>
 </resources>

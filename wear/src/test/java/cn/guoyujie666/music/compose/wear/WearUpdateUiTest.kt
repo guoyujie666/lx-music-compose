@@ -13,6 +13,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import cn.guoyujie666.music.compose.core.update.REPOSITORY
 import cn.guoyujie666.music.compose.wear.settings.WearAboutScreen
 import cn.guoyujie666.music.compose.core.update.ReleaseUpdate
+import cn.guoyujie666.music.compose.core.update.UpdateChannel
 import cn.guoyujie666.music.compose.wear.settings.WearUpdateScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -105,6 +106,20 @@ class WearUpdateUiTest {
         assertEquals(false, enabled)
         tap("崩溃测试")
         compose.onNodeWithText("将触发真实崩溃并打开堆栈页，播放会中断。").assertExists()
+    }
+
+    @Test fun aboutScreenExposesBothUpdateChannels() {
+        var chosen = UpdateChannel.Stable
+        compose.setContent {
+            WearMusicScaffold(isWatch = true) {
+                WearAboutScreen(BuildConfig.VERSION_NAME, onCheckUpdates = {},
+                    channel = UpdateChannel.Stable, onChannelChange = { chosen = it })
+            }
+        }
+        tap("CI 构建")
+        assertEquals(UpdateChannel.Ci, chosen)
+        tap("正式版")
+        assertEquals(UpdateChannel.Stable, chosen)
     }
 
     @Test fun automaticPromptReusesResultAndCanBeDismissed() {

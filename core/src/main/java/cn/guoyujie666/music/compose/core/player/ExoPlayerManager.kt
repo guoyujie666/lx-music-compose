@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
+import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -88,10 +89,25 @@ class ExoPlayerManager @Inject constructor(
         probeCachedAudio(cache, url)
     }
 
-    private val preparationLock = PlaybackPreparationLock {
-        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
-            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lx-music:prepare")
-    }
+    @Suppress("DEPRECATION") // Match Media3's NETWORK wake mode during the URL-resolution gap.
+    private val preparationLock = PlaybackPreparationLock(
+        createWifiLock = {
+            (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
+                ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "lx-music:prepare-network")
+        },
+        createWakeLock = {
+            (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lx-music:prepare")
+        },
+    )
+
+    /**
+     * A bound service may have been demoted while paused. Give it the foreground
+     * preparation notification synchronously, while the initiating user action
+     * still has permission to start foreground playback.
+     * Installed and cleared by the phone MediaLibraryService on the main thread.
+     */
+    var onPreparationStarted: (() -> Unit)? = null
 
     /** MediaSession must reflect the genuine pending load even with the old timeline retained. */
     val preparingPlayback: StateFlow<Boolean> = preparationLock.preparing
@@ -100,12 +116,17 @@ class ExoPlayerManager @Inject constructor(
 
     fun beginPreparingPlayback(requestId: Long) {
         runCatching { preparationLock.begin(requestId) }
-            .onFailure { Log.e("ExoPlayerManager", "Could not acquire preparation wake lock", it) }
+            .onFailure { Log.e("ExoPlayerManager", "Could not acquire preparation locks", it) }
         preparationTimeout?.cancel()
         preparationTimeout = preparationScope.launch {
             delay(PlaybackPreparationLock.TIMEOUT_MS)
             endPreparingPlayback(requestId)
         }
+        // A connected MediaController does not prove the service is foreground.
+        // Reassert the temporary notification on an existing service before resetPlayback()
+        // drops Media3's own wake locks and before waiting for any network response.
+        runCatching { onPreparationStarted?.invoke() }
+            .onFailure { Log.w("ExoPlayerManager", "Could not promote pending playback service", it) }
         // Start while the playback command is still in the foreground. Waiting until
         // a script resolves the URL can race Android's background FGS start restriction.
         startPlaybackService()
@@ -116,14 +137,14 @@ class ExoPlayerManager @Inject constructor(
         preparationTimeout?.cancel()
         preparationTimeout = null
         runCatching { preparationLock.end(requestId) }
-            .onFailure { Log.e("ExoPlayerManager", "Could not release preparation wake lock", it) }
+            .onFailure { Log.e("ExoPlayerManager", "Could not release preparation locks", it) }
     }
 
     fun cancelPreparingPlayback() {
         preparationTimeout?.cancel()
         preparationTimeout = null
         runCatching { preparationLock.cancel() }
-            .onFailure { Log.e("ExoPlayerManager", "Could not cancel preparation wake lock", it) }
+            .onFailure { Log.e("ExoPlayerManager", "Could not cancel preparation locks", it) }
     }
 
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(context)
@@ -302,10 +323,11 @@ class ExoPlayerManager @Inject constructor(
         exoPlayer.playWhenReady = autoPlay
         exoPlayer.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
         exoPlayer.prepare()
-        // Hand over only when the decoder actually enters BUFFERING/READY. Until then
-        // the preparation state and CPU lock keep the service/transition alive.
-        if (!autoPlay || exoPlayer.playbackState == Player.STATE_BUFFERING ||
-            exoPlayer.playbackState == Player.STATE_READY) endPreparingPlayback(requestId)
+        // Media3 1.11's wake/Wi-Fi lock acquisitions are posted to its internal
+        // handler. Entering BUFFERING can be synchronous, before those locks
+        // actually arrive. Keep our bounded bridge until READY, cancellation or
+        // expiry so initial decoder/network preparation has continuous coverage.
+        if (!autoPlay || exoPlayer.playbackState == Player.STATE_READY) endPreparingPlayback(requestId)
         startPlaybackService()
     }
 
@@ -456,12 +478,10 @@ class ExoPlayerManager @Inject constructor(
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (!isCurrent()) return
-                if (state == Player.STATE_BUFFERING || state == Player.STATE_READY) {
-                    endPreparingPlayback(requestId)
-                }
                 // Leaving the ended state (seek back or replay) arms the next completion.
                 if (state != Player.STATE_ENDED) completionNotified = false
                 if (state == Player.STATE_READY) {
+                    endPreparingPlayback(requestId)
                     checkAndNotifyDuration(requestId)
                     logLyricTimingAudioState("decoder ready")
                     onStreamReady?.invoke(requestId)

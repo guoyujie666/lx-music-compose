@@ -52,6 +52,7 @@ import kotlinx.coroutines.delay
 import androidx.compose.runtime.mutableStateOf
 import cn.guoyujie666.music.compose.core.update.REPOSITORY
 import cn.guoyujie666.music.compose.core.update.ReleaseUpdate
+import cn.guoyujie666.music.compose.core.update.UpdateChannel
 import cn.guoyujie666.music.compose.core.update.UpdateInstaller
 import cn.guoyujie666.music.compose.core.update.UpdateState
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -697,13 +698,16 @@ private fun AboutSettings(viewModel: SettingsViewModel) {
         )
     }
     val autoCheck by viewModel.updates.enabled.collectAsStateWithLifecycle()
+    val channel by viewModel.updates.channel.collectAsStateWithLifecycle()
     if (checkUpdate) {
-        PhoneUpdateDialog(viewModel::checkForUpdate, onDismiss = { checkUpdate = false })
+        PhoneUpdateDialog(viewModel::checkForUpdate, onDismiss = { checkUpdate = false }, channel = channel)
     }
     val repository = REPOSITORY
     SettingsGroup {
         action("项目仓库", "guoyujie666/lx-music-compose") { openUrl(context, repository) }
-        action("检查更新", "查看是否有新版本") { checkUpdate = true }
+        choice("更新渠道", listOf(UpdateChannel.Stable to "正式版", UpdateChannel.Ci to "CI 构建"), channel,
+            onSelect = viewModel.updates::setChannel)
+        action("检查更新", if (channel == UpdateChannel.Ci) "检查最新 CI 构建" else "检查最新正式版") { checkUpdate = true }
         toggle("自动检查更新", "打开应用时每天检查一次，发现新版本时提醒", autoCheck, viewModel.updates::setEnabled)
         action("查看贡献者信息") { openUrl(context, "$repository/graphs/contributors") }
         action("开源库", "第三方依赖与开源许可证") { navigator.push(SettingsDetailRoute("libraries")) }
@@ -715,11 +719,12 @@ private fun AboutSettings(viewModel: SettingsViewModel) {
 }
 
 @Composable
-internal fun PhoneUpdateDialog(check: suspend (Boolean) -> ReleaseUpdate, onDismiss: () -> Unit) {
+internal fun PhoneUpdateDialog(check: suspend (Boolean) -> ReleaseUpdate, onDismiss: () -> Unit,
+    channel: UpdateChannel = UpdateChannel.Stable) {
     var proxy by rememberSaveable { mutableStateOf(false) }
     var result by remember { mutableStateOf<ReleaseUpdate>(ReleaseUpdate.Checking) }
     LaunchedEffect(proxy) { result = check(proxy) }
-    PhoneUpdateResult(result, onDismiss, proxy) {
+    PhoneUpdateResult(result, onDismiss, proxy, channel) {
         result = ReleaseUpdate.Checking
         proxy = !proxy
     }
@@ -730,12 +735,13 @@ internal fun PhoneUpdateResult(
     update: ReleaseUpdate,
     onDismiss: () -> Unit,
     proxy: Boolean = false,
+    channel: UpdateChannel = UpdateChannel.Stable,
     onRetry: () -> Unit = {},
 ) {
     val message = when (update) {
         ReleaseUpdate.Checking -> if (proxy) "正在通过 GH-Proxy 检查更新…" else "正在检查更新…"
         ReleaseUpdate.Current -> "当前已是最新版本。"
-        ReleaseUpdate.NoRelease -> "暂无适用于本机的手机端正式版。"
+        ReleaseUpdate.NoRelease -> if (channel == UpdateChannel.Ci) "暂无适用于本机的手机端 CI 构建。" else "暂无适用于本机的手机端正式版。"
         ReleaseUpdate.Failed -> if (proxy) "检查失败，请稍后重试。" else "连接失败，可通过 GH-Proxy 重试。"
         is ReleaseUpdate.Available -> return PhoneAvailableUpdate(update, onDismiss)
     }
@@ -767,7 +773,7 @@ private fun PhoneAvailableUpdate(update: ReleaseUpdate.Available, onDismiss: () 
     val progress = state as? UpdateState.Downloading
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("发现新版本 ${update.version}") },
+        title = { Text(if (update.channel == UpdateChannel.Ci) "发现 CI 构建 ${update.version}" else "发现新版本 ${update.version}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("当前版本 ${BuildConfig.VERSION_NAME}")

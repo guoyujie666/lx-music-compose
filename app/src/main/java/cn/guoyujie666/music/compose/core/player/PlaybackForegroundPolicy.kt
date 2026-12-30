@@ -11,13 +11,15 @@ internal enum class PreparationNotificationAction { SHOW, KEEP, DELEGATE }
 /** A stale asynchronous notification-controller state must not tear down the only FGS. */
 internal fun preparationNotificationAction(
     preparing: Boolean,
-    timelineHasItem: Boolean,
     foregroundRequired: Boolean,
     temporaryForeground: Boolean,
     playWhenReady: Boolean,
     playbackState: Int,
 ): PreparationNotificationAction = when {
-    preparing && (!timelineHasItem || !foregroundRequired) -> PreparationNotificationAction.SHOW
+    // Even foregroundRequired=true can be Media3's grace interval or projected
+    // BUFFERING for the old item; its internal notification controller may still
+    // see an empty/idle timeline and remove the only foreground notification.
+    preparing -> PreparationNotificationAction.SHOW
     temporaryForeground && !foregroundRequired && playWhenReady &&
         (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING) -> PreparationNotificationAction.KEEP
     else -> PreparationNotificationAction.DELEGATE

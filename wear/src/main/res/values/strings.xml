@@ -439,4 +439,9 @@
     <string name="setting_player_crown_seek">Seek playback</string>
     <string name="setting_battery_percent">Show battery percentage</string>
     <string name="setting_battery_percent_hint">Show local device battery next to the time</string>
+    <string name="update_channel">Update channel</string>
+    <string name="update_channel_stable">Stable release</string>
+    <string name="update_channel_ci">CI build</string>
+    <string name="update_ci_available">CI build available: %1$s</string>
+    <string name="update_no_ci">No compatible Wear CI build found</string>
 </resources>

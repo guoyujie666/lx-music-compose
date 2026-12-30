@@ -269,9 +269,11 @@ class WearActivity : ComponentActivity() {
             }
 
             val autoCheck by updates.enabled.collectAsStateWithLifecycle()
+            val updateChannel by updates.channel.collectAsStateWithLifecycle()
             val availableUpdate by updates.available.collectAsStateWithLifecycle()
             val phase4State = WearPhase4State(
                 autoCheck = autoCheck,
+                updateChannel = updateChannel,
                 availableUpdate = availableUpdate,
                 downloads = downloadsState,
                 settings = settingsState,
@@ -281,6 +283,7 @@ class WearActivity : ComponentActivity() {
             val phase4Callbacks = remember(downloadController, settingsController, player) {
                 WearPhase4Callbacks(
                     onAutoCheckChange = updates::setEnabled,
+                    onUpdateChannelChange = updates::setChannel,
                     onDismissUpdate = updates::dismiss,
                     checkUpdates = { proxy ->
                         updates.checkManually(ReleaseTarget.Wear, BuildConfig.VERSION_CODE.toLong(), proxy)
