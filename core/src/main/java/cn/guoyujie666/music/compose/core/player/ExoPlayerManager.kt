@@ -37,6 +37,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -111,6 +113,8 @@ class ExoPlayerManager @Inject constructor(
 
     /** MediaSession must reflect the genuine pending load even with the old timeline retained. */
     val preparingPlayback: StateFlow<Boolean> = preparationLock.preparing
+    private val _bufferingPlayback = MutableStateFlow(false)
+    internal val bufferingPlayback: StateFlow<Boolean> = _bufferingPlayback.asStateFlow()
     private val preparationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var preparationTimeout: Job? = null
 
@@ -193,6 +197,11 @@ class ExoPlayerManager @Inject constructor(
     @androidx.annotation.OptIn(UnstableApi::class)
     private fun installOffloadTimerWakeLockListener() {
         val listener = object : Player.Listener, ExoPlayer.AudioOffloadListener {
+            // A seek or network interruption may buffer again after initial READY.
+            // Media3 onEvents reports the consistent state after related callbacks.
+            override fun onEvents(player: Player, events: Player.Events) {
+                _bufferingPlayback.value = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
+            }
             override fun onPlaybackStateChanged(playbackState: Int) = updateOffloadTimerWakeLock()
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = updateOffloadTimerWakeLock()
             override fun onSleepingForOffloadChanged(isSleepingForOffload: Boolean) {

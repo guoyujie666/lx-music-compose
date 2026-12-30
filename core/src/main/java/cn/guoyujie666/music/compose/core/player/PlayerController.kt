@@ -130,6 +130,9 @@ class PlayerController @Inject constructor(
     // === Playback State ===
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+    val isLoading: StateFlow<Boolean> = observePlaybackLoading(
+        scope, isPlaying, exoPlayerManager.preparingPlayback, exoPlayerManager.bufferingPlayback,
+    )
 
     private val _currentMusicInfo = MutableStateFlow<PlayMusicInfo?>(null)
     val currentMusicInfo: StateFlow<PlayMusicInfo?> = _currentMusicInfo.asStateFlow()

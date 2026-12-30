@@ -345,6 +345,7 @@ private fun HomeTabLabel(label: String) {
 internal fun HomeMiniPlayer(player: PlayerViewModel, allowSeek: Boolean, onOpenPlayer: () -> Unit, modifier: Modifier, interactive: Boolean = true) {
     val current by player.currentMusicInfo.collectAsStateWithLifecycle()
     val isPlaying by player.isPlaying.collectAsStateWithLifecycle()
+    val isLoading by player.isLoading.collectAsStateWithLifecycle()
     val progress by player.progress.collectAsStateWithLifecycle()
     val lyricLines by player.lyricLines.collectAsStateWithLifecycle()
     val song = current?.musicInfo
@@ -354,6 +355,7 @@ internal fun HomeMiniPlayer(player: PlayerViewModel, allowSeek: Boolean, onOpenP
             song = song,
             progress = progress,
             isPlaying = isPlaying,
+            isLoading = isLoading,
             lyricLines = lyricLines,
             positionProvider = player::lyricPlaybackPosition,
             allowSeek = allowSeek && interactive,
@@ -361,7 +363,7 @@ internal fun HomeMiniPlayer(player: PlayerViewModel, allowSeek: Boolean, onOpenP
             onNext = { if (interactive) player.playNext() },
             onSeek = { position ->
                 val playing = player.currentMusicInfo.value?.musicInfo
-                if (interactive && playing != null && track == Triple(playing.source, playing.id, playing.meta.songId)) {
+                if (interactive && !player.isLoading.value && playing != null && track == Triple(playing.source, playing.id, playing.meta.songId)) {
                     player.seekTo(position)
                 }
             },

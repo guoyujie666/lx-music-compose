@@ -3,6 +3,8 @@ package cn.guoyujie666.music.compose.ui.playdetail.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,6 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
@@ -23,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -32,7 +38,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -55,9 +63,10 @@ internal fun PlaybackSeekBar(
     modifier: Modifier = Modifier,
     waveMotionEnabled: Boolean = true,
     scrubFraction: MutableState<Float?> = remember { mutableStateOf(null) },
+    isLoading: Boolean = false,
 ) {
-    val enabled = progress.maxPlayTime > 0L
-    val slider = remember { SliderState(progress.progress) }
+    val enabled = !isLoading && progress.maxPlayTime > 0L
+    val slider = remember(isLoading) { SliderState(progress.progress) }
     var pendingFraction by scrubFraction
     DisposableEffect(scrubFraction, enabled) {
         onDispose { scrubFraction.value = null }
@@ -66,7 +75,12 @@ internal fun PlaybackSeekBar(
     val colors = MaterialTheme.colorScheme
     val label = t("playback_position")
     Column(modifier) {
-        Slider(
+        if (isLoading) {
+            // Match the native slider's minimum interactive height without exposing a seek action.
+            val minimum = LocalMinimumInteractiveComponentSize.current
+            val rowHeight = if (minimum.isSpecified) maxOf(minimum, seekMarkerHeight) else seekMarkerHeight
+            PlaybackLoadingTrack(Modifier.fillMaxWidth().height(rowHeight))
+        } else Slider(
             state = slider,
             onValueChange = { pendingFraction = it; slider.value = it },
             onValueChangeFinished = {
@@ -89,7 +103,7 @@ internal fun PlaybackSeekBar(
             },
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            val elapsed = pendingFraction?.let { seekPositionMs(it, progress.maxPlayTime) }
+            val elapsed = pendingFraction?.takeIf { enabled }?.let { seekPositionMs(it, progress.maxPlayTime) }
             Text(
                 elapsed?.let(::formatSeekTime) ?: progress.nowPlayTimeStr,
                 style = MaterialTheme.typography.labelMedium,
@@ -97,6 +111,28 @@ internal fun PlaybackSeekBar(
             )
             Text(progress.maxPlayTimeStr, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         }
+    }
+}
+
+/** Native indeterminate M3 Expressive track, sharing the seekbar's rail center and colors. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun PlaybackLoadingTrack(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val label = t("playback_position")
+    val loadingLabel = t("loading")
+    Box(
+        modifier.semantics(mergeDescendants = true) {
+            contentDescription = label
+            stateDescription = loadingLabel
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        LinearWavyProgressIndicator(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = playbackSeekThumbSize / 2).height(12.dp),
+            color = colors.primary,
+            trackColor = colors.outlineVariant,
+        )
     }
 }
 

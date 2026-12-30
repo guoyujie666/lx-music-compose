@@ -430,15 +430,17 @@ private fun PlayerControls(
     modifier: Modifier = Modifier,
 ) {
     val progress by viewModel.progress.collectAsStateWithLifecycle()
+    val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val mode by viewModel.playMode.collectAsStateWithLifecycle()
     Column(modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         key(track) {
             PlaybackSeekBar(
                 progress = progress,
                 isPlaying = isPlaying,
+                isLoading = isLoading,
                 scrubFraction = scrubFraction,
                 onSeek = { position ->
-                    if (track != null && viewModel.currentMusicInfo.value?.musicInfo?.let(::trackIdentity) == track) {
+                    if (!viewModel.isLoading.value && track != null && viewModel.currentMusicInfo.value?.musicInfo?.let(::trackIdentity) == track) {
                         viewModel.seekTo(position)
                     }
                 },

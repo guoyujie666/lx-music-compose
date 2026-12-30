@@ -80,6 +80,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     val isPlaying: StateFlow<Boolean> = playerController.isPlaying
+    val isLoading: StateFlow<Boolean> = playerController.isLoading
     val sleepTimer = playerController.sleepTimer
     val sleepTimerPreferences = playerController.sleepTimerPreferences
 

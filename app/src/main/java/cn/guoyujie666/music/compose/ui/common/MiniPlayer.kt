@@ -47,6 +47,7 @@ import cn.guoyujie666.music.compose.core.lyric.LyricLine
 import cn.guoyujie666.music.compose.core.model.MusicInfo
 import cn.guoyujie666.music.compose.core.model.PlaybackProgress
 import cn.guoyujie666.music.compose.ui.i18n.t
+import cn.guoyujie666.music.compose.ui.playdetail.components.PlaybackLoadingTrack
 import cn.guoyujie666.music.compose.ui.playdetail.components.PlaybackSeekTrack
 import cn.guoyujie666.music.compose.ui.playdetail.components.formatSeekTime
 import cn.guoyujie666.music.compose.ui.playdetail.components.playbackSeekThumbSize
@@ -67,6 +68,7 @@ internal fun MiniPlayer(
     onSeek: (Long) -> Unit,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val shapes = MaterialTheme.shapes
@@ -101,8 +103,8 @@ internal fun MiniPlayer(
             }
             MiniPlayerButtonGroup(isPlaying, onPlayPause, onNext)
         }
-        if (song != null && progress.maxPlayTime > 0L) {
-            MiniPlayerTimeline(progress, allowSeek, isPlaying, onSeek)
+        if (song != null && (progress.maxPlayTime > 0L || isLoading)) {
+            MiniPlayerTimeline(progress, allowSeek, isPlaying, isLoading, onSeek)
         }
     }
 }
@@ -129,12 +131,12 @@ private fun MiniPlayerButtonGroup(isPlaying: Boolean, onPlayPause: () -> Unit, o
 }
 
 @Composable
-private fun MiniPlayerTimeline(progress: PlaybackProgress, allowSeek: Boolean, isPlaying: Boolean, onSeek: (Long) -> Unit) {
+private fun MiniPlayerTimeline(progress: PlaybackProgress, allowSeek: Boolean, isPlaying: Boolean, isLoading: Boolean, onSeek: (Long) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val label = t("playback_position")
-    var pending by remember(allowSeek) { mutableStateOf<Float?>(null) }
+    var pending by remember(allowSeek, isLoading) { mutableStateOf<Float?>(null) }
     val fraction = pending ?: progress.progress.coerceIn(0f, 1f)
-    val sliderState = remember { SliderState(fraction) }
+    val sliderState = remember(isLoading) { SliderState(fraction) }
     sliderState.value = fraction
     val time = pending?.let { formatSeekTime(seekPositionMs(it, progress.maxPlayTime)) } ?: progress.nowPlayTimeStr
     Row(
@@ -143,7 +145,9 @@ private fun MiniPlayerTimeline(progress: PlaybackProgress, allowSeek: Boolean, i
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val timeline = Modifier.weight(1f).height(24.dp).semantics { contentDescription = label }
-        if (allowSeek) {
+        if (isLoading) {
+            PlaybackLoadingTrack(Modifier.weight(1f).height(24.dp))
+        } else if (allowSeek) {
             // Keep the 24dp visual row but give the draggable slider a 48dp touch target.
             Slider(
                 state = sliderState,

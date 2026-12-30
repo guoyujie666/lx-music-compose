@@ -56,6 +56,7 @@ class PlayDetailQueueSmokeTest {
         every { player.playbackQueue } returns snapshot
         every { player.currentQuality } returns MutableStateFlow<String?>(null)
         every { player.isPlaying } returns MutableStateFlow(false)
+        every { player.isLoading } returns MutableStateFlow(false)
         every { player.sleepTimer } returns MutableStateFlow<SleepTimerState>(SleepTimerState.Off)
         every { player.sleepTimerPreferences } returns MutableStateFlow(SleepTimerPreferences())
         every { player.progress } returns MutableStateFlow(PlaybackProgress())

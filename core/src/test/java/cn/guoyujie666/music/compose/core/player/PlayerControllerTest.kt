@@ -143,6 +143,8 @@ class PlayerControllerTest {
         coEvery { source.getLyric(any()) } returns Result.success(LyricInfo())
 
         every { manager.currentRequestId } answers { loadedRequestId }
+        every { manager.preparingPlayback } returns MutableStateFlow(false)
+        every { manager.bufferingPlayback } returns MutableStateFlow(false)
         every { manager.onStreamReady = any() } answers { streamReady = firstArg() }
         every { manager.currentPosition } answers { position }
         every { manager.duration } answers { detectedDuration }

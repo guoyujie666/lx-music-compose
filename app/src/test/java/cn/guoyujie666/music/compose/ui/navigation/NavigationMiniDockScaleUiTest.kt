@@ -51,6 +51,7 @@ class NavigationMiniDockScaleUiTest {
         val player = mockk<PlayerViewModel>(relaxed = true)
         every { player.currentMusicInfo } returns MutableStateFlow<PlayMusicInfo?>(PlayMusicInfo(song, "fixture"))
         every { player.isPlaying } returns MutableStateFlow(false)
+        every { player.isLoading } returns MutableStateFlow(false)
         every { player.progress } returns MutableStateFlow(PlaybackProgress(maxPlayTime = 120_000L, progress = .3f))
         every { player.lyricLines } returns MutableStateFlow(emptyList<LyricLine>())
         every { player.lyricPlaybackPosition() } returns 0L
