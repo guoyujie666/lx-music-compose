@@ -53,12 +53,27 @@ class LanCompanionServer(
     val boundPort: Int
         get() = serverSocket?.localPort ?: 0
 
-    fun installCredential(credential: String) { pairingCode = credential }
+    private val presence = LanPeerPresence()
+
+    fun isPeerConnected(): Boolean = isRunning && presence.isConnected()
+
+    @Synchronized
+    fun installCredential(credential: String) {
+        pairingCode = credential
+        presence.clear()
+    }
+
+    @Synchronized
+    private fun authenticatedActivity(code: String, disconnect: Boolean) {
+        if (pairingCode.isNotEmpty() && java.security.MessageDigest.isEqual(code.toByteArray(), pairingCode.toByteArray())) {
+            if (disconnect) presence.clear() else presence.record()
+        }
+    }
 
     fun regeneratePairingCode(): String {
         var next = WearSyncCodec.generatePairingCode()
         while (next == pairingCode) next = WearSyncCodec.generatePairingCode()
-        pairingCode = next
+        installCredential(next)
         return next
     }
 
@@ -88,6 +103,7 @@ class LanCompanionServer(
         acceptJob = null
         runCatching { serverSocket?.close() }
         serverSocket = null
+        presence.clear()
     }
 
     private suspend fun handleClient(socket: Socket) {
@@ -140,6 +156,7 @@ class LanCompanionServer(
                 return
             }
 
+            authenticatedActivity(providedCode, method == "POST" && path == PATH_DISCONNECT)
             val contentLength = headers["content-length"]?.toIntOrNull()?.coerceIn(0, MAX_BODY_BYTES) ?: 0
             val bodyBytes = if (contentLength > 0) readExactBytes(input, contentLength) else ByteArray(0)
             val bodyText = bodyBytes.toString(Charsets.UTF_8)
@@ -147,6 +164,9 @@ class LanCompanionServer(
             var streaming = false
             try {
                 when {
+                    method == "POST" && path == PATH_DISCONNECT -> {
+                        writeResponse(output, 200, """{"ok":true}""")
+                    }
                     method == "GET" && path == PATH_PING -> {
                         val ping = PingResponse(ok = true, deviceName = handler.deviceName(), sodaAliasRouting = true)
                         writeResponse(output, 200, WearSyncCodec.encode(ping))
@@ -243,6 +263,7 @@ class LanCompanionServer(
         const val PATH_PAIR_START = "/pair/start"
         const val PATH_PAIR_STATUS = "/pair/status"
         const val PATH_PING = "/ping"
+        const val PATH_DISCONNECT = "/disconnect"
         const val PATH_STATE = "/state"
         const val PATH_COMMAND = "/command"
         const val PATH_SYNC = "/sync"
@@ -301,6 +322,10 @@ class LanSyncClient(
 
     override suspend fun ping(): Result<PingResponse> = requestJson("GET", LanCompanionServer.PATH_PING) {
         WearSyncCodec.decode(it)
+    }
+
+    suspend fun disconnect(): Result<Boolean> = requestJson("POST", LanCompanionServer.PATH_DISCONNECT) {
+        WearSyncCodec.json.parseToJsonElement(it).toString().contains("\"ok\":true")
     }
 
     override suspend fun fetchRemoteState(): Result<RemotePlaybackState> =
@@ -394,8 +419,9 @@ class LanSyncClient(
                 append("Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n")
             }
             (wifi?.socketFactory?.createSocket() ?: Socket()).use { socket ->
-                socket.connect(InetSocketAddress(address, port), 5_000)
-                socket.soTimeout = 15_000
+                val shortRequest = path == LanCompanionServer.PATH_PING || path == LanCompanionServer.PATH_DISCONNECT
+                socket.connect(InetSocketAddress(address, port), if (shortRequest) 1500 else 5_000)
+                socket.soTimeout = if (shortRequest) 2000 else 15_000
                 val output = socket.getOutputStream()
                 output.write(header.toByteArray(Charsets.US_ASCII))
                 output.write(bytes)

@@ -409,6 +409,7 @@
     <string name="sync_lan_host_hint">192.168.x.x:18426</string>
     <string name="sync_lan_code">输入 6 位配对码</string>
     <string name="sync_lan_code_hint">6 位数字配对码</string>
+    <string name="sync_lan_disconnect">断开连接</string>
     <string name="sync_lan_pair_btn">重新连接</string>
     <string name="sync_pull_data">同步手机歌单与音源</string>
     <string name="sync_push_data">推送手表歌单至手机</string>

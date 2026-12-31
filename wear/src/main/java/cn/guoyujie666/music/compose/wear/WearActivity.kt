@@ -347,6 +347,7 @@ class WearActivity : ComponentActivity() {
                     onToggleStrategy = syncController::toggleSyncStrategy,
                     onStartLanScan = syncController::startLanScan,
                     onStopLanScan = syncController::stopLanScan,
+                    onDisconnectLan = syncController::disconnectLan,
                     onConfirmLanPairing = syncController::confirmPairing,
                     onSelectPeer = syncController::selectDiscoveredPeer,
                     onConnectAndVerify = syncController::connectAndVerify,
@@ -607,6 +608,7 @@ class WearActivity : ComponentActivity() {
         refreshStorageAccess()
         downloadController.refreshDownloadedFiles()
         settingsController.refreshCacheUsage()
+        syncController.startPresenceMonitoring()
         if (syncController.uiState.value.target == PlaybackTarget.Phone) {
             syncController.startRemotePolling()
         }
@@ -620,6 +622,7 @@ class WearActivity : ComponentActivity() {
         sourceSwitchJob?.cancel()
         syncController.stopLanScan()
         syncController.stopRemotePolling()
+        syncController.stopPresenceMonitoring()
         player.disconnect()
         super.onStop()
     }

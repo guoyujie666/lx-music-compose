@@ -412,6 +412,7 @@
     <string name="sync_lan_host_hint">192.168.x.x:18426</string>
     <string name="sync_lan_code">Enter 6-digit code</string>
     <string name="sync_lan_code_hint">6-digit code</string>
+    <string name="sync_lan_disconnect">Disconnect</string>
     <string name="sync_lan_pair_btn">Reconnect</string>
     <string name="sync_pull_data">Pull playlists &amp; sources</string>
     <string name="sync_push_data">Push watch playlists</string>

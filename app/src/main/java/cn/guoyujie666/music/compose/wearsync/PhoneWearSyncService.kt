@@ -39,6 +39,7 @@ data class PhoneWearSyncUiState(
     val lanEnabled: Boolean = false,
     val lanHost: String = "",
     val discoveryAddress: String = "",
+    val peerConnected: Boolean = false,
     val lanPort: Int = WearSyncCodec.DEFAULT_LAN_PORT,
     val discoveredPeers: List<DiscoveredLanPeer> = emptyList(),
     val pairingPrompt: LanPairPrompt? = null,
@@ -75,6 +76,9 @@ class PhoneWearSyncManager @Inject constructor(
         pairingHost = pairingHost)
     private val nsdDiscovery = LanNsdDiscovery(context)
     private val discovery = LanPeerDiscovery(context, "phone", deviceName())
+    private var discoveryPageActive = false
+    private var discovering = false
+    private var presenceJob: kotlinx.coroutines.Job? = null
 
     private fun completePairing(credential: String, peer: String) {
         lanServer.installCredential(credential)
@@ -92,7 +96,7 @@ class PhoneWearSyncManager @Inject constructor(
 
     init {
         scope.launch { discovery.peers.collect { peers -> _uiState.update { it.copy(discoveredPeers = peers) } } }
-        scope.launch { discovery.localAddress.collect { address -> _uiState.update { it.copy(discoveryAddress = address) } } }
+        scope.launch { discovery.localAddress.collect { address -> _uiState.update { it.copy(discoveryAddress = address, lanHost = address.ifBlank { it.lanHost }) } } }
         scope.launch {
             pairingHost.prompt.collectLatest { prompt ->
                 _uiState.update { it.copy(pairingPrompt = prompt) }
@@ -105,31 +109,33 @@ class PhoneWearSyncManager @Inject constructor(
     }
 
     fun selectPeer(peer: DiscoveredLanPeer) {
-        if (!_uiState.value.lanEnabled) return
+        if (!_uiState.value.lanEnabled || _uiState.value.peerConnected) return
         discovery.invite(peer)
         _uiState.update { it.copy(lastEvent = "已向 ${peer.name} 发出配对邀请") }
     }
 
     fun confirmPairing(id: String, accept: Boolean) = pairingHost.decide(id, accept)
 
+    @Synchronized
     fun forgetPeer() {
         pairingHost.reset()
         lanServer.installCredential("")
         pairingPrefs.edit().remove("credential").remove("peer").apply()
-        _uiState.update { it.copy(pairedName = "", lastEvent = "已解除配对") }
+        _uiState.update { it.copy(pairedName = "", peerConnected = false, lastEvent = "已解除配对") }
+        reconcileDiscovery()
     }
 
+    @Synchronized
     fun setLanCompanionEnabled(enabled: Boolean) {
         pairingPrefs.edit().putBoolean("discovery_enabled", enabled).apply()
         if (enabled) {
-            if (lanServer.isRunning) { startDiscovery(); return }
+            if (lanServer.isRunning) { reconcileDiscovery(); return }
             val host = findLocalIpv4Address()
             val portResult = lanServer.start(WearSyncCodec.DEFAULT_LAN_PORT).recoverCatching { failure ->
                 if (failure !is java.net.BindException) throw failure
                 lanServer.start(0).getOrThrow()
             }
             portResult.onSuccess { port ->
-                startDiscovery()
                 _uiState.update {
                     it.copy(
                         lanEnabled = true,
@@ -138,28 +144,63 @@ class PhoneWearSyncManager @Inject constructor(
                         lastEvent = "局域网配对服务已启动",
                     )
                 }
+                reconcileDiscovery()
             }.onFailure { err ->
                 _uiState.update { it.copy(lanEnabled = false, lastEvent = "启动失败：${err.message}") }
             }
         } else {
-            stopDiscovery()
+            pauseDiscovery()
             pairingHost.reset()
             lanServer.stop()
-            _uiState.update { it.copy(lanEnabled = false, lastEvent = "局域网服务已停止") }
+            _uiState.update { it.copy(lanEnabled = false, peerConnected = false, lastEvent = "局域网服务已停止") }
         }
     }
 
-    private fun startDiscovery() {
-        if (!lanServer.isRunning) return
+    @Synchronized
+    private fun reconcileDiscovery() {
+        val connected = lanServer.isPeerConnected()
+        _uiState.update { it.copy(peerConnected = connected) }
+        if (!discoveryPageActive || !lanServer.isRunning || connected) {
+            pauseDiscovery()
+            return
+        }
+        if (discovering) return
+        discovering = true
         pairingHost.setAccepting(true)
         nsdDiscovery.registerService("LX-Music-${deviceName().take(12)}", lanServer.boundPort)
         discovery.start(lanServer.boundPort)
     }
 
-    fun stopDiscovery() {
+    @Synchronized
+    private fun pauseDiscovery() {
+        if (!discovering) return
+        discovering = false
         nsdDiscovery.unregisterService()
         discovery.stop()
         pairingHost.setAccepting(false)
+        _uiState.update { it.copy(discoveredPeers = emptyList()) }
+    }
+
+    @Synchronized
+    fun openDiscovery() {
+        discoveryPageActive = true
+        if (pairingPrefs.getBoolean("discovery_enabled", true)) setLanCompanionEnabled(true)
+        reconcileDiscovery()
+        if (presenceJob?.isActive != true) presenceJob = scope.launch {
+            while (true) {
+                reconcileDiscovery()
+                kotlinx.coroutines.delay(500)
+            }
+        }
+        refreshInventory()
+    }
+
+    @Synchronized
+    fun stopDiscovery() {
+        discoveryPageActive = false
+        presenceJob?.cancel()
+        presenceJob = null
+        pauseDiscovery()
     }
 
     fun setSyncStrategy(strategy: SyncMergeStrategy) {
@@ -170,7 +211,6 @@ class PhoneWearSyncManager @Inject constructor(
 
     @Synchronized
     fun refreshInventory() {
-        if (pairingPrefs.getBoolean("discovery_enabled", true)) setLanCompanionEnabled(true)
         if (inventoryJob?.isActive == true) return
         inventoryJob = scope.launch {
             val offlineCount = scanOfflineFiles().size
@@ -401,6 +441,6 @@ class PhoneWearSyncViewModel @Inject constructor(
     fun confirmPairing(id: String, accept: Boolean) = manager.confirmPairing(id, accept)
     fun forgetPeer() = manager.forgetPeer()
     fun setSyncStrategy(strategy: SyncMergeStrategy) = manager.setSyncStrategy(strategy)
-    fun refreshInventory() = manager.refreshInventory()
+    fun refreshInventory() = manager.openDiscovery()
     fun stopDiscovery() = manager.stopDiscovery()
 }

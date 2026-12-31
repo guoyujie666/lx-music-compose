@@ -854,7 +854,7 @@ private fun WearCompanionSettings() {
         ) { syncViewModel.setSyncStrategy(it) }
     }
 
-    SettingsGroup("附近设备") {
+    if (!state.peerConnected) SettingsGroup("附近设备") {
         if (!state.lanEnabled) {
             info("发现已关闭", "开启局域网配对以发现手表")
         } else if (state.discoveredPeers.isEmpty()) {
@@ -870,8 +870,11 @@ private fun WearCompanionSettings() {
         }
     }
     SettingsGroup("连接与同步信息") {
+        info("连接状态", if (state.peerConnected) "已连接" else "未连接")
         info("已配对设备", state.pairedName.ifBlank { if (state.lanEnabled) "等待配对" else "未开启" })
-        if (state.lanEnabled) info("局域网地址", state.discoveryAddress.takeIf(String::isNotBlank)?.let { "$it:${state.lanPort}" } ?: "等待 Wi-Fi 地址")
+        if (state.lanEnabled) info("局域网地址",
+            state.discoveryAddress.ifBlank { if (state.peerConnected) state.lanHost else "" }
+                .takeIf { it.isNotBlank() && it != "127.0.0.1" }?.let { "$it:${state.lanPort}" } ?: "等待 Wi-Fi 地址")
         info("自定义音源", "${state.customSourceCount} 个")
         info("离线音频", "${state.offlineAudioCount} 首")
         if (state.lastEvent.isNotBlank()) info("最近事件", state.lastEvent)

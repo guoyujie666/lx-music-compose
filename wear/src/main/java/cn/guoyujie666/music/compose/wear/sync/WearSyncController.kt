@@ -1,6 +1,9 @@
 package cn.guoyujie666.music.compose.wear.sync
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.SystemClock
 import android.util.Log
 import cn.guoyujie666.music.compose.core.model.KnownSources
@@ -27,6 +30,8 @@ import cn.guoyujie666.music.compose.wearsync.LanPairKeys
 import cn.guoyujie666.music.compose.wearsync.LanPairRequest
 import cn.guoyujie666.music.compose.wearsync.LanPairPrompt
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import cn.guoyujie666.music.compose.wearsync.LanSyncClient
 import cn.guoyujie666.music.compose.wearsync.OfflineTrackDescriptor
 import cn.guoyujie666.music.compose.wearsync.PlaybackTarget
@@ -189,6 +194,11 @@ internal class WearSyncController @Inject constructor(
     private var nsdPeersJob: Job? = null
     private val udpDiscovery by lazy { LanPeerDiscovery(context, "watch", android.os.Build.MODEL.orEmpty()) }
     private var invitationsJob: Job? = null
+    private var lanPageActive = false
+    private var foreground = false
+    private var presenceJob: Job? = null
+    private var wifiLease: ConnectivityManager.NetworkCallback? = null
+    private val connectivity by lazy { context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager }
     private var pairJob: Job? = null
     @Volatile private var pairDecision = ""
     @Volatile private var pairGeneration = 0L
@@ -225,6 +235,11 @@ internal class WearSyncController @Inject constructor(
     private val volumeRequests = Channel<Unit>(Channel.CONFLATED)
 
     init {
+        scope.launch {
+            _uiState.map { it.isConnected to it.target }.distinctUntilChanged().collect {
+                reconcileDiscovery()
+            }
+        }
         scope.launch {
             // Single in-flight SET_VOLUME; a quick crown spin replaces the queued
             // target instead of launching a burst of potentially out-of-order RPCs.
@@ -311,7 +326,22 @@ internal class WearSyncController @Inject constructor(
         _uiState.update { it.disconnected().copy(pairingCode = digits) }
     }
 
+    @Synchronized
     fun startLanScan() {
+        if (lanPageActive && !_uiState.value.isConnected) pauseLanDiscovery()
+        lanPageActive = true
+        reconcileDiscovery()
+    }
+
+    @Synchronized
+    private fun reconcileDiscovery() {
+        val connected = _uiState.value.isConnected
+        updateWifiLease(foreground && (lanPageActive || connected || _uiState.value.target == PlaybackTarget.Phone))
+        if (!foreground || !lanPageActive || connected) {
+            pauseLanDiscovery()
+            return
+        }
+        if (_uiState.value.isScanningLan) return
         if (nsdPeersJob == null) {
             nsdPeersJob = scope.launch {
                 combine(udpDiscovery.peers, nsdDiscovery.peers, udpDiscovery.localAddress) { udp, nsd, address ->
@@ -329,24 +359,98 @@ internal class WearSyncController @Inject constructor(
                 }
             }
         }
-        if (_uiState.value.isScanningLan) udpDiscovery.stop()
         _uiState.update { it.copy(isScanningLan = true) }
         udpDiscovery.start(LanPeerDiscovery.PORT)
         nsdDiscovery.startDiscovery()
     }
 
-    fun stopLanScan() {
+    @Synchronized
+    private fun pauseLanDiscovery() {
+        if (!_uiState.value.isScanningLan) return
         if (nsdDiscoveryLazy.isInitialized()) {
             nsdDiscovery.stopDiscovery()
             udpDiscovery.stop()
         }
         _uiState.update { it.copy(isScanningLan = false, discoveredPeers = emptyList(), discoveryAddress = "") }
+    }
+
+    @Synchronized
+    fun stopLanScan() {
+        lanPageActive = false
+        pauseLanDiscovery()
         cancelPairing()
+        reconcileDiscovery()
+    }
+
+    private fun updateWifiLease(needed: Boolean) {
+        val manager = connectivity ?: return
+        if (needed && wifiLease == null) {
+            val callback = object : ConnectivityManager.NetworkCallback() {}
+            runCatching {
+                manager.requestNetwork(NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), callback)
+                wifiLease = callback
+            }
+        } else if (!needed) {
+            wifiLease?.let { runCatching { manager.unregisterNetworkCallback(it) } }
+            wifiLease = null
+        }
+    }
+
+    @Synchronized
+    fun startPresenceMonitoring() {
+        foreground = true
+        reconcileDiscovery()
+        if (presenceJob?.isActive == true) return
+        presenceJob = scope.launch {
+            var consecutiveFailures = 0
+            var previous: WearSyncUiState? = null
+            while (isActive) {
+                handshake.withLock {
+                    val peer = _uiState.value
+                    // Existing remote playback polling already renews the phone lease.
+                    if (previous?.sameConnection(peer) != true) consecutiveFailures = 0
+                    previous = peer
+                    if (peer.isConnected && peer.target != PlaybackTarget.Phone) {
+                        val ping = peer.lanClient().ping()
+                        if (ping.getOrNull()?.ok == true) consecutiveFailures = 0
+                        else if (++consecutiveFailures >= 2) {
+                            _uiState.update {
+                                if (it.sameConnection(peer)) it.disconnected().copy(statusMessage = "手机连接已中断") else it
+                            }
+                        }
+                    } else consecutiveFailures = 0
+                }
+                delay(3000)
+            }
+        }
+    }
+
+    @Synchronized
+    fun stopPresenceMonitoring() {
+        foreground = false
+        lanPageActive = false
+        pauseLanDiscovery()
+        presenceJob?.cancel()
+        presenceJob = null
+        updateWifiLease(false)
+    }
+
+    fun disconnectLan() {
+        scope.launch {
+            handshake.withLock {
+                val peer = _uiState.value
+                setTarget(PlaybackTarget.Watch)
+                _uiState.update { it.disconnected().copy(statusMessage = "已断开连接") }
+                if (peer.isConnected) peer.lanClient().disconnect()
+            }
+        }
     }
 
     @Synchronized
     fun selectDiscoveredPeer(peer: DiscoveredLanPeer) {
-        if (pairJob?.isActive == true) return
+        if (pairJob?.isActive == true || _uiState.value.isConnected) return
         val generation = ++pairGeneration
         pairDecision = ""
         _uiState.update { it.copy(pairingInProgress = true, statusMessage = null) }

@@ -93,11 +93,37 @@ class LanPairingTest {
             host.decide(challenge.id, true)
             assertTrue(client(secret.credential).ping().isFailure)
             assertEquals("paired", client(secret.confirmation).pairingStatus(challenge.id, "accept").getOrThrow().state)
+            assertFalse(server.isPeerConnected()) // pairing is not a live connection
             assertTrue(client(secret.credential).ping().getOrThrow().ok)
+            assertTrue(server.isPeerConnected())
+            assertTrue(client(secret.confirmation).disconnect().isFailure)
+            assertTrue(server.isPeerConnected())
+            assertTrue(client(secret.credential).disconnect().getOrThrow())
+            assertFalse(server.isPeerConnected())
+            assertTrue(client(secret.credential).ping().getOrThrow().ok)
+            assertTrue(server.isPeerConnected())
             assertTrue(client(secret.confirmation).ping().isFailure)
         } finally {
             server.stop()
         }
+    }
+
+    @Test fun presenceLeaseExpiresAndCanBeRenewed() {
+        var now = 0L
+        val lease = LanPeerPresence { now }
+        assertFalse(lease.isConnected())
+        lease.record()
+        assertTrue(lease.isConnected())
+        now += 11_000
+        lease.record()
+        now += 12_000
+        assertTrue(lease.isConnected())
+        now++
+        assertFalse(lease.isConnected())
+        lease.record()
+        assertTrue(lease.isConnected())
+        lease.clear()
+        assertFalse(lease.isConnected())
     }
 
     @Test fun udpDiscoveryAnnouncesOnlyMetadataAndCanBeDecodedFromRealDatagram() {

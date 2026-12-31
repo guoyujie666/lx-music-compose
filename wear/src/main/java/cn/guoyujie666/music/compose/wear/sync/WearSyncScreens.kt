@@ -258,6 +258,7 @@ internal fun WearLanPairingScreen(
     onSelectPeer: (DiscoveredLanPeer) -> Unit,
     onVerifyConnection: () -> Unit,
     onStopScan: () -> Unit = {},
+    onDisconnect: () -> Unit = {},
     onConfirmPairing: (Boolean) -> Unit = {},
 ) {
     val state = rememberTransformingLazyColumnState()
@@ -274,11 +275,11 @@ internal fun WearLanPairingScreen(
         scrollIndicator = { CaptureAwareScrollIndicator(state) },
         edgeButton = {
             WearEdgeButton(
-                onClick = onVerifyConnection,
+                onClick = if (uiState.isConnected) onDisconnect else onVerifyConnection,
                 buttonSize = EdgeButtonSize.Small,
                 enabled = uiState.lanHost.isNotBlank() && uiState.pairingCode.isNotBlank() && !uiState.isSyncing && !uiState.pairingInProgress,
             ) {
-                Text(stringResource(R.string.sync_lan_pair_btn), maxLines = 1)
+                Text(stringResource(if (uiState.isConnected) R.string.sync_lan_disconnect else R.string.sync_lan_pair_btn), maxLines = 1)
             }
         },
     ) { padding ->
@@ -297,69 +298,80 @@ internal fun WearLanPairingScreen(
                     transformation = SurfaceTransformation(spec),
                 ) { Text(stringResource(R.string.sync_channel_lan)) }
             }
-            item {
-                FilledTonalButton(
-                    onClick = onStartScan,
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    icon = { Icon(Icons.Rounded.Radar, contentDescription = null) },
-                    label = {
-                        Text(
-                            stringResource(when {
-                                !uiState.isScanningLan -> R.string.sync_lan_discover
-                                uiState.discoveryAddress.isBlank() -> R.string.sync_lan_wait_wifi
-                                else -> R.string.sync_lan_scanning
-                            }),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    secondaryLabel = uiState.discoveryAddress.takeIf(String::isNotBlank)?.let { address ->
-                        { Text(address, maxLines = 1) }
-                    },
-                )
-            }
-            if (uiState.discoveredPeers.isNotEmpty()) {
-                items(uiState.discoveredPeers, key = { "${it.host}:${it.port}" }) { peer ->
+            if (uiState.isConnected) {
+                item {
+                    Text(
+                        stringResource(R.string.sync_status_connected, uiState.connectedDeviceName.orEmpty()),
+                        style = MaterialTheme.typography.titleMedium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(8.dp),
+                    )
+                }
+            } else {
+                item {
                     FilledTonalButton(
-                        onClick = { onSelectPeer(peer) },
-                        enabled = !uiState.pairingInProgress,
+                        onClick = onStartScan,
                         modifier = Modifier.fillMaxWidth()
                             .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
                             .transformedHeight(this, spec),
                         transformation = SurfaceTransformation(spec),
-                        colors = if (uiState.lanHost == peer.host && uiState.lanPort == peer.port) {
-                            ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.primary,
-                                iconColor = MaterialTheme.colorScheme.primary,
+                        icon = { Icon(Icons.Rounded.Radar, contentDescription = null) },
+                        label = {
+                            Text(
+                                stringResource(when {
+                                    !uiState.isScanningLan -> R.string.sync_lan_discover
+                                    uiState.discoveryAddress.isBlank() -> R.string.sync_lan_wait_wifi
+                                    else -> R.string.sync_lan_scanning
+                                }),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        } else {
-                            ButtonDefaults.filledTonalButtonColors()
                         },
-                        icon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null) },
-                        label = { Text(peer.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        secondaryLabel = { Text("${peer.host}:${peer.port}", maxLines = 1) },
+                        secondaryLabel = uiState.discoveryAddress.takeIf(String::isNotBlank)?.let { address ->
+                            { Text(address, maxLines = 1) }
+                        },
+                    )
+                }
+                if (uiState.discoveredPeers.isNotEmpty()) {
+                    items(uiState.discoveredPeers, key = { "${it.host}:${it.port}" }) { peer ->
+                        FilledTonalButton(
+                            onClick = { onSelectPeer(peer) },
+                            enabled = !uiState.pairingInProgress,
+                            modifier = Modifier.fillMaxWidth()
+                                .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                                .transformedHeight(this, spec),
+                            transformation = SurfaceTransformation(spec),
+                            colors = if (uiState.lanHost == peer.host && uiState.lanPort == peer.port) {
+                                ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                    iconColor = MaterialTheme.colorScheme.primary,
+                                )
+                            } else {
+                                ButtonDefaults.filledTonalButtonColors()
+                            },
+                            icon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null) },
+                            label = { Text(peer.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            secondaryLabel = { Text("${peer.host}:${peer.port}", maxLines = 1) },
+                        )
+                    }
+                }
+                item {
+                    FilledTonalButton(
+                        onClick = { showHostDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        icon = { Icon(Icons.Rounded.Wifi, contentDescription = null) },
+                        label = { Text(stringResource(R.string.sync_lan_manual), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = uiState.lanHost.takeIf { it.isNotBlank() && it != "127.0.0.1" }?.let { host ->
+                            { Text("$host:${uiState.lanPort}", maxLines = 1) }
+                        },
                     )
                 }
             }
-            item {
-                FilledTonalButton(
-                    onClick = { showHostDialog = true },
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    icon = { Icon(Icons.Rounded.Wifi, contentDescription = null) },
-                    label = { Text(stringResource(R.string.sync_lan_manual), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = uiState.lanHost.takeIf { it.isNotBlank() && it != "127.0.0.1" }?.let { host ->
-                        { Text("$host:${uiState.lanPort}", maxLines = 1) }
-                    },
-                )
-            }
-            item {
+            if (!uiState.isConnected) item {
                 Text(
                     uiState.statusMessage ?: stringResource(if (uiState.pairingInProgress) R.string.sync_pair_waiting else R.string.sync_pair_hint),
                     style = MaterialTheme.typography.bodySmall,
@@ -371,7 +383,7 @@ internal fun WearLanPairingScreen(
     }
 
     WearTextInputDialog(
-        visible = showHostDialog,
+        visible = showHostDialog && !uiState.isConnected,
         title = stringResource(R.string.sync_lan_manual),
         initialText = if (uiState.lanHost.isNotBlank() && uiState.lanHost != "127.0.0.1") "${uiState.lanHost}:${uiState.lanPort}" else "",
         placeholder = stringResource(R.string.sync_lan_host_hint),
