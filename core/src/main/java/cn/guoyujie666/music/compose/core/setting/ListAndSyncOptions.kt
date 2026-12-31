@@ -32,6 +32,9 @@ fun serverSyncAddress(host: String, port: String): ServerSyncAddress? {
 fun rememberSyncAddress(stored: String, address: String): String =
     syncHistoryEntries("$address;$stored").joinToString(";")
 
+fun removeSyncAddress(stored: String, address: String): String =
+    syncHistoryEntries(stored).filterNot { it == address }.joinToString(";")
+
 fun AppSetting.saveServerSyncAddress(host: String, port: String): AppSetting {
     val endpoint = serverSyncAddress(host, port) ?: return this
     return copy(syncIpAddress = endpoint.host, syncPort = endpoint.port,

@@ -22,6 +22,11 @@ import cn.guoyujie666.music.compose.wear.download.WearDownloadController
 import cn.guoyujie666.music.compose.wear.filepicker.WearFileRepository
 import cn.guoyujie666.music.compose.wearsync.DiscoveredLanPeer
 import cn.guoyujie666.music.compose.wearsync.LanNsdDiscovery
+import cn.guoyujie666.music.compose.wearsync.LanPeerDiscovery
+import cn.guoyujie666.music.compose.wearsync.LanPairKeys
+import cn.guoyujie666.music.compose.wearsync.LanPairRequest
+import cn.guoyujie666.music.compose.wearsync.LanPairPrompt
+import kotlinx.coroutines.flow.combine
 import cn.guoyujie666.music.compose.wearsync.LanSyncClient
 import cn.guoyujie666.music.compose.wearsync.OfflineTrackDescriptor
 import cn.guoyujie666.music.compose.wearsync.PlaybackTarget
@@ -66,6 +71,8 @@ internal data class WearSyncUiState(
     val lanPort: Int = WearSyncCodec.DEFAULT_LAN_PORT,
     val pairingCode: String = "",
     val discoveredPeers: List<DiscoveredLanPeer> = emptyList(),
+    val pairingPrompt: LanPairPrompt? = null,
+    val pairingInProgress: Boolean = false,
     val isScanningLan: Boolean = false,
     val syncStrategy: SyncMergeStrategy = SyncMergeStrategy.Merge,
     val isSyncing: Boolean = false,
@@ -179,6 +186,11 @@ internal class WearSyncController @Inject constructor(
     private val nsdDiscoveryLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { LanNsdDiscovery(context) }
     private val nsdDiscovery: LanNsdDiscovery get() = nsdDiscoveryLazy.value
     private var nsdPeersJob: Job? = null
+    private val udpDiscovery by lazy { LanPeerDiscovery(context, "watch", android.os.Build.MODEL.orEmpty()) }
+    private var invitationsJob: Job? = null
+    private var pairJob: Job? = null
+    @Volatile private var pairDecision = ""
+    @Volatile private var pairGeneration = 0L
 
     private val _uiState = MutableStateFlow(loadInitialState())
     val uiState: StateFlow<WearSyncUiState> = _uiState.asStateFlow()
@@ -301,30 +313,110 @@ internal class WearSyncController @Inject constructor(
     fun startLanScan() {
         if (nsdPeersJob == null) {
             nsdPeersJob = scope.launch {
-                nsdDiscovery.peers.collect { peers ->
-                    _uiState.update { it.copy(discoveredPeers = peers) }
+                combine(udpDiscovery.peers, nsdDiscovery.peers) { udp, nsd ->
+                    (udp + nsd).distinctBy { it.host to it.port }
+                }.collect { peers -> _uiState.update { if (it.isScanningLan) it.copy(discoveredPeers = peers) else it } }
+            }
+        }
+        if (invitationsJob == null) {
+            invitationsJob = scope.launch {
+                udpDiscovery.invitation.collect { peer ->
+                    if (peer != null) {
+                        udpDiscovery.clearInvitation()
+                        if (_uiState.value.isScanningLan) selectDiscoveredPeer(peer)
+                    }
                 }
             }
         }
+        if (_uiState.value.isScanningLan) udpDiscovery.stop()
         _uiState.update { it.copy(isScanningLan = true) }
+        udpDiscovery.start(LanPeerDiscovery.PORT)
         nsdDiscovery.startDiscovery()
     }
 
     fun stopLanScan() {
         if (nsdDiscoveryLazy.isInitialized()) {
             nsdDiscovery.stopDiscovery()
+            udpDiscovery.stop()
         }
-        _uiState.update { it.copy(isScanningLan = false) }
+        _uiState.update { it.copy(isScanningLan = false, discoveredPeers = emptyList()) }
+        cancelPairing()
     }
 
+    @Synchronized
     fun selectDiscoveredPeer(peer: DiscoveredLanPeer) {
-        updateLanEndpoint(peer.host, peer.port)
-        stopLanScan()
+        if (pairJob?.isActive == true) return
+        val generation = ++pairGeneration
+        pairDecision = ""
+        _uiState.update { it.copy(pairingInProgress = true, statusMessage = null) }
+        pairJob = scope.launch {
+            var client: LanSyncClient? = null
+            var challengeId: String? = null
+            try {
+                val keys = LanPairKeys()
+                val start = LanSyncClient({ peer.host }, { peer.port }, { "" }, context)
+                val challenge = start.beginPairing(LanPairRequest(android.os.Build.MODEL.orEmpty().ifBlank { "Watch" }, keys.publicKey)).getOrThrow()
+                challengeId = challenge.id
+                val secret = keys.derive(challenge.publicKey, challenge.id)
+                val sessionClient = LanSyncClient({ peer.host }, { peer.port }, { secret.confirmation }, context)
+                client = sessionClient
+                if (generation != pairGeneration || pairDecision == "reject") return@launch
+                _uiState.update { it.copy(pairingPrompt = LanPairPrompt(challenge.id, challenge.name, secret.code)) }
+                val deadline = SystemClock.elapsedRealtime() + 90_000
+                var failures = 0
+                while (isActive && generation == pairGeneration && SystemClock.elapsedRealtime() < deadline) {
+                    val decision = pairDecision
+                    val response = sessionClient.pairingStatus(challenge.id, decision)
+                    if (response.isFailure && decision != "reject" && ++failures < 3) {
+                        delay(1000)
+                        continue
+                    }
+                    val status = response.getOrThrow()
+                    failures = 0
+                    if (decision == "reject" || status.state == "closed") error("配对已取消")
+                    if (status.state == "paired" && decision == "accept") {
+                        if (generation != pairGeneration) return@launch
+                        prefs.edit().putString(KEY_LAN_HOST, peer.host).putInt(KEY_LAN_PORT, peer.port)
+                            .putString(KEY_PAIR_CODE, secret.credential).apply()
+                        _uiState.update { it.disconnected().copy(lanHost = peer.host, lanPort = peer.port,
+                            pairingCode = secret.credential, pairingPrompt = null, pairingInProgress = false) }
+                        connectAndVerify()
+                        return@launch
+                    }
+                    delay(800)
+                }
+                error("配对超时")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (generation == pairGeneration) _uiState.update { it.copy(statusMessage = e.message ?: "配对失败") }
+            } finally {
+                val finishClient = client
+                val finishId = challengeId
+                if (pairDecision == "reject" && finishClient != null && finishId != null) {
+                    runCatching { finishClient.pairingStatus(finishId, "reject") }
+                }
+                if (generation == pairGeneration) _uiState.update { it.copy(pairingPrompt = null, pairingInProgress = false) }
+            }
+        }
+    }
+
+    fun confirmPairing(accept: Boolean) {
+        if (_uiState.value.pairingPrompt == null) return
+        pairDecision = if (accept) "accept" else "reject"
+        _uiState.update { it.copy(pairingPrompt = if (accept) it.pairingPrompt?.copy(confirmed = true) else null) }
+    }
+
+    private fun cancelPairing() {
+        if (_uiState.value.pairingInProgress) {
+            pairDecision = "reject"
+            _uiState.update { it.copy(pairingPrompt = null) }
+        }
     }
 
     fun connectLanAndVerify() {
-        stopLanScan()
-        connectAndVerify()
+        val state = _uiState.value
+        if (state.lanHost.isNotBlank() && state.pairingCode.isNotBlank()) connectAndVerify()
     }
 
     fun connectAndVerify() {

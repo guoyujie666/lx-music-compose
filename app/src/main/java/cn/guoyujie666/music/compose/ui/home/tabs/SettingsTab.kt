@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import cn.guoyujie666.music.compose.ui.theme.AppAlertDialog as AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -80,7 +79,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.guoyujie666.music.compose.core.model.AppSetting
 import cn.guoyujie666.music.compose.core.setting.rememberSyncAddress
-import cn.guoyujie666.music.compose.core.setting.saveServerSyncAddress
+import cn.guoyujie666.music.compose.core.setting.removeSyncAddress
+import cn.guoyujie666.music.compose.core.setting.ServerSyncAddress
+import cn.guoyujie666.music.compose.core.setting.verifyServerSyncReachability
 import cn.guoyujie666.music.compose.core.setting.serverSyncAddress
 import cn.guoyujie666.music.compose.core.setting.syncHistoryEntries
 import cn.guoyujie666.music.compose.ui.common.ExpressiveFormField
@@ -417,33 +418,45 @@ private fun SyncSettings(viewModel: SettingsViewModel) {
 @Composable
 private fun ServerSyncSettings(viewModel: SettingsViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    ServerSyncSettingsContent(settings, viewModel::update)
+    ServerSyncSettingsContent(settings, update = viewModel::update)
 }
 
 @Composable
-internal fun ServerSyncSettingsContent(settings: AppSetting, update: (AppSetting.() -> AppSetting) -> Unit) {
+internal fun ServerSyncSettingsContent(
+    settings: AppSetting,
+    verifyAddress: suspend (ServerSyncAddress) -> Boolean = ::verifyServerSyncReachability,
+    update: (AppSetting.() -> AppSetting) -> Unit,
+) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
-    var ip by rememberSaveable(settings.syncIpAddress) { mutableStateOf(settings.syncIpAddress) }
-    var port by rememberSaveable(settings.syncPort) { mutableStateOf(settings.syncPort) }
+    var ip by rememberSaveable { mutableStateOf(settings.syncIpAddress) }
+    var port by rememberSaveable { mutableStateOf(settings.syncPort) }
     val validAddress = serverSyncAddress(ip, port)
-    val saveAddress: () -> Unit = {
-        // Capture the complete form before the asynchronous DataStore transaction.
-        val currentIp = ip
-        val currentPort = port
-        if (serverSyncAddress(currentIp, currentPort) != null) {
-            update { saveServerSyncAddress(currentIp, currentPort) }
-            focusManager.clearFocus()
+    var connectionStatus by remember { mutableStateOf("未连接") }
+    var retry by remember { mutableStateOf(0) }
+    LaunchedEffect(settings.syncEnable, validAddress, retry) {
+        val endpoint = validAddress
+        if (!settings.syncEnable || endpoint == null) {
+            connectionStatus = "未连接"
+            return@LaunchedEffect
+        }
+        connectionStatus = "正在验证服务器…"
+        delay(550)
+        val reachable = verifyAddress(endpoint)
+        connectionStatus = if (reachable) "服务器可达（尚未建立数据同步会话）" else "连接失败，请检查地址和网络"
+        if (reachable) {
+            update {
+                if (syncEnable && serverSyncAddress(syncIpAddress, syncPort) == endpoint) {
+                    copy(syncHistory = rememberSyncAddress(syncHistory, endpoint.url))
+                } else this
+            }
         }
     }
     SettingsGroup("开关") {
         toggle("启用同步", "跨设备同步歌单", settings.syncEnable) { enabled ->
             val currentIp = ip
             val currentPort = port
-            update {
-                val updated = copy(syncEnable = enabled)
-                if (enabled) updated.saveServerSyncAddress(currentIp, currentPort) else updated
-            }
+            update { copy(syncEnable = enabled, syncIpAddress = currentIp.trim(), syncPort = currentPort) }
         }
     }
     SettingsHeading("配置")
@@ -453,14 +466,13 @@ internal fun ServerSyncSettingsContent(settings: AppSetting, update: (AppSetting
             value = ip,
             onValueChange = {
                 ip = it
-                if (isSyncAddressValid(it)) update { copy(syncIpAddress = it.trim()) }
+                update { copy(syncIpAddress = it.trim()) }
             },
             label = "IP 地址",
             shape = ListItemDefaults.segmentedShapes(index = 0, count = 2).shape,
             isError = !ipValid,
-            supportingText = if (ipValid) "同步服务所在设备的 IPv4 地址" else "请输入有效 IP 地址",
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { saveAddress() }),
+            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
         )
         val portValid = port.toIntOrNull() in 1..65535
         ExpressiveFormField(
@@ -468,46 +480,54 @@ internal fun ServerSyncSettingsContent(settings: AppSetting, update: (AppSetting
             onValueChange = {
                 val filtered = it.filter(Char::isDigit).take(5)
                 port = filtered
-                if (filtered.isEmpty() || filtered.toIntOrNull() in 1..65535) update { copy(syncPort = filtered) }
+                update { copy(syncPort = filtered) }
             },
             label = "端口号",
             shape = ListItemDefaults.segmentedShapes(index = 1, count = 2).shape,
             isError = !portValid,
-            supportingText = if (portValid) "本地同步服务端口" else "端口范围为 1–65535",
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { saveAddress() }),
+            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
         )
-        TextButton(onClick = saveAddress, enabled = validAddress != null, modifier = Modifier.align(Alignment.End)) {
-            Text("保存地址")
-        }
+        Text(
+            when {
+                !ipValid && !portValid -> "请输入有效 IPv4 地址，端口范围为 1–65535"
+                !ipValid -> "请输入有效 IPv4 地址"
+                !portValid -> "端口范围为 1–65535"
+                else -> "同步服务器的 IPv4 地址及端口"
+            },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            color = if (ipValid && portValid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
     val history = remember(settings.syncHistory) { syncHistoryEntries(settings.syncHistory) }
-    val selected = history.firstOrNull { address ->
-        val uri = address.toUri()
-        uri.host == settings.syncIpAddress && (uri.port.takeIf { it > 0 } ?: 8088).toString() == settings.syncPort
-    }
     SettingsGroup("地址记录") {
-        choice("历史地址", history.map { it to it }, selected,
-            valueLabel = selected ?: if (history.isEmpty()) "暂无记录" else "选择记录",
-            enabled = history.isNotEmpty(),
-        ) { address ->
-            val selectedAddress = address ?: return@choice
-            val uri = selectedAddress.toUri()
-            val host = uri.host ?: return@choice
+        if (history.isEmpty()) info("暂无记录", "服务器验证成功后自动保存")
+        history.forEach { address ->
+            val uri = address.toUri()
+            val host = uri.host
             val newPort = (uri.port.takeIf { it > 0 } ?: 8088).toString()
-            ip = host
-            port = newPort
-            update {
-                copy(syncIpAddress = host, syncPort = newPort,
-                    syncHistory = rememberSyncAddress(syncHistory, selectedAddress))
+            removable(address, if (host == settings.syncIpAddress && newPort == settings.syncPort) "当前地址" else null,
+                "删除历史地址 $address",
+                onDelete = { update { copy(syncHistory = removeSyncAddress(syncHistory, address)) } }) {
+                if (host != null) {
+                    ip = host
+                    port = newPort
+                    focusManager.clearFocus()
+                    update { copy(syncIpAddress = host, syncPort = newPort) }
+                }
             }
         }
     }
     val deviceAddress = remember { localIpv4Address() }
     SettingsGroup("信息") {
+        info("服务器状态", connectionStatus)
+        if (settings.syncEnable && validAddress != null && connectionStatus.startsWith("连接失败")) {
+            action("重试连接") { retry++ }
+        }
         action(
             title = "当前设备地址",
-            description = "${deviceAddress ?: "未连接到局域网"} · 状态：未连接",
+            description = deviceAddress ?: "未连接到局域网",
             leadingIcon = Icons.Rounded.ContentCopy,
         ) {
             if (deviceAddress != null) {
@@ -807,19 +827,18 @@ private fun PhoneAvailableUpdate(update: ReleaseUpdate.Available, onDismiss: () 
 
 @Composable
 private fun WearCompanionSettings() {
-    val context = LocalContext.current
     val syncViewModel: PhoneWearSyncViewModel = hiltViewModel()
     val state by syncViewModel.uiState.collectAsStateWithLifecycle()
 
     LifecycleResumeEffect(Unit) {
         syncViewModel.refreshInventory()
-        onPauseOrDispose {}
+        onPauseOrDispose { syncViewModel.stopDiscovery() }
     }
 
     SettingsGroup("局域网连接") {
         toggle(
             "局域网配对",
-            "手机和手表连接同一 Wi-Fi 后，在手表上输入配对码。无需 Google 服务。",
+            "手机与手表连接同一 Wi-Fi，选择设备后在双端确认配对。",
             state.lanEnabled,
         ) { syncViewModel.toggleLanServer(it) }
 
@@ -835,45 +854,44 @@ private fun WearCompanionSettings() {
         ) { syncViewModel.setSyncStrategy(it) }
     }
 
-    SettingsHeading("配对与设备信息")
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                "局域网配对：${if (state.lanEnabled) "已开启" else "未开启"}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                "可同步自定义音源：${state.customSourceCount} 个 · 离线音频：${state.offlineAudioCount} 首",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (state.lastEvent.isNotBlank()) {
-                Text(
-                    state.lastEvent,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            if (state.lanEnabled) {
-                val address = "${state.lanHost}:${state.lanPort}"
-                Text("局域网地址：$address", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "配对码：${state.pairingCode}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                TextButton(onClick = syncViewModel::refreshPairingCode) {
-                    Text("刷新配对码")
-                }
-                TextButton(onClick = {
-                    context.getSystemService(android.content.ClipboardManager::class.java)
-                        .setPrimaryClip(android.content.ClipData.newPlainText("手表配对信息", "$address / ${state.pairingCode}"))
-                    Toast.makeText(context, "已复制地址与配对码", Toast.LENGTH_SHORT).show()
-                }) {
-                    Text("复制地址与配对码")
-                }
+    SettingsGroup("附近设备") {
+        if (!state.lanEnabled) {
+            info("发现已关闭", "开启局域网配对以发现手表")
+        } else if (state.discoveredPeers.isEmpty()) {
+            info("正在寻找手表", "请在手表上打开局域网配对页面")
+        } else {
+            state.discoveredPeers.forEach { peer ->
+                action(peer.name, peer.host) { syncViewModel.selectPeer(peer) }
             }
         }
+    }
+    SettingsGroup("连接与同步信息") {
+        info("已配对设备", state.pairedName.ifBlank { if (state.lanEnabled) "等待配对" else "未开启" })
+        if (state.lanEnabled) info("局域网地址", "${state.lanHost}:${state.lanPort}")
+        info("自定义音源", "${state.customSourceCount} 个")
+        info("离线音频", "${state.offlineAudioCount} 首")
+        if (state.lastEvent.isNotBlank()) info("最近事件", state.lastEvent)
+        if (state.pairedName.isNotBlank()) action("解除配对") { syncViewModel.forgetPeer() }
+    }
+    state.pairingPrompt?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = { syncViewModel.confirmPairing(prompt.id, false) },
+            title = { Text("与 ${prompt.name} 配对") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("确认手表显示相同的配对码：")
+                    Text(prompt.code, style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.primary)
+                    if (prompt.confirmed) Text("已确认，等待手表…")
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !prompt.confirmed, onClick = { syncViewModel.confirmPairing(prompt.id, true) }) {
+                    Text("确认")
+                }
+            },
+            dismissButton = { TextButton(onClick = { syncViewModel.confirmPairing(prompt.id, false) }) { Text("取消") } },
+        )
     }
 }
 

@@ -155,6 +155,7 @@ data class DiscoveredLanPeer(
     val name: String,
     val host: String,
     val port: Int,
+    val discoveryId: String = "",
 )
 
 object WearSyncCodec {

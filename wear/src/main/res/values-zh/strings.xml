@@ -408,7 +408,7 @@
     <string name="sync_lan_host_hint">192.168.x.x:18426</string>
     <string name="sync_lan_code">输入 6 位配对码</string>
     <string name="sync_lan_code_hint">6 位数字配对码</string>
-    <string name="sync_lan_pair_btn">连接验证</string>
+    <string name="sync_lan_pair_btn">重新连接</string>
     <string name="sync_pull_data">同步手机歌单与音源</string>
     <string name="sync_push_data">推送手表歌单至手机</string>
     <string name="sync_pull_offline">接收手机离线歌曲</string>
@@ -441,4 +441,7 @@
     <string name="update_channel_ci">CI 构建</string>
     <string name="update_ci_available">发现 CI 构建 %1$s</string>
     <string name="update_no_ci">暂无适用的手表 CI 构建</string>
+    <string name="sync_pair_compare">请确认双端显示相同配对码：%1$s</string>
+    <string name="sync_pair_waiting">等待对方确认…</string>
+    <string name="sync_pair_hint">选择附近手机进行配对。</string>
 </resources>

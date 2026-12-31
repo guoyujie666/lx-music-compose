@@ -411,7 +411,7 @@
     <string name="sync_lan_host_hint">192.168.x.x:18426</string>
     <string name="sync_lan_code">Enter 6-digit code</string>
     <string name="sync_lan_code_hint">6-digit code</string>
-    <string name="sync_lan_pair_btn">Connect &amp; verify</string>
+    <string name="sync_lan_pair_btn">Reconnect</string>
     <string name="sync_pull_data">Pull playlists &amp; sources</string>
     <string name="sync_push_data">Push watch playlists</string>
     <string name="sync_pull_offline">Receive offline songs</string>
@@ -444,4 +444,7 @@
     <string name="update_channel_ci">CI build</string>
     <string name="update_ci_available">CI build available: %1$s</string>
     <string name="update_no_ci">No compatible Wear CI build found</string>
+    <string name="sync_pair_compare">Compare the code on both devices: %1$s</string>
+    <string name="sync_pair_waiting">Waiting for confirmation…</string>
+    <string name="sync_pair_hint">Select a nearby phone to pair.</string>
 </resources>

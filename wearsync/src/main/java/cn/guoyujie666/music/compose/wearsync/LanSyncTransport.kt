@@ -39,6 +39,7 @@ import kotlinx.serialization.json.decodeToSequence
 class LanCompanionServer(
     private val handler: WearSyncServerHandler,
     initialPairingCode: String = WearSyncCodec.generatePairingCode(),
+    private val pairingHost: LanPairingHost? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var serverSocket: ServerSocket? = null
@@ -51,6 +52,8 @@ class LanCompanionServer(
 
     val boundPort: Int
         get() = serverSocket?.localPort ?: 0
+
+    fun installCredential(credential: String) { pairingCode = credential }
 
     fun regeneratePairingCode(): String {
         var next = WearSyncCodec.generatePairingCode()
@@ -115,7 +118,24 @@ class LanCompanionServer(
             }
 
             val providedCode = headers[HEADER_PAIR_CODE.lowercase()].orEmpty()
-            if (providedCode != pairingCode) {
+            val hostPairing = pairingHost
+            if (hostPairing != null && method == "POST" && path in setOf(PATH_PAIR_START, PATH_PAIR_STATUS)) {
+                val size = headers["content-length"]?.toIntOrNull()
+                if (size == null || size !in 0..4096 || !client.inetAddress.isLanAddress()) {
+                    writeResponse(output, 400, """{"error":"bad_request"}""")
+                    return
+                }
+                val raw = readExactBytes(input, size).toString(Charsets.UTF_8)
+                val result = runCatching {
+                    if (path == PATH_PAIR_START) WearSyncCodec.encode(hostPairing.begin(WearSyncCodec.decode(raw)))
+                    else WearSyncCodec.encode(hostPairing.status(queryParams["id"].orEmpty(), providedCode,
+                        queryParams["decision"].orEmpty()))
+                }
+                if (result.isSuccess) writeResponse(output, 200, result.getOrThrow())
+                else writeResponse(output, 400, """{"error":"pairing_unavailable"}""")
+                return
+            }
+            if (pairingCode.isEmpty() || !java.security.MessageDigest.isEqual(providedCode.toByteArray(), pairingCode.toByteArray())) {
                 writeResponse(output, 401, """{"error":"invalid_pairing_code"}""")
                 return
             }
@@ -220,6 +240,8 @@ class LanCompanionServer(
 
     companion object {
         const val HEADER_PAIR_CODE = "X-LX-Pair-Code"
+        const val PATH_PAIR_START = "/pair/start"
+        const val PATH_PAIR_STATUS = "/pair/status"
         const val PATH_PING = "/ping"
         const val PATH_STATE = "/state"
         const val PATH_COMMAND = "/command"
@@ -265,7 +287,16 @@ class LanSyncClient(
         val host = hostProvider().trim()
         val port = portProvider()
         val code = pairingCodeProvider().trim()
-        return host.isNotEmpty() && port in 1..65535 && WearSyncCodec.isValidPairingCode(code)
+        return host.isNotEmpty() && port in 1..65535 && isLanCredential(code)
+    }
+
+    suspend fun beginPairing(request: LanPairRequest): Result<LanPairChallenge> =
+        requestJson("POST", LanCompanionServer.PATH_PAIR_START, WearSyncCodec.encode(request)) { WearSyncCodec.decode(it) }
+
+    suspend fun pairingStatus(id: String, decision: String = ""): Result<LanPairStatus> {
+        require(id.length == 48 && id.all { it in '0'..'9' || it in 'a'..'f' })
+        require(decision in setOf("", "accept", "reject"))
+        return requestJson("POST", "${LanCompanionServer.PATH_PAIR_STATUS}?id=$id&decision=$decision") { WearSyncCodec.decode(it) }
     }
 
     override suspend fun ping(): Result<PingResponse> = requestJson("GET", LanCompanionServer.PATH_PING) {
@@ -340,7 +371,7 @@ class LanSyncClient(
             val port = portProvider()
             val code = pairingCodeProvider().trim()
             require(host.isNotEmpty() && port in 1..65535) { "LAN peer not configured" }
-            require(WearSyncCodec.isValidPairingCode(code)) { "Invalid 6-digit pairing code" }
+            require(path == LanCompanionServer.PATH_PAIR_START || isLanCredential(code)) { "Invalid pairing credential" }
 
             // Wear's default network can be a Bluetooth proxy. Keep the phone's HTTP/1.1
             // protocol on a local socket, without enabling app-wide cleartext traffic.
@@ -372,7 +403,7 @@ class LanSyncClient(
                 val input = BufferedInputStream(socket.getInputStream())
                 val status = readLineAscii(input)?.split(' ')?.getOrNull(1)?.toIntOrNull()
                     ?: error("手机未返回有效响应")
-                if (status == 401) error("配对码不正确，请查看手机当前配对码")
+                if (status == 401) error("配对码或凭据已失效，请重新选择设备")
                 check(status == 200) { "HTTP $status" }
                 var length = -1L
                 while (true) {

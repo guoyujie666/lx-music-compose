@@ -10,13 +10,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import cn.guoyujie666.music.compose.wear.library.WearConfirmDialog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -255,14 +256,17 @@ internal fun WearLanPairingScreen(
     uiState: WearSyncUiState,
     onStartScan: () -> Unit,
     onSelectPeer: (DiscoveredLanPeer) -> Unit,
-    onUpdateHostPort: (String, Int) -> Unit,
-    onUpdatePairingCode: (String) -> Unit,
     onVerifyConnection: () -> Unit,
+    onStopScan: () -> Unit = {},
+    onConfirmPairing: (Boolean) -> Unit = {},
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
     var showHostDialog by remember { mutableStateOf(false) }
-    var showCodeDialog by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        onStartScan()
+        onPauseOrDispose { onStopScan() }
+    }
 
     ScreenScaffold(
         modifier = Modifier.testTag("wear-lan-pairing"),
@@ -272,7 +276,7 @@ internal fun WearLanPairingScreen(
             WearEdgeButton(
                 onClick = onVerifyConnection,
                 buttonSize = EdgeButtonSize.Small,
-                enabled = uiState.lanHost.isNotBlank() && uiState.pairingCode.length == 6 && !uiState.isSyncing,
+                enabled = uiState.lanHost.isNotBlank() && uiState.pairingCode.isNotBlank() && !uiState.isSyncing && !uiState.pairingInProgress,
             ) {
                 Text(stringResource(R.string.sync_lan_pair_btn), maxLines = 1)
             }
@@ -314,6 +318,7 @@ internal fun WearLanPairingScreen(
                 items(uiState.discoveredPeers, key = { "${it.host}:${it.port}" }) { peer ->
                     FilledTonalButton(
                         onClick = { onSelectPeer(peer) },
+                        enabled = !uiState.pairingInProgress,
                         modifier = Modifier.fillMaxWidth()
                             .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
                             .transformedHeight(this, spec),
@@ -348,17 +353,11 @@ internal fun WearLanPairingScreen(
                 )
             }
             item {
-                FilledTonalButton(
-                    onClick = { showCodeDialog = true },
-                    modifier = Modifier.fillMaxWidth()
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    icon = { Icon(Icons.Rounded.Key, contentDescription = null) },
-                    label = { Text(stringResource(R.string.sync_lan_code), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = uiState.pairingCode.takeIf(String::isNotBlank)?.let { code ->
-                        { Text(code, maxLines = 1) }
-                    },
+                Text(
+                    uiState.statusMessage ?: stringResource(if (uiState.pairingInProgress) R.string.sync_pair_waiting else R.string.sync_pair_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(6.dp),
                 )
             }
         }
@@ -372,21 +371,20 @@ internal fun WearLanPairingScreen(
         onDismiss = { showHostDialog = false },
         onConfirm = { raw ->
             showHostDialog = false
-            parseHostPort(raw)?.let { (host, port) -> onUpdateHostPort(host, port) }
+            parseHostPort(raw)?.let { (host, port) -> onSelectPeer(DiscoveredLanPeer(host, host, port)) }
         },
     )
 
-    WearTextInputDialog(
-        visible = showCodeDialog,
-        title = stringResource(R.string.sync_lan_code),
-        initialText = uiState.pairingCode,
-        placeholder = stringResource(R.string.sync_lan_code_hint),
-        onDismiss = { showCodeDialog = false },
-        onConfirm = { raw ->
-            showCodeDialog = false
-            onUpdatePairingCode(raw)
-        },
-    )
+    uiState.pairingPrompt?.let { prompt ->
+        WearConfirmDialog(
+            visible = true,
+            title = prompt.name,
+            body = stringResource(R.string.sync_pair_compare, prompt.code) +
+                if (prompt.confirmed) "\n" + stringResource(R.string.sync_pair_waiting) else "",
+            onDismiss = { onConfirmPairing(false) },
+            onConfirm = { onConfirmPairing(true) },
+        )
+    }
 }
 
 @Composable

@@ -14,6 +14,7 @@ import cn.guoyujie666.music.compose.core.model.AppSetting
 import cn.guoyujie666.music.compose.core.setting.SettingsManager
 import cn.guoyujie666.music.compose.core.setting.saveServerSyncAddress
 import cn.guoyujie666.music.compose.core.setting.syncHistoryEntries
+import cn.guoyujie666.music.compose.core.setting.removeSyncAddress
 import cn.guoyujie666.music.compose.ui.theme.LxMusicTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -30,43 +31,39 @@ import org.robolectric.annotation.GraphicsMode
 class ServerSyncSettingsUiTest {
     @get:Rule val ui = createComposeRule()
 
-    @Test fun addressFormOnlyRecordsExplicitCompleteSavesAndHistoryCanBeReselected() {
+    @Test fun onlyVerifiedAddressIsRecordedAndHistoryCanBeRemoved() {
         val model = mutableStateOf(AppSetting())
         ui.setContent {
             LxMusicTheme(false) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    ServerSyncSettingsContent(model.value) { block -> model.value = model.value.block() }
+                    ServerSyncSettingsContent(model.value, verifyAddress = { it.host == "10.0.0.55" }) { block -> model.value = model.value.block() }
                 }
             }
         }
         val ip = ui.onNode(hasText("IP 地址") and hasSetTextAction())
         val port = ui.onNode(hasText("端口号") and hasSetTextAction())
-        val save = ui.onNodeWithText("保存地址")
-        save.assertIsNotEnabled()
+        ui.onNodeWithText("保存地址").assertDoesNotExist()
         ui.onNodeWithText("暂无记录").assertExists()
         ip.performTextReplacement("10.0.0.55")
-        port.performTextReplacement("")
-        save.assertIsNotEnabled()
-        ui.runOnIdle { assertEquals("", model.value.syncHistory) }
         port.performTextReplacement("23332")
-        save.assertIsEnabled().performClick()
-        ui.runOnIdle { assertEquals("http://10.0.0.55:23332", model.value.syncHistory) }
+        ui.runOnIdle { assertEquals("", model.value.syncHistory) }
+        ui.onNodeWithText("启用同步").performClick()
+        ui.waitUntil(5000) { model.value.syncHistory == "http://10.0.0.55:23332" }
+        ui.runOnIdle { assertTrue(model.value.syncEnable) }
         ip.performTextReplacement("192.168.1.80")
         port.performTextReplacement("8088")
+        ui.waitForIdle()
         ui.runOnIdle { assertEquals("http://10.0.0.55:23332", model.value.syncHistory) }
-        ui.onNodeWithText("启用同步").performClick()
-        ui.runOnIdle {
-            assertTrue(model.value.syncEnable)
-            assertEquals(listOf("http://192.168.1.80:8088", "http://10.0.0.55:23332"),
-                syncHistoryEntries(model.value.syncHistory))
-        }
-        ui.onNodeWithText("历史地址").performScrollTo().performClick()
-        ui.onNodeWithText("http://10.0.0.55:23332").performClick()
+        ui.onNodeWithText("http://10.0.0.55:23332").performScrollTo().performClick()
+        ui.waitForIdle()
         ui.runOnIdle {
             assertEquals("10.0.0.55", model.value.syncIpAddress)
             assertEquals("23332", model.value.syncPort)
-            assertEquals(listOf("http://10.0.0.55:23332", "http://192.168.1.80:8088"),
-                syncHistoryEntries(model.value.syncHistory))
+        }
+        ui.onNodeWithContentDescription("删除历史地址 http://10.0.0.55:23332").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals("", model.value.syncHistory)
+            assertEquals("10.0.0.55", model.value.syncIpAddress)
         }
     }
 
@@ -85,6 +82,9 @@ class ServerSyncSettingsUiTest {
             assertEquals("10.0.0.56", restored.syncIpAddress)
             assertEquals("8088", restored.syncPort)
             assertEquals(0.5f, restored.volume, 0.001f)
+            manager.transformSettings { copy(syncHistory = removeSyncAddress(syncHistory, "http://10.0.0.56:8088")) }
+            assertEquals(listOf("http://10.0.0.55:23332"), syncHistoryEntries(SettingsManager(context).getSettings().syncHistory))
+            assertEquals("10.0.0.56", manager.getSettings().syncIpAddress)
         } finally {
             manager.restoreSettings(original)
         }

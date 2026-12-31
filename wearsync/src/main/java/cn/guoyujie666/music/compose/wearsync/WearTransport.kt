@@ -57,7 +57,7 @@ data class VerifiedWearPeer(val transport: WearPeerTransport, val ping: PingResp
 /** Verify the paired LAN endpoint with a single idempotent ping before sending commands. */
 suspend fun verifyWearPeer(lan: WearPeerTransport): Result<VerifiedWearPeer> {
     if (!lan.isAvailable()) {
-        return Result.failure(IllegalStateException("请先填写手机局域网地址和 6 位配对码"))
+        return Result.failure(IllegalStateException("请先在局域网配对页面选择手机并确认配对"))
     }
     val response = lan.ping()
     val ping = response.getOrNull()

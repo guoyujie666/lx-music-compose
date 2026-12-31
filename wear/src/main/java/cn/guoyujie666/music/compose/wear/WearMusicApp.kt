@@ -469,9 +469,9 @@ internal data class WearPhase5Callbacks(
     val onSelectTarget: (PlaybackTarget) -> Unit = {},
     val onToggleStrategy: () -> Unit = {},
     val onStartLanScan: () -> Unit = {},
+    val onStopLanScan: () -> Unit = {},
+    val onConfirmLanPairing: (Boolean) -> Unit = {},
     val onSelectPeer: (DiscoveredLanPeer) -> Unit = {},
-    val onUpdateHostPort: (String, Int) -> Unit = { _, _ -> },
-    val onUpdatePairingCode: (String) -> Unit = {},
     val onConnectAndVerify: () -> Unit = {},
     val onConnectLanAndVerify: () -> Unit = {},
     val onPullSync: () -> Unit = {},
@@ -1376,13 +1376,10 @@ internal fun WearMusicApp(
                     WearLanPairingScreen(
                         uiState = phase5State.sync,
                         onStartScan = phase5Callbacks.onStartLanScan,
+                        onStopScan = phase5Callbacks.onStopLanScan,
+                        onConfirmPairing = phase5Callbacks.onConfirmLanPairing,
                         onSelectPeer = phase5Callbacks.onSelectPeer,
-                        onUpdateHostPort = phase5Callbacks.onUpdateHostPort,
-                        onUpdatePairingCode = phase5Callbacks.onUpdatePairingCode,
-                        onVerifyConnection = {
-                            phase5Callbacks.onConnectLanAndVerify()
-                            pop()
-                        },
+                        onVerifyConnection = phase5Callbacks.onConnectLanAndVerify,
                     )
                 }
                 entry<OfflinePullRoute> {

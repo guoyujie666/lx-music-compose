@@ -1186,8 +1186,6 @@ class WearScreenshotTest {
             ),
             onStartScan = {},
             onSelectPeer = {},
-            onUpdateHostPort = { _, _ -> },
-            onUpdatePairingCode = {},
             onVerifyConnection = {},
         )
     }

@@ -28,6 +28,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuGroup
 import cn.guoyujie666.music.compose.ui.theme.AppDropdownMenuPopup as DropdownMenuPopup
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
@@ -102,6 +104,32 @@ internal class SettingsGroupScope {
                 leadingContent = leadingIcon?.let { icon -> { Icon(icon, contentDescription = null) } },
                 supportingContent = supportingText(description),
                 trailingContent = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null) },
+            ) { Text(title) }
+        }
+    }
+
+    fun info(title: String, description: String) {
+        rows += { shapes ->
+            SegmentedListItem(
+                shapes = shapes,
+                colors = settingsRowColors(),
+                supportingContent = { Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+            ) { Text(title, color = MaterialTheme.colorScheme.onSurface) }
+        }
+    }
+
+    fun removable(title: String, description: String?, deleteDescription: String, onDelete: () -> Unit, onClick: () -> Unit) {
+        rows += { shapes ->
+            SegmentedListItem(
+                onClick = onClick,
+                shapes = shapes,
+                colors = settingsRowColors(),
+                supportingContent = supportingText(description),
+                trailingContent = {
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Rounded.Delete, contentDescription = deleteDescription)
+                    }
+                },
             ) { Text(title) }
         }
     }
