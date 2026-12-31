@@ -64,9 +64,12 @@ class LanCompanionServer(
     }
 
     @Synchronized
-    private fun authenticatedActivity(code: String, disconnect: Boolean) {
+    private fun authenticatedActivity(code: String, disconnect: Boolean, peerName: String?) {
         if (pairingCode.isNotEmpty() && java.security.MessageDigest.isEqual(code.toByteArray(), pairingCode.toByteArray())) {
-            if (disconnect) presence.clear() else presence.record()
+            if (disconnect) presence.clear() else {
+                presence.record()
+                cleanLanDeviceName(peerName)?.let(handler::onPeerDeviceName)
+            }
         }
     }
 
@@ -156,7 +159,11 @@ class LanCompanionServer(
                 return
             }
 
-            authenticatedActivity(providedCode, method == "POST" && path == PATH_DISCONNECT)
+            val peerName = if (method == "GET" && path == PATH_PING) {
+                headers[HEADER_DEVICE_NAME.lowercase()]?.takeIf { it.length <= 2048 }
+                    ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() }
+            } else null
+            authenticatedActivity(providedCode, method == "POST" && path == PATH_DISCONNECT, peerName)
             val contentLength = headers["content-length"]?.toIntOrNull()?.coerceIn(0, MAX_BODY_BYTES) ?: 0
             val bodyBytes = if (contentLength > 0) readExactBytes(input, contentLength) else ByteArray(0)
             val bodyText = bodyBytes.toString(Charsets.UTF_8)
@@ -260,6 +267,7 @@ class LanCompanionServer(
 
     companion object {
         const val HEADER_PAIR_CODE = "X-LX-Pair-Code"
+        const val HEADER_DEVICE_NAME = "X-LX-Device-Name"
         const val PATH_PAIR_START = "/pair/start"
         const val PATH_PAIR_STATUS = "/pair/status"
         const val PATH_PING = "/ping"
@@ -302,6 +310,7 @@ class LanSyncClient(
     private val portProvider: () -> Int,
     private val pairingCodeProvider: () -> String,
     private val context: Context? = null,
+    private val deviceNameProvider: (() -> String)? = null,
 ) : WearPeerTransport {
 
     override suspend fun isAvailable(): Boolean {
@@ -415,6 +424,11 @@ class LanSyncClient(
             val header = buildString {
                 append("$method $path HTTP/1.1\r\nHost: $literal:$port\r\n")
                 append("${LanCompanionServer.HEADER_PAIR_CODE}: $code\r\n")
+                if (method == "GET" && path == LanCompanionServer.PATH_PING) {
+                    cleanLanDeviceName(deviceNameProvider?.invoke())?.let {
+                        append("${LanCompanionServer.HEADER_DEVICE_NAME}: ${URLEncoder.encode(it, "UTF-8")}\r\n")
+                    }
+                }
                 append("Content-Type: application/json; charset=utf-8\r\n")
                 append("Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n")
             }
@@ -456,11 +470,14 @@ class LanNsdDiscovery(context: Context) {
     private val _peers = MutableStateFlow<List<DiscoveredLanPeer>>(emptyList())
     val peers: StateFlow<List<DiscoveredLanPeer>> = _peers.asStateFlow()
 
-    fun registerService(serviceName: String, port: Int) {
+    fun registerService(deviceName: String, port: Int) {
         val manager = nsdManager ?: return
         unregisterService()
         val info = NsdServiceInfo().apply {
-            this.serviceName = serviceName
+            // DNS-SD instance labels are limited to 63 UTF-8 bytes. The TXT
+            // record carries the human-readable name separately.
+            this.serviceName = "LX-Music-" + limitNameUtf8(deviceName, 54)
+            setAttribute("deviceName", limitNameUtf8(deviceName, 240))
             this.serviceType = WearSyncCodec.NSD_SERVICE_TYPE
             this.port = port
         }
@@ -502,7 +519,9 @@ class LanNsdDiscovery(context: Context) {
                             override fun onServiceResolved(info: NsdServiceInfo) {
                                 val host = info.host?.hostAddress ?: return
                                 val port = info.port
-                                val peer = DiscoveredLanPeer(info.serviceName, host, port)
+                                val name = cleanLanDeviceName(info.attributes["deviceName"]?.toString(Charsets.UTF_8))
+                                    ?: info.serviceName.removePrefix("LX-Music-")
+                                val peer = DiscoveredLanPeer(name, host, port, "nsd:${info.serviceName}")
                                 _peers.update { existing ->
                                     (existing.filterNot { it.host == host && it.port == port } + peer)
                                 }
@@ -513,7 +532,7 @@ class LanNsdDiscovery(context: Context) {
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                _peers.update { existing -> existing.filterNot { it.name == serviceInfo.serviceName } }
+                _peers.update { existing -> existing.filterNot { it.discoveryId == "nsd:${serviceInfo.serviceName}" } }
             }
         }
         discoveryListener = listener

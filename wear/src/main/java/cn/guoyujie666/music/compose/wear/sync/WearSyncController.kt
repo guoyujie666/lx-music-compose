@@ -26,6 +26,7 @@ import cn.guoyujie666.music.compose.wear.filepicker.WearFileRepository
 import cn.guoyujie666.music.compose.wearsync.DiscoveredLanPeer
 import cn.guoyujie666.music.compose.wearsync.LanNsdDiscovery
 import cn.guoyujie666.music.compose.wearsync.LanPeerDiscovery
+import cn.guoyujie666.music.compose.wearsync.readLanDeviceName
 import cn.guoyujie666.music.compose.wearsync.LanPairKeys
 import cn.guoyujie666.music.compose.wearsync.LanPairRequest
 import cn.guoyujie666.music.compose.wearsync.LanPairPrompt
@@ -192,7 +193,8 @@ internal class WearSyncController @Inject constructor(
     private val nsdDiscoveryLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { LanNsdDiscovery(context) }
     private val nsdDiscovery: LanNsdDiscovery get() = nsdDiscoveryLazy.value
     private var nsdPeersJob: Job? = null
-    private val udpDiscovery by lazy { LanPeerDiscovery(context, "watch", android.os.Build.MODEL.orEmpty()) }
+    private fun localDeviceName() = readLanDeviceName(context, "LX Music Watch")
+    private val udpDiscovery by lazy { LanPeerDiscovery(context, "watch", ::localDeviceName) }
     private var invitationsJob: Job? = null
     private var lanPageActive = false
     private var foreground = false
@@ -214,6 +216,7 @@ internal class WearSyncController @Inject constructor(
         portProvider = { lanPort },
         pairingCodeProvider = { pairingCode },
         context = context,
+        deviceNameProvider = ::localDeviceName,
     )
 
     private fun WearSyncUiState.samePeer(other: WearSyncUiState) =
@@ -414,8 +417,16 @@ internal class WearSyncController @Inject constructor(
                     previous = peer
                     if (peer.isConnected && peer.target != PlaybackTarget.Phone) {
                         val ping = peer.lanClient().ping()
-                        if (ping.getOrNull()?.ok == true) consecutiveFailures = 0
-                        else if (++consecutiveFailures >= 2) {
+                        val response = ping.getOrNull()
+                        if (response?.ok == true) {
+                            consecutiveFailures = 0
+                            val name = response.deviceName
+                            if (name.isNotBlank() && name != peer.connectedDeviceName) {
+                                _uiState.update {
+                                    if (it.sameConnection(peer)) it.copy(connectedDeviceName = name) else it
+                                }
+                            }
+                        } else if (++consecutiveFailures >= 2) {
                             _uiState.update {
                                 if (it.sameConnection(peer)) it.disconnected().copy(statusMessage = "手机连接已中断") else it
                             }
@@ -460,7 +471,7 @@ internal class WearSyncController @Inject constructor(
             try {
                 val keys = LanPairKeys()
                 val start = LanSyncClient({ peer.host }, { peer.port }, { "" }, context)
-                val challenge = start.beginPairing(LanPairRequest(android.os.Build.MODEL.orEmpty().ifBlank { "Watch" }, keys.publicKey)).getOrThrow()
+                val challenge = start.beginPairing(LanPairRequest(localDeviceName(), keys.publicKey)).getOrThrow()
                 challengeId = challenge.id
                 val secret = keys.derive(challenge.publicKey, challenge.id)
                 val sessionClient = LanSyncClient({ peer.host }, { peer.port }, { secret.confirmation }, context)

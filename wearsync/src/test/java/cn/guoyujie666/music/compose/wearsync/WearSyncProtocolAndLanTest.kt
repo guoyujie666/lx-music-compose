@@ -96,6 +96,7 @@ class WearSyncProtocolAndLanTest {
             volumePercent = 65,
         )
         var receivedBundle: SyncBundlePayload? = null
+        var reportedPeerName: String? = null
         val trial = List(177) { i ->
             MusicInfo("wy_$i", "Track $i", "Artist", KnownSources.WY,
                 meta = MusicInfoMetaOnline(songId = i.toString(), albumName = "Album"))
@@ -112,7 +113,8 @@ class WearSyncProtocolAndLanTest {
 
         val source = temp.newFile(offlineDesc.fileName).apply { writeBytes(offlineAudio) }
         val handler = object : WearSyncServerHandler {
-            override fun deviceName(): String = "TestPhone"
+            override fun deviceName(): String = "我的小米手机"
+            override fun onPeerDeviceName(name: String) { reportedPeerName = name }
             override suspend fun currentPlaybackState(): RemotePlaybackState = state
             override suspend fun handleCommand(command: RemoteControlCommand): RemotePlaybackState {
                 state = when (command.action) {
@@ -163,18 +165,27 @@ class WearSyncProtocolAndLanTest {
         val boundPort = server.start(port = 0).getOrThrow()
         try {
             // Wrong pairing code must be rejected with HTTP 401
-            val badClient = LanSyncClient({ "127.0.0.1" }, { boundPort }, { "000000" })
+            val badClient = LanSyncClient({ "127.0.0.1" }, { boundPort }, { "000000" }, deviceNameProvider = { "无权限修改" })
             assertTrue(badClient.ping().isFailure)
+            assertEquals(null, reportedPeerName)
             val wrongCode = verifyWearPeer(badClient)
             assertTrue(wrongCode.isFailure)
             assertTrue(wrongCode.exceptionOrNull()?.message.orEmpty().contains("配对码"))
 
             // Valid 6-digit pairing code succeeds for all RPCs
-            val client = LanSyncClient({ "127.0.0.1" }, { boundPort }, { "654321" })
+            var watchName = "我的手表 ⌚"
+            val client = LanSyncClient({ "127.0.0.1" }, { boundPort }, { "654321" }, deviceNameProvider = { watchName })
             assertTrue(client.isAvailable())
             val ping = client.ping().getOrThrow()
             assertTrue(ping.ok)
-            assertEquals("TestPhone", ping.deviceName)
+            assertEquals("我的小米手机", ping.deviceName)
+            assertEquals(watchName, reportedPeerName)
+            watchName = "重命名后的手表 📱"
+            assertTrue(client.ping().getOrThrow().ok)
+            assertEquals(watchName, reportedPeerName)
+            val legacy = LanSyncClient({ "127.0.0.1" }, { boundPort }, { "654321" })
+            assertTrue(legacy.ping().getOrThrow().ok)
+            assertEquals(watchName, reportedPeerName)
             assertEquals(client, verifyWearPeer(client).getOrThrow().transport)
 
             val toggled = client.sendCommand(RemoteControlCommand(RemoteControlCommand.ACTION_TOGGLE_PLAY)).getOrThrow()
@@ -228,7 +239,7 @@ class WearSyncProtocolAndLanTest {
             val nextCode = server.regeneratePairingCode()
             assertTrue(client.ping().isFailure)
             val paired = LanSyncClient({ "127.0.0.1" }, { boundPort }, { nextCode })
-            assertEquals("TestPhone", paired.ping().getOrThrow().deviceName)
+            assertEquals("我的小米手机", paired.ping().getOrThrow().deviceName)
         } finally {
             server.stop()
         }

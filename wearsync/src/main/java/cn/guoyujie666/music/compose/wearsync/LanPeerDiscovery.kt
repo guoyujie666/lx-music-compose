@@ -55,7 +55,7 @@ internal data class LanAnnouncement(
     }
 }
 
-class LanPeerDiscovery(context: Context, private val role: String, private val name: String) {
+class LanPeerDiscovery(context: Context, private val role: String, private val nameProvider: () -> String) {
     private val app = context.applicationContext
     private val id = UUID.randomUUID().toString()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -69,7 +69,7 @@ class LanPeerDiscovery(context: Context, private val role: String, private val n
     private val _localAddress = MutableStateFlow("")
     val localAddress = _localAddress.asStateFlow()
     private fun announce(kind: String = "hello", target: String = "") =
-        LanAnnouncement(kind = kind, id = id, role = role, name = name.take(128).ifBlank { role },
+        LanAnnouncement(kind = kind, id = id, role = role, name = cleanLanDeviceName(nameProvider()) ?: role,
             port = advertisedPort, target = target)
 
     @Synchronized private fun observe(ticket: Long, peer: DiscoveredLanPeer) {
@@ -257,7 +257,7 @@ class LanPeerDiscovery(context: Context, private val role: String, private val n
     private fun send(s: MulticastSocket, kind: String, address: InetAddress, port: Int, target: String = "") {
         runCatching {
             val bytes = WearSyncCodec.encode(LanAnnouncement(kind = kind, id = id, role = role,
-                name = name.take(128).ifBlank { role }, port = advertisedPort, target = target)).toByteArray(Charsets.UTF_8)
+                name = cleanLanDeviceName(nameProvider()) ?: role, port = advertisedPort, target = target)).toByteArray(Charsets.UTF_8)
             s.send(DatagramPacket(bytes, bytes.size, address, port))
         }
     }

@@ -1,7 +1,6 @@
 package cn.guoyujie666.music.compose.wearsync
 
 import android.content.Context
-import android.os.Build
 import androidx.lifecycle.ViewModel
 import cn.guoyujie666.music.compose.core.player.playbackFallbackQualities
 import cn.guoyujie666.music.compose.core.model.ListIds
@@ -75,7 +74,7 @@ class PhoneWearSyncManager @Inject constructor(
         initialPairingCode = pairingPrefs.getString("credential", "").orEmpty(),
         pairingHost = pairingHost)
     private val nsdDiscovery = LanNsdDiscovery(context)
-    private val discovery = LanPeerDiscovery(context, "phone", deviceName())
+    private val discovery = LanPeerDiscovery(context, "phone", ::deviceName)
     private var discoveryPageActive = false
     private var discovering = false
     private var presenceJob: kotlinx.coroutines.Job? = null
@@ -167,7 +166,7 @@ class PhoneWearSyncManager @Inject constructor(
         if (discovering) return
         discovering = true
         pairingHost.setAccepting(true)
-        nsdDiscovery.registerService("LX-Music-${deviceName().take(12)}", lanServer.boundPort)
+        nsdDiscovery.registerService(deviceName(), lanServer.boundPort)
         discovery.start(lanServer.boundPort)
     }
 
@@ -225,7 +224,13 @@ class PhoneWearSyncManager @Inject constructor(
         }
     }
 
-    override fun deviceName(): String = Build.MODEL?.takeIf(String::isNotBlank) ?: "LX Music Phone"
+    override fun deviceName(): String = readLanDeviceName(context, "LX Music Phone")
+
+    override fun onPeerDeviceName(name: String) {
+        if (_uiState.value.pairedName == name) return
+        pairingPrefs.edit().putString("peer", name).apply()
+        _uiState.update { it.copy(pairedName = name) }
+    }
 
     override suspend fun currentPlaybackState(): RemotePlaybackState = withContext(Dispatchers.Main.immediate) {
         val songId = playerController.currentMusicInfo.value?.musicInfo?.id
