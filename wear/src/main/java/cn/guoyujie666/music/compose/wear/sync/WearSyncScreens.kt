@@ -1,5 +1,8 @@
 package cn.guoyujie666.music.compose.wear.sync
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +19,7 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import cn.guoyujie666.music.compose.wear.library.WearConfirmDialog
 import androidx.compose.runtime.getValue
@@ -24,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -55,6 +60,8 @@ import cn.guoyujie666.music.compose.wear.download.formatStorageBytes
 import cn.guoyujie666.music.compose.wear.scrollLongTitle
 import cn.guoyujie666.music.compose.wear.library.WearTextInputDialog
 import cn.guoyujie666.music.compose.wearsync.DiscoveredLanPeer
+import cn.guoyujie666.music.compose.wearsync.needsLanDeviceNamePermission
+import cn.guoyujie666.music.compose.wearsync.markFirstLanDeviceNamePermissionRequest
 import cn.guoyujie666.music.compose.wearsync.OfflineTrackDescriptor
 import cn.guoyujie666.music.compose.wearsync.PlaybackTarget
 import cn.guoyujie666.music.compose.wearsync.SyncMergeStrategy
@@ -264,9 +271,21 @@ internal fun WearLanPairingScreen(
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
     var showHostDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    var needsNamePermission by remember { mutableStateOf(needsLanDeviceNamePermission(context)) }
+    val namePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        needsNamePermission = needsLanDeviceNamePermission(context)
+    }
     LifecycleResumeEffect(Unit) {
+        needsNamePermission = needsLanDeviceNamePermission(context)
         onStartScan()
         onPauseOrDispose { onStopScan() }
+    }
+    LaunchedEffect(uiState.pairingInProgress, needsNamePermission) {
+        if (!uiState.pairingInProgress && needsNamePermission &&
+            markFirstLanDeviceNamePermissionRequest(context)) {
+            namePermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        }
     }
 
     ScreenScaffold(
@@ -297,6 +316,19 @@ internal fun WearLanPairingScreen(
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                 ) { Text(stringResource(R.string.sync_channel_lan)) }
+            }
+            if (needsNamePermission && !uiState.pairingInProgress) {
+                item {
+                    FilledTonalButton(
+                        onClick = { namePermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+                        modifier = Modifier.fillMaxWidth()
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        label = { Text(stringResource(R.string.sync_lan_device_name_permission)) },
+                        secondaryLabel = { Text(stringResource(R.string.sync_lan_device_name_permission_hint)) },
+                    )
+                }
             }
             if (uiState.isConnected) {
                 item {
@@ -351,7 +383,7 @@ internal fun WearLanPairingScreen(
                                 ButtonDefaults.filledTonalButtonColors()
                             },
                             icon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null) },
-                            label = { Text(peer.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            label = { Text(peer.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             secondaryLabel = { Text("${peer.host}:${peer.port}", maxLines = 1) },
                         )
                     }

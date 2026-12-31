@@ -405,6 +405,8 @@
     <string name="sync_status_connected">Connected · %1$s</string>
     <string name="sync_status_disconnected">Not connected</string>
     <string name="sync_channel_lan">LAN Wi-Fi</string>
+    <string name="sync_lan_device_name_permission">Read device name</string>
+    <string name="sync_lan_device_name_permission_hint">Nearby devices permission; Wi-Fi sync still works</string>
     <string name="sync_lan_discover">Scan LAN phones</string>
     <string name="sync_lan_wait_wifi">Waiting for Wi-Fi…</string>
     <string name="sync_lan_scanning">Scanning LAN…</string>

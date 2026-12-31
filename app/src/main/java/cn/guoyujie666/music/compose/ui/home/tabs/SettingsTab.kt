@@ -2,11 +2,14 @@
 
 package cn.guoyujie666.music.compose.ui.home.tabs
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
+import cn.guoyujie666.music.compose.wearsync.needsLanDeviceNamePermission
+import cn.guoyujie666.music.compose.wearsync.markFirstLanDeviceNamePermissionRequest
 import cn.guoyujie666.music.compose.core.diagnostics.CrashActivity
 import cn.guoyujie666.music.compose.core.diagnostics.CrashReports
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -829,10 +832,21 @@ private fun PhoneAvailableUpdate(update: ReleaseUpdate.Available, onDismiss: () 
 private fun WearCompanionSettings() {
     val syncViewModel: PhoneWearSyncViewModel = hiltViewModel()
     val state by syncViewModel.uiState.collectAsStateWithLifecycle()
-
+    val context = LocalContext.current
+    var needsNamePermission by remember { mutableStateOf(needsLanDeviceNamePermission(context)) }
+    val namePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        needsNamePermission = needsLanDeviceNamePermission(context)
+    }
     LifecycleResumeEffect(Unit) {
+        needsNamePermission = needsLanDeviceNamePermission(context)
         syncViewModel.refreshInventory()
         onPauseOrDispose { syncViewModel.stopDiscovery() }
+    }
+    LaunchedEffect(state.lanEnabled, state.pairingPrompt, needsNamePermission) {
+        if (state.lanEnabled && state.pairingPrompt == null && needsNamePermission &&
+            markFirstLanDeviceNamePermissionRequest(context)) {
+            namePermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        }
     }
 
     SettingsGroup("局域网连接") {
@@ -842,6 +856,11 @@ private fun WearCompanionSettings() {
             state.lanEnabled,
         ) { syncViewModel.toggleLanServer(it) }
 
+        if (state.lanEnabled && needsNamePermission) {
+            action("读取完整设备名称", "授权附近设备权限，仅用于读取本机名称，不影响 Wi-Fi 同步") {
+                namePermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+        }
         val strategies = listOf(
             SyncMergeStrategy.Merge to "合并（保留双方歌单与自定义音源）",
             SyncMergeStrategy.Overwrite to "覆盖（以推送端为准）",
