@@ -173,7 +173,7 @@ internal fun WearSyncHomeScreen(
                     transformation = SurfaceTransformation(spec),
                     icon = { Icon(Icons.Rounded.Wifi, contentDescription = null) },
                     label = { Text(stringResource(R.string.sync_channel_lan), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = uiState.lanHost.takeIf(String::isNotBlank)?.let { host ->
+                    secondaryLabel = uiState.lanHost.takeIf { it.isNotBlank() && it != "127.0.0.1" }?.let { host ->
                         { Text("$host:${uiState.lanPort}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     },
                 )
@@ -307,10 +307,17 @@ internal fun WearLanPairingScreen(
                     icon = { Icon(Icons.Rounded.Radar, contentDescription = null) },
                     label = {
                         Text(
-                            stringResource(if (uiState.isScanningLan) R.string.sync_lan_scanning else R.string.sync_lan_discover),
+                            stringResource(when {
+                                !uiState.isScanningLan -> R.string.sync_lan_discover
+                                uiState.discoveryAddress.isBlank() -> R.string.sync_lan_wait_wifi
+                                else -> R.string.sync_lan_scanning
+                            }),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    },
+                    secondaryLabel = uiState.discoveryAddress.takeIf(String::isNotBlank)?.let { address ->
+                        { Text(address, maxLines = 1) }
                     },
                 )
             }
@@ -347,7 +354,7 @@ internal fun WearLanPairingScreen(
                     transformation = SurfaceTransformation(spec),
                     icon = { Icon(Icons.Rounded.Wifi, contentDescription = null) },
                     label = { Text(stringResource(R.string.sync_lan_manual), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = uiState.lanHost.takeIf(String::isNotBlank)?.let { host ->
+                    secondaryLabel = uiState.lanHost.takeIf { it.isNotBlank() && it != "127.0.0.1" }?.let { host ->
                         { Text("$host:${uiState.lanPort}", maxLines = 1) }
                     },
                 )
@@ -366,7 +373,7 @@ internal fun WearLanPairingScreen(
     WearTextInputDialog(
         visible = showHostDialog,
         title = stringResource(R.string.sync_lan_manual),
-        initialText = if (uiState.lanHost.isNotBlank()) "${uiState.lanHost}:${uiState.lanPort}" else "",
+        initialText = if (uiState.lanHost.isNotBlank() && uiState.lanHost != "127.0.0.1") "${uiState.lanHost}:${uiState.lanPort}" else "",
         placeholder = stringResource(R.string.sync_lan_host_hint),
         onDismiss = { showHostDialog = false },
         onConfirm = { raw ->

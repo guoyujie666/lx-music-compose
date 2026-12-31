@@ -403,6 +403,7 @@
     <string name="sync_status_disconnected">未连接手机</string>
     <string name="sync_channel_lan">局域网 Wi-Fi</string>
     <string name="sync_lan_discover">扫描局域网手机</string>
+    <string name="sync_lan_wait_wifi">等待 Wi-Fi 连接…</string>
     <string name="sync_lan_scanning">正在扫描局域网…</string>
     <string name="sync_lan_manual">手动输入 IP:端口</string>
     <string name="sync_lan_host_hint">192.168.x.x:18426</string>

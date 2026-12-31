@@ -14,6 +14,9 @@ import java.net.InetSocketAddress
 import java.net.MulticastSocket
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
+import java.net.Socket
+import java.net.ServerSocket
+import kotlinx.coroutines.coroutineScope
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +63,32 @@ class LanPeerDiscovery(context: Context, private val role: String, private val n
     @Volatile private var generation = 0L
     @Volatile private var socket: MulticastSocket? = null
     @Volatile private var advertisedPort = 0
+    @Volatile private var listener: ServerSocket? = null
+    @Volatile private var outboundWifi: Network? = null
+    private val seen = mutableMapOf<String, Pair<DiscoveredLanPeer, Long>>()
+    private val _localAddress = MutableStateFlow("")
+    val localAddress = _localAddress.asStateFlow()
+    private fun announce(kind: String = "hello", target: String = "") =
+        LanAnnouncement(kind = kind, id = id, role = role, name = name.take(128).ifBlank { role },
+            port = advertisedPort, target = target)
+
+    @Synchronized private fun observe(ticket: Long, peer: DiscoveredLanPeer) {
+        if (generation != ticket) return
+        if (seen.size < 64 || seen.containsKey(peer.discoveryId)) {
+            seen[peer.discoveryId] = peer to android.os.SystemClock.elapsedRealtime()
+        }
+        publish(ticket)
+    }
+    @Synchronized private fun publish(ticket: Long) {
+        if (generation != ticket) return
+        seen.entries.removeAll { android.os.SystemClock.elapsedRealtime() - it.value.second > 24000 }
+        _peers.value = seen.values.map { it.first }.sortedBy { it.name }
+    }
+    @Synchronized private fun inbound(ticket: Long, msg: LanAnnouncement, peer: DiscoveredLanPeer) {
+        if (generation != ticket) return
+        observe(ticket, peer)
+        if (msg.kind == "invite" && role == "watch") _invitation.value = peer
+    }
     private val _peers = MutableStateFlow<List<DiscoveredLanPeer>>(emptyList())
     val peers: StateFlow<List<DiscoveredLanPeer>> = _peers.asStateFlow()
     private val _invitation = MutableStateFlow<DiscoveredLanPeer?>(null)
@@ -69,6 +98,7 @@ class LanPeerDiscovery(context: Context, private val role: String, private val n
     fun start(port: Int) {
         advertisedPort = port
         if (job?.isActive == true) return
+        seen.clear()
         _peers.value = emptyList()
         val ticket = ++generation
         val worker = scope.launch {
@@ -86,10 +116,68 @@ class LanPeerDiscovery(context: Context, private val role: String, private val n
                 }
             } else null
             @Suppress("DEPRECATION")
-            fun currentWifi(): Network? = manager?.allNetworks?.firstOrNull {
-                manager.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            fun currentWifi(): Network? = manager?.allNetworks?.filter {
+                val caps = manager.getNetworkCapabilities(it)
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            }?.firstOrNull { network ->
+                manager.getLinkProperties(network)?.linkAddresses?.any {
+                    it.address is Inet4Address && it.address.isLanAddress()
+                } == true
             }
             try {
+                coroutineScope {
+                    // TCP remains operational even if the router/ROM drops all UDP multicast.
+                    launch {
+                        while (isActive && generation == ticket) {
+                            try {
+                                LanUnicastDiscovery.listen(PORT).use { server ->
+                                    synchronized(this@LanPeerDiscovery) {
+                                        if (generation != ticket) return@use
+                                        listener = server
+                                    }
+                                    LanUnicastDiscovery.serve(server, { announce() }) { msg, peer -> inbound(ticket, msg, peer) }
+                                }
+                            } catch (_: java.io.IOException) { }
+                            delay(1000)
+                        }
+                    }
+                    launch {
+                        while (isActive && generation == ticket) {
+                            val wifi = currentWifi()
+                            outboundWifi = wifi
+                            val links = wifi?.let { manager?.getLinkProperties(it)?.linkAddresses }
+                            val candidates = if (links != null) links.mapNotNull { link ->
+                                (link.address as? Inet4Address)?.let { it to link.prefixLength }
+                            } else runCatching {
+                                NetworkInterface.getNetworkInterfaces().toList().filter {
+                                    it.isUp && !it.isLoopback && !it.isPointToPoint &&
+                                        (it.name.startsWith("wlan") || it.name.startsWith("wifi") || it.name.startsWith("eth"))
+                                }.flatMap { nic -> nic.interfaceAddresses.mapNotNull { a ->
+                                    (a.address as? Inet4Address)?.let { it to a.networkPrefixLength.toInt() }
+                                } }
+                            }.getOrDefault(emptyList())
+                            val local = candidates.filter { (ip, _) -> ip.isLanAddress() && !ip.isLoopbackAddress }.take(2)
+                            if (generation != ticket) break
+                            _localAddress.value = local.firstOrNull()?.first?.hostAddress.orEmpty()
+                            // Probe only hosts within our actual Wi-Fi/Ethernet subnet.
+                            // Bind the source address as well when Android's Network is unavailable.
+                            for ((ip, prefix) in local) {
+                                val factory = { wifi?.socketFactory?.createSocket()
+                                    ?: Socket().apply { bind(InetSocketAddress(ip, 0)) } }
+                                val hosts = LanUnicastDiscovery.subnetHosts(ip, prefix)
+                                val known = _peers.value.map { it.host }.toSet()
+                                LanUnicastDiscovery.scan(hosts.filter { it.hostAddress in known }, PORT, announce(), factory) { observe(ticket, it) }
+                                publish(ticket)
+                                // Always allow a sweep when no device has been heard recently.
+                                if (_peers.value.isEmpty()) {
+                                    LanUnicastDiscovery.scan(hosts, PORT, announce(), factory) { observe(ticket, it) }
+                                }
+                            }
+                            publish(ticket)
+                            delay(if (local.isEmpty()) 1000 else 5000)
+                        }
+                    }
                 while (isActive && generation == ticket) {
                     val wifi = currentWifi()
                     val iface = wifi?.let { manager?.getLinkProperties(it)?.interfaceName }
@@ -97,6 +185,7 @@ class LanPeerDiscovery(context: Context, private val role: String, private val n
                     val interfaces = if (iface != null) listOf(iface) else runCatching {
                         NetworkInterface.getNetworkInterfaces().toList().filter {
                             it.isUp && !it.isLoopback && !it.isPointToPoint &&
+                                (it.name.startsWith("wlan") || it.name.startsWith("wifi") || it.name.startsWith("eth")) &&
                                 it.interfaceAddresses.any { a -> a.address is Inet4Address && a.address.isLanAddress() }
                         }
                     }.getOrDefault(emptyList())
@@ -107,7 +196,6 @@ class LanPeerDiscovery(context: Context, private val role: String, private val n
                         (app.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
                             ?.createMulticastLock("lx-lan-discovery")?.apply { setReferenceCounted(false); acquire() }
                     }.getOrNull()
-                    val seen = mutableMapOf<String, Pair<DiscoveredLanPeer, Long>>()
                     try {
                         MulticastSocket(null).use { s ->
                             s.reuseAddress = true
@@ -141,17 +229,13 @@ class LanPeerDiscovery(context: Context, private val role: String, private val n
                                     }.getOrNull()
                                     val peer = msg?.peerFor(id, role, packet.address)
                                     if (msg != null && peer != null) {
-                                        if (seen.size < 64 || seen.containsKey(msg.id)) seen[msg.id] = peer to android.os.SystemClock.elapsedRealtime()
+                                        inbound(ticket, msg, peer)
                                         if (msg.kind == "hello") send(s, "reply", packet.address, packet.port, msg.id)
-                                        if (generation == ticket && msg.kind == "invite" && role == "watch" && msg.role == "phone" && msg.target == id) {
-                                            _invitation.value = peer
-                                        }
                                     }
                                 } catch (_: SocketTimeoutException) {
                                     // Regular heartbeat and peer expiry.
                                 }
-                                seen.entries.removeAll { android.os.SystemClock.elapsedRealtime() - it.value.second > 8000 }
-                                if (generation == ticket) _peers.value = seen.values.map { it.first }.sortedBy { it.name }
+                                publish(ticket)
                             }
                         }
                     } catch (_: java.io.IOException) {
@@ -159,9 +243,9 @@ class LanPeerDiscovery(context: Context, private val role: String, private val n
                     } finally {
                         if (generation == ticket) socket = null
                         runCatching { if (lock?.isHeld == true) lock.release() }
-                        if (generation == ticket) _peers.value = emptyList()
                     }
                     delay(500)
+                }
                 }
             } finally {
                 if (callback != null) runCatching { manager?.unregisterNetworkCallback(callback) }
@@ -180,8 +264,18 @@ class LanPeerDiscovery(context: Context, private val role: String, private val n
 
     fun invite(peer: DiscoveredLanPeer) {
         if (role != "phone" || peer.discoveryId.isBlank()) return
-        val s = socket ?: return
+        val ticket = generation
         scope.launch {
+            val address = runCatching { InetAddress.getByName(peer.host) }.getOrNull() ?: return@launch
+            val wifi = outboundWifi
+            if (generation != ticket) return@launch
+            val confirmed = LanUnicastDiscovery.probe(address, PORT, announce("invite", peer.discoveryId)) {
+                wifi?.socketFactory?.createSocket() ?: Socket().apply {
+                    _localAddress.value.takeIf(String::isNotBlank)?.let { bind(InetSocketAddress(it, 0)) }
+                }
+            }
+            if (confirmed != null || generation != ticket) return@launch
+            val s = socket ?: return@launch
             repeat(3) {
                 if (!s.isClosed) runCatching {
                     send(s, "invite", InetAddress.getByName(peer.host), PORT, peer.discoveryId)
@@ -200,6 +294,11 @@ class LanPeerDiscovery(context: Context, private val role: String, private val n
         job = null
         socket?.close()
         socket = null
+        runCatching { listener?.close() }
+        listener = null
+        outboundWifi = null
+        seen.clear()
+        _localAddress.value = ""
         _peers.value = emptyList()
         _invitation.value = null
     }

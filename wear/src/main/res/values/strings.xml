@@ -406,6 +406,7 @@
     <string name="sync_status_disconnected">Not connected</string>
     <string name="sync_channel_lan">LAN Wi-Fi</string>
     <string name="sync_lan_discover">Scan LAN phones</string>
+    <string name="sync_lan_wait_wifi">Waiting for Wi-Fi…</string>
     <string name="sync_lan_scanning">Scanning LAN…</string>
     <string name="sync_lan_manual">Manual IP:Port</string>
     <string name="sync_lan_host_hint">192.168.x.x:18426</string>

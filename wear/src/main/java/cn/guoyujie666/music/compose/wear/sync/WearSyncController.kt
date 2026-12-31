@@ -68,6 +68,7 @@ internal data class WearSyncUiState(
     val target: PlaybackTarget = PlaybackTarget.Watch,
     val connectedDeviceName: String? = null,
     val lanHost: String = "",
+    val discoveryAddress: String = "",
     val lanPort: Int = WearSyncCodec.DEFAULT_LAN_PORT,
     val pairingCode: String = "",
     val discoveredPeers: List<DiscoveredLanPeer> = emptyList(),
@@ -263,7 +264,7 @@ internal class WearSyncController @Inject constructor(
         return WearSyncUiState(
             target = target,
             syncStrategy = strategy,
-            lanHost = prefs.getString(KEY_LAN_HOST, "").orEmpty(),
+            lanHost = prefs.getString(KEY_LAN_HOST, "").orEmpty().takeUnless { it == "127.0.0.1" }.orEmpty(),
             lanPort = prefs.getInt(KEY_LAN_PORT, WearSyncCodec.DEFAULT_LAN_PORT),
             pairingCode = prefs.getString(KEY_PAIR_CODE, "").orEmpty(),
         )
@@ -313,9 +314,9 @@ internal class WearSyncController @Inject constructor(
     fun startLanScan() {
         if (nsdPeersJob == null) {
             nsdPeersJob = scope.launch {
-                combine(udpDiscovery.peers, nsdDiscovery.peers) { udp, nsd ->
-                    (udp + nsd).distinctBy { it.host to it.port }
-                }.collect { peers -> _uiState.update { if (it.isScanningLan) it.copy(discoveredPeers = peers) else it } }
+                combine(udpDiscovery.peers, nsdDiscovery.peers, udpDiscovery.localAddress) { udp, nsd, address ->
+                    (udp + nsd).distinctBy { it.host to it.port } to address
+                }.collect { (peers, address) -> _uiState.update { if (it.isScanningLan) it.copy(discoveredPeers = peers, discoveryAddress = address) else it } }
             }
         }
         if (invitationsJob == null) {
@@ -339,7 +340,7 @@ internal class WearSyncController @Inject constructor(
             nsdDiscovery.stopDiscovery()
             udpDiscovery.stop()
         }
-        _uiState.update { it.copy(isScanningLan = false, discoveredPeers = emptyList()) }
+        _uiState.update { it.copy(isScanningLan = false, discoveredPeers = emptyList(), discoveryAddress = "") }
         cancelPairing()
     }
 

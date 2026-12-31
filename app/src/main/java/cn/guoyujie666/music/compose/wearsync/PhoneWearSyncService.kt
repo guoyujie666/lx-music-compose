@@ -38,6 +38,7 @@ import kotlinx.coroutines.withContext
 data class PhoneWearSyncUiState(
     val lanEnabled: Boolean = false,
     val lanHost: String = "",
+    val discoveryAddress: String = "",
     val lanPort: Int = WearSyncCodec.DEFAULT_LAN_PORT,
     val discoveredPeers: List<DiscoveredLanPeer> = emptyList(),
     val pairingPrompt: LanPairPrompt? = null,
@@ -91,6 +92,7 @@ class PhoneWearSyncManager @Inject constructor(
 
     init {
         scope.launch { discovery.peers.collect { peers -> _uiState.update { it.copy(discoveredPeers = peers) } } }
+        scope.launch { discovery.localAddress.collect { address -> _uiState.update { it.copy(discoveryAddress = address) } } }
         scope.launch {
             pairingHost.prompt.collectLatest { prompt ->
                 _uiState.update { it.copy(pairingPrompt = prompt) }
@@ -122,10 +124,6 @@ class PhoneWearSyncManager @Inject constructor(
         if (enabled) {
             if (lanServer.isRunning) { startDiscovery(); return }
             val host = findLocalIpv4Address()
-            if (host == "127.0.0.1") {
-                _uiState.update { it.copy(lastEvent = "未获取到局域网地址，请连接 Wi-Fi 后重试") }
-                return
-            }
             val portResult = lanServer.start(WearSyncCodec.DEFAULT_LAN_PORT).recoverCatching { failure ->
                 if (failure !is java.net.BindException) throw failure
                 lanServer.start(0).getOrThrow()
@@ -137,7 +135,7 @@ class PhoneWearSyncManager @Inject constructor(
                         lanEnabled = true,
                         lanHost = host,
                         lanPort = port,
-                        lastEvent = "局域网配对服务已启动 ($host:$port)",
+                        lastEvent = "局域网配对服务已启动",
                     )
                 }
             }.onFailure { err ->
